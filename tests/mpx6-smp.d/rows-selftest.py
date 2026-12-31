@@ -2723,6 +2723,11 @@ def guard_lines(g, forced):
     if d['fault']:
         return t + d['fault'] + '\n'
     t += ''.join(f'SMP-MEM execwait child pid {40 + i}\n' for i in range(d['exec'][1]))
+    if 'window' not in d['cut']:
+        for i, start, refused in d.get('again', ()):
+            t += f'SMP-MEM execwait retry {i} start-ms {start} refused {refused}\n'
+        t += 'SMP-MEM execwait window-ms {} elapsed-ms {} first-six {} bad {}\n'.format(
+            d.get('budget', 15000), d.get('elapsed', 0), d.get('first', d['refused']), d.get('ebad', 0))
     if 'exec' not in d['cut']:
         t += 'SMP-MEM execwait rounds {} exec-ok {} calls {}\n'.format(*d['exec'])
     t += read(6, 100 + d['waits'][0] + d['waits'][1], 5 + d['refused'], 7 + d['moved'])
@@ -3464,9 +3469,33 @@ case('memory (forced) at 4: both guards judged, the window hit', mem_text(4, for
           r'its siblings called \(1800 calls\); off the lock 30 waits, 3 refused after a wait \(ended in place by the '
           r'exec\), no fault$')
 case('memory (forced) at 4: no waiter refused after a wait: MEM-EXEC-WAIT red, not forced',
-     mem_text(4, forced=True, guards=dict(refused=0)), M4, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'},
-     why=r'^FAIL MEM-EXEC-WAIT smp=4 memory: not forced: no waiter was ended in place while it waited off the lock '
+     mem_text(4, forced=True, guards=dict(refused=0, exec=(7, 7, 2200), elapsed=15020, again=[(7, 0, 0)])), M4, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'},
+     why=r'^FAIL MEM-EXEC-WAIT smp=4 memory: not forced in 15000 ms after six rounds: no waiter was ended in place while it waited off the lock '
          r'\(refused 0, 30 waits\)')
+# One receipt per added round; no unobserved retries or retries after a hit.
+EW_LATE = dict(exec=(8, 8, 2250), first=0, refused=1, elapsed=630, again=[(7, 0, 0), (8, 310, 1)])
+case('exec window: the eighth round met the waiter', mem_text(16, forced=True, guards=EW_LATE), M16, MEM | GUARDS, set(),
+     says=r'^PASS MEM-EXEC-WAIT smp=16 memory: 8 rounds: .*first six missed, hit in round 8 after 630 ms')
+for name, fields, reason in [
+        ('early stop', dict(exec=(6, 6, 1800), refused=0, again=[]), 'stopped before the 15000 ms window ended'),
+        ('wrong bound', dict(budget=14999), 'window is 14999 ms'),
+        ('no receipt', dict(cut=('window',)), 'missing or duplicate window line'),
+        ('missing round', dict(again=[(8, 310, 1)]), 'receipts do not cover'),
+        ('extra after hit', dict(again=[(7, 0, 1), (8, 310, 1)]), 'continued after a refusal'),
+        ('late start', dict(again=[(7, 0, 0), (8, 15000, 1)], elapsed=15230), 'outside the window'),
+        ('clock regressed', dict(again=[(7, 20, 0), (8, 10, 1)]), 'outside the window'),
+        ('counter unreadable', dict(again=[(7, 0, -1), (8, 310, 1)]), 'unreadable'),
+        ('ledger disagrees', dict(refused=2), 'ledger has 2'),
+        ('failed waiter call', dict(ebad=1), '1 failed waiter call'),
+        ('late exec failed', dict(exec=(8, 7, 2250)), '7 of 8 execs ran'),
+        ('short run', dict(exec=(5, 5, 1800), again=[]), 'only 5 rounds'),
+        ('retry without a miss', dict(first=1), 'continued after a refusal')]:
+    case('exec window: '+name, mem_text(4, forced=True, guards={**EW_LATE, **fields}), M4,
+         MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'}, why=reason)
+case('exec window: no retry at two', mem_text(2, forced=True, guards=EW_LATE), MM2,
+     MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'}, why='unexpected retry')
+case('exec window: no retry without entrygap', mem_text(16, guards=EW_LATE), M16,
+     MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'}, why='unexpected retry')
 case('memory (forced) at 2 under TCG: MEM-EXEC-WAIT said, its window printed with the reason, not judged',
      mem_text(2, forced=True), MM2, MEM | GUARDS, set(), meta=TCG,
      says=r'^PASS MEM-EXEC-WAIT smp=2 memory: 6 rounds: each sibling\'s exec ran \(the child\'s line, status 9\) while '
@@ -3522,8 +3551,8 @@ case('memplain at 16: no gap, six rounds and no hit: green, printed', mem_text(1
      'memory', '--smp', '16', '--lockled'], MEM | GUARDS, set(),
      says=r'^PASS MEM-VFORK-WAIT smp=16 memory: 6 rounds: .*, 0 ended at the child\'s own word \(printed: the boot has no ')
 case('memory (forced) at 16: no waiter refused after a wait: MEM-EXEC-WAIT red, not forced',
-     mem_text(16, forced=True, guards=dict(refused=0)), M16, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'},
-     why=r'^FAIL MEM-EXEC-WAIT smp=16 memory: not forced: no waiter was ended in place while it waited off the lock '
+     mem_text(16, forced=True, guards=dict(refused=0, exec=(7, 7, 2200), elapsed=15020, again=[(7, 0, 0)])), M16, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'},
+     why=r'^FAIL MEM-EXEC-WAIT smp=16 memory: not forced in 15000 ms after six rounds: no waiter was ended in place while it waited off the lock '
          r'\(refused 0, 30 waits\)')
 case('memory (forced): a vfork child\'s call failed: red', mem_text(2, forced=True, guards=dict(vfork=(6, 6, 2400, 2))),
      MM2, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'}, why=r'2 of the children\'s 2400 calls failed')
