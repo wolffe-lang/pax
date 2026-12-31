@@ -100,6 +100,7 @@ SITES = {
     'shared_write': {'side': [H]},
     'writeback_pages': {'bytes': [V], 'wr': [H], 'side': [H]},
     'vwrite': {'bytes': [W] * 3},
+    'from_pages': {'bytes': [V]},
     'vroot_new': {'side': [D], 'wr': [H]},
     'attach': {'side': [D]},
     'unmount': {'I_MODE': [D], 'side': [D, D]},

@@ -1043,6 +1043,13 @@ fn abort(v: u64) -> u64 {
     neg(EIO)
 }
 
+/// Not every block the running transaction gives a file has its data: nothing more is committed (kernel/ext2's `wbuf`).
+pub fn unfilled(v: u64) {
+    if base() != 0 && v < JVOLS && jw(v, J_USED) != 0 {
+        let _e = abort(v)
+    }
+}
+
 /// A cache eviction can fail outside commit. Its device error is sticky too.
 /// pax#901: a failed command this volume's own device cannot outlive since
 /// the journal was loaded (kernel/block's `journal_errors`: a write or FLUSH

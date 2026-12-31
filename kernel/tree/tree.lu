@@ -1745,10 +1745,41 @@ pub fn write(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     r
 }
 
+/// The bytes of file `i` from `off` on, `n` at most, that lie in frames of its own, and so stay where they are however many
+/// blocks a write asks the cache for.
+pub fn in_pages(i: u64, off: u64, n: u64) -> u64 {
+    var k: u64 = 0
+    while k < n && frame_of(i, (off + k) / PAGE) != 0 {
+        if on_volume(i) { mark_page(i, (off + k) / PAGE, REFERENCED) }
+        k += PAGE - (off + k) % PAGE
+    }
+    if k < n { k } else { n }
+}
+
+/// `write` of `n` bytes, not 0, into volume file `j` at `q` from file `i` at `off`, another file, whose bytes there `in_pages`
+/// has: in one call, so that the blocks they go in are found and made together.
+pub fn write_pages(j: u64, q: u64, i: u64, off: u64, n: u64) -> u64 {
+    bar_readers(j)
+    let r = vwrite(0, j, q, off, n, i + 1)
+    unbar_readers(j)
+    r
+}
+
+/// Bytes [off, off + n) of file `i`, in its own frames (`in_pages`), copied to `dst`.
+fn from_pages(i: u64, dst: u64, off: u64, n: u64) {
+    var k: u64 = 0
+    while k < n {
+        let po = (off + k) % PAGE
+        let c = if n - k < PAGE - po { n - k } else { PAGE - po }
+        bcopy(dst + k, frame_of(i, (off + k) / PAGE) + hh() + po, c)
+        k += c
+    }
+}
+
 /// `write`, readers barred: `n` is not 0.
 fn write_barred(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
     if on_volume(i) {
-        return vwrite(pml4, i, off, buf, n)
+        return vwrite(pml4, i, off, buf, n, 0)
     }
     if off >= MAX_SIZE {
         return neg(EFBIG)
@@ -3359,7 +3390,7 @@ fn writeback_pages(i: u64, place: bool) -> u64 {
 /// `write` on a volume: block by block through kernel/ext2 (a block made
 /// where there was none), a mapped page's frame kept in step; the size
 /// and the times moved. The count, or -ENOSPC, -EIO, -EFBIG, -EROFS.
-fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
+fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64, src: u64) -> u64 {
     let v = vol(i)
     let ino = vino(i)
     if volume.read_only(v) != 0 {
@@ -3397,8 +3428,8 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
             }
         }
         var need = k / volume.block_size(v) + 2 + P1_MARGIN
-        if need > block.NB / 4 {
-            need = block.NB / 4 // a longer write's rest finds its room as before
+        if need > block.RUN_MOST {
+            need = block.RUN_MOST // a longer write's rest finds its room as before
         }
         if !block.room(need) && block.make_room(need + P1_BATCH) {
             if known { block.keep_seen() }
@@ -3409,18 +3440,33 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
         if known && k > volume.block_size(v) { block.keep_seen() }
     }
     var done: u64 = 0
+    var blk: u64 = 0
+    var left: u64 = 0 // the blocks from `blk` on that `wrun` gave and that have no bytes yet: nothing below ends the
+    // write before they have, but a volume that takes no more
+    var made = false
     while done < k {
         // A device error in an earlier span fails a journalled volume: write
-        // nothing more (wspan does not ask about blocks already allocated).
+        // nothing more (wrun does not ask about blocks already allocated).
         if volume.read_only(v) != 0 {
             break
         }
-        let (dst, c, blk) = volume.wspan(v, ino, off + done, k - done, now())
+        if left == 0 {
+            let (b, m, new) = volume.wrun(v, ino, off + done, k - done, now())
+            blk = b
+            left = m
+            made = new
+            if left == 0 {
+                break
+            }
+        }
+        let (dst, c) = volume.wbuf(v, ino, blk, off + done, k - done, made)
         if c == 0 {
             break
         }
         if pml4 != 0 {
             from_user(pml4, dst, buf + done, c)
+        } else if src != 0 {
+            from_pages(src - 1, dst, buf + done, c)
         } else {
             bcopy(dst, buf + done, c)
         }
@@ -3439,6 +3485,8 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64) -> u64 {
             break
         }
         done += c
+        blk += 1
+        left -= 1
     }
     if done == 0 {
         return if volume.full(v) { neg(ENOSPC) } else { neg(EIO) }
