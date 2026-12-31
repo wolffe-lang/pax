@@ -72,27 +72,38 @@ fn progress_witness(path: str, mock: str, work: str, status: str, observe: str) 
     if observe != "events" && observe != "quiet" { return 2 }
     let fd = fs_open_mode(path, 3) else |_| { return 2 }
     defer fs_close(fd) else |_| {}
-    if observe == "events" {
-        // Before adding an observer, the existing apply path creates no
-        // progress events. The outer test holds that absence to a named row.
-        let events = fs_open_perm("{work}/progress.jsonl", 4, 384) else |_| { return 2 }
-        fs_close(events) else |_| { return 2 }
+    let events = if observe == "events" {
+        fs_open_perm("{work}/progress.jsonl", 4, 384) else |_| { return 2 }
+    } else {
+        -1
     }
+    defer { if events >= 0 { fs_close(events) else |_| {} } }
+    var progress = apply_progress(events)
+    progress.steps = 2
     var used = 0
     var lg = no_log("executor progress witness: no stick")
     let wipe = Wipe { phase: "zero-witness", ranges: [[131072, 4096]], why: "fixture" }
-    zero_ranges(mut lg, fd, mut used, wipe) else |e| { eprint("executor: {e}"); return 1 }
+    observed_zero(mut lg, fd, mut used, wipe, mut progress) else |e| {
+        eprint("executor: {e}")
+        return 1
+    }
     let action = Action {
         phase: "witness",
         exe: mock,
         args: [status, "not a progress field", "two words"],
         output_hash: "",
     }
-    run_action(mut lg, action, work, fd, mut used) else |e| { eprint("executor: {e}"); return 1 }
-    disk_log(mut lg, fd, mut used, "result", "complete", "witness verified") else |e| {
+    observed_action(mut lg, action, work, fd, mut used, mut progress) else |e| {
         eprint("executor: {e}")
         return 1
     }
+    disk_log(mut lg, fd, mut used, "result", "complete", "witness verified") else |e| {
+        progress_fail(mut progress, "{e}")
+        eprint("executor: {e}")
+        return 1
+    }
+    progress_complete(mut progress)
+    if progress.lost { return 2 }
     0
 }
 
