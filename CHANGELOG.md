@@ -14,8 +14,8 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 - **A power cut while a file in many pieces is shortened on ext4 no longer leaves zeros in it.** A file in more than 64
   pieces, or spread over more than 48 block groups, is shortened in several steps, and the journal can be written between
   two of them, on a busy machine or when the pieces are far apart. The file then kept its old size with blocks of zeros.
-  Each step now stores the size it has reached, so what is left is a shorter file. Deleting such a file can still leave its
-  space in use until `e2fsck -f` runs.
+  Each step now stores the size it has reached, so what is left is a shorter file. A deletion cut by the power can
+  still leave the file's space in use until `e2fsck -f` runs, whatever its size.
 
 - **Directories that Linux made on ext4 can grow, and removing one leaves nothing behind.** A new name in such a directory
   answered "No space left on device" once its block was full, and `rmdir` left the volume with errors for `e2fsck`.
