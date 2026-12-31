@@ -8,7 +8,9 @@
 //! profile confirms the other. The ext4 preview uses v3 and a larger ESP.
 
 const INSTALL_USER_ID: int = 1000
+
 const DEFAULT_HOSTNAME: str = "pax"
+
 const HOSTNAME_PATH: str = "/etc/hostname"
 
 const GAMES_REQUIRE_ANSWER: bool = true
@@ -101,7 +103,7 @@ fn valid_hostname(s: str) -> bool {
     var hyphen = false
     for b in s.bytes() {
         let c = b as int
-        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+        if c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 {
             start = false
             hyphen = false
         } else if c == 45 && !start {
@@ -154,7 +156,12 @@ fn make_plan(t: Target, seed: str, user: str, games: str, profile: str) -> Plan 
     too_small_for_ext4,
 } {
     if GAMES_REQUIRE_ANSWER && games != "yes" && games != "no" { return invalid }
-    let choices = InstallChoices { user: user, hostname: DEFAULT_HOSTNAME, games: games == "yes", profile: profile }
+    let choices = InstallChoices {
+        user: user,
+        hostname: DEFAULT_HOSTNAME,
+        games: games == "yes",
+        profile: profile,
+    }
     make_fresh_plan(t, seed, choices)?
 }
 
@@ -168,7 +175,11 @@ fn make_fresh_plan(t: Target, seed: str, choices: InstallChoices) -> Plan ! {
     too_small_for_ext3,
     too_small_for_ext4,
 } {
-    if !valid_disk(t.name) || !valid_name(choices.user) || !valid_hostname(choices.hostname) || seed.len < 1 || seed.len > 128 {
+    if !valid_disk(t.name) ||
+        !valid_name(choices.user) ||
+        !valid_hostname(choices.hostname) ||
+        seed.len < 1 ||
+        seed.len > 128 {
         return invalid
     }
     for c in seed.bytes() {
@@ -176,7 +187,9 @@ fn make_fresh_plan(t: Target, seed: str, choices: InstallChoices) -> Plan ! {
         if n < 33 || n > 126 { return invalid }
     }
     let profile = choices.profile
-    if profile != PROFILE_EXT3 && profile != PROFILE_EXT2 && profile != PROFILE_EXT4 { return invalid }
+    if profile != PROFILE_EXT3 && profile != PROFILE_EXT2 && profile != PROFILE_EXT4 {
+        return invalid
+    }
     if t.running_root { return running_root }
     if t.mounted { return mounted }
     if t.readonly { return readonly }
@@ -274,8 +287,16 @@ fn wipes(p: Plan) -> List[Wipe] {
             ranges: [[ESP_START, mib], [start_root - mib, mib]],
             why: "partition 1's first and last MiB",
         },
-        Wipe { phase: "zero-root", ranges: [[start_root, mib], [root_end - mib, mib]], why: "partition 2's first and last MiB" },
-        Wipe { phase: "zero-gap", ranges: gap, why: "the first MiB outside the table and the log; the tail before the backup" },
+        Wipe {
+            phase: "zero-root",
+            ranges: [[start_root, mib], [root_end - mib, mib]],
+            why: "partition 2's first and last MiB",
+        },
+        Wipe {
+            phase: "zero-gap",
+            ranges: gap,
+            why: "the first MiB outside the table and the log; the tail before the backup",
+        },
     ]
 }
 
@@ -301,7 +322,9 @@ fn plan_body(p: Plan) -> str {
     let start = root_start(p.profile)
     let unused = if p.profile == PROFILE_EXT4 {
         "beyond the ext4 block-number limit or too short for a final block group"
-    } else { "capacity beyond the {p.profile} block-number limit" }
+    } else {
+        "capacity beyond the {p.profile} block-number limit"
+    }
     head +
         "target /dev/{p.target.name}\nidentity {p.target.identity}\n" +
         "capacity_bytes {p.target.bytes}\nlogical_sector_bytes {p.target.sector}\n" +
