@@ -149,6 +149,10 @@ fn fit_witness(fits: str, numbers: List[str]) -> int {
 
 fn main() -> int {
     let args = env_args()
+    if args.len == 3 && args[0] == "--preflight" {
+        print("preflight [{fit_preflight(args[1], args[2])}]")
+        return 0
+    }
     if args.len == 8 && args[0] == "--fit" { return fit_witness(args[1], args[2..]) }
     if args.len == 6 && args[0] == "--apply-progress" {
         return progress_witness(args[1], args[2], args[3], args[4], args[5])

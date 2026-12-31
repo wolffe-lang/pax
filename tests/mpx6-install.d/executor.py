@@ -313,3 +313,27 @@ for name, args, codes in (
         print(f'FAIL I-fit-answer: {name}: {got} {lines}', flush=True)
         sys.exit(1)
 print('PASS I-fit-answer: fits, short, flipped and all four refusals, each with its two numbers', flush=True)
+
+# Whether the room check can be made is asked before any confirmation, and
+# the answer names what is missing (#932).
+with tempfile.TemporaryDirectory(dir=work, prefix='preflight-') as tmp:
+    w = Path(tmp)
+    stub = '#!/usr/bin/python3\nimport sys\n'
+    good = {'paxext2': stub + 'print("forecast {}")\n', 'paxfat': stub + 'print("space 1 2")\n'}
+    for name, tools, want in (
+            ('missing', {'paxfat': good['paxfat']}, '{d}/paxext2 is missing'),
+            ('old', dict(good, paxext2=stub + 'sys.exit(2)\n'), '{d}/paxext2 does not answer --forecast'),
+            ('no-fat', {'paxext2': good['paxext2']}, '{d}/paxfat is missing'),
+            ('bad-fat', dict(good, paxfat=stub + 'sys.exit(2)\n'), '{d}/paxfat does not count a scratch volume'),
+            ('whole', good, '')):
+        d = w / name
+        d.mkdir()
+        for tool, text in tools.items():
+            (d / tool).write_text(text)
+            (d / tool).chmod(0o755)
+        p = subprocess.run([program, '--preflight', d, d], capture_output=True, timeout=10)
+        said = p.stdout.decode()
+        if p.returncode != 0 or said != f'preflight [{want.format(d=d)}]\n':
+            print(f'FAIL I-fit-preflight: {name}: exit {p.returncode}, {said!r}', flush=True)
+            sys.exit(1)
+print('PASS I-fit-preflight: a missing or unable tool is named, a whole set says nothing', flush=True)

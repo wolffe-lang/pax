@@ -130,7 +130,7 @@ if fault in ['gpt','fat','root','limine']:
     (source/'bin'/executable).write_text('#!/bin/sh\nexit 2\n')
 if fault=='invalid-manifest':
     shutil.copyfile(source/'bin/paxext2',source/'bin/paxext2.real')
-    (source/'bin/paxext2').write_text('#!/bin/sh\nprev=\nfor arg do\n if [ "$prev" = --attrs ]; then printf "not a manifest\\n" > "$arg"; fi\n prev=$arg\ndone\nexec /bin/paxext2.real "$@"\n')
+    (source/'bin/paxext2').write_text('#!/bin/sh\nif [ "$1" = --forecast ]; then exec /bin/paxext2.real "$@"; fi\nprev=\nfor arg do\n if [ "$prev" = --attrs ]; then printf "not a manifest\\n" > "$arg"; fi\n prev=$arg\ndone\nexec /bin/paxext2.real "$@"\n')
 seed='px71-'+games+'-'+name
 minor,seq=(16,2) if name=='vdb' else (32,3)
 capacity=77611520 if fault=='enospc' or small_ext3 else int(os.environ.get('PAX_INSTALL_CAPACITY','536870912'))
@@ -300,6 +300,9 @@ if fault:
     else:
         with (work/'target.img').open('rb') as f:f.seek(65536);raw=f.read(65536).split(b'\0',1)[0]
         records=[json.loads(x) for x in raw.splitlines()]
+        if fault=='missing-tool':
+            # Said while the person can still stop, and naming what is not there.
+            assert s.index('The room check cannot be made: /missing/paxext2 is missing')<s.index('Staging source'),s[-8000:]
         phase='root' if fault=='invalid-manifest' else ('gpt' if fault=='missing-tool' else fault)
         assert records[-1]['phase']==phase and records[-1]['state']=='failed',records
         assert not any(x['state']=='complete' for x in records)
