@@ -1,8 +1,9 @@
 //! Test-only caller of the apply-progress seam, built with the installer's
 //! own files and run in a disposable guest, as root, against its second
 //! disk. Each run of it is one call of the whole execute_plan_progress, as
-//! one apply is one process: with no listener (`quiet`), with a whole one
-//! (`whole`), with one whose writes start failing part-way (`cut`, after
+//! one apply is one process. `prior` installs the blank disk first, so that
+//! the runs compared all start from an installed one: with no listener
+//! (`quiet`), with a whole one (`whole`), with one whose writes start failing part-way (`cut`, after
 //! `whole`), and with a tool directory that lacks a tool (`broken`).
 //! pax-install itself passes no listener and has no way to be given one.
 
@@ -98,7 +99,7 @@ fn main() -> int {
     }
     let source = fs_realpath("/source") else |_| { return 2 }
 
-    if name == "quiet" { return apply_once(p, source, "/bin", name, -1) }
+    if name == "prior" || name == "quiet" { return apply_once(p, source, "/bin", name, -1) }
     if name == "cut" {
         let whole = fs_read_text("/tmp/whole.jsonl") else |_| { return 2 }
         let room = room_for(whole)
