@@ -436,6 +436,7 @@ fn execute_plan(
     log_full,
     command_failed,
     verify_failed,
+    no_room,
 } {
     var progress = apply_progress(-1)
     execute_plan_progress(mut lg, p, source, payload, tools, work, shadow, mut progress)?
@@ -462,6 +463,7 @@ fn execute_plan_progress(
     log_full,
     command_failed,
     verify_failed,
+    no_room,
 } {
     lg.failed = ""
     execute_plan_steps(mut lg, p, source, payload, tools, work, shadow, mut progress) else |e| {
@@ -477,6 +479,7 @@ fn execute_plan_progress(
             log_full => { return log_full },
             command_failed => { return command_failed },
             verify_failed => { return verify_failed },
+            no_room => { return no_room },
         }
     }
 }
@@ -501,6 +504,7 @@ fn execute_plan_steps(
     log_full,
     command_failed,
     verify_failed,
+    no_room,
 } {
     if p.profile != PROFILE_EXT4 && p.profile != PROFILE_EXT3 && p.profile != PROFILE_EXT2 {
         return invalid
@@ -525,6 +529,20 @@ fn execute_plan_steps(
     configure_tree(p, tree, attrs, games, shadow)?
     install_manifest(source, tree, attrs, rows)? // px93: every install can be upgraded
     let commands = actions(p, tree, attrs, tools)?
+    // #932: the payload against this disk, while the target is still untouched.
+    let fit = fit_check(p, commands, tree, tools, work)
+    if !fit.checked { say(mut lg, "The room check could not be made: {fit.unchecked}") }
+    if fit.refusals.len != 0 {
+        lg.failed = ""
+        for r in fit.refusals {
+            let line = fit_line(r)
+            note(mut lg, line)
+            eprint(line)
+            lg.failed += line + "\n"
+        }
+        flush_log(mut lg)
+        return no_room
+    }
     let clear = wipes(p)
     progress.steps = commands.len + clear.len + 1 // final readback
     durable_text("{work}/plan.txt", plan_text(p))?

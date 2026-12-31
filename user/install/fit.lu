@@ -1,0 +1,227 @@
+//! Does the payload fit (#932)? Asked of the staged tree before the target
+//! is claimed. The root's answer is the formatter's own (paxext2
+//! --forecast: its layout and allocation with the writes discarded) and the
+//! EFI partition's is paxfat's plan on a scratch volume of the plan's size.
+//! The answer is data: fit_json is what a second face reads.
+
+struct Refusal { code: str, needed: int, available: int, unit: str }
+
+struct Fit {
+    checked: bool,
+    unchecked: str,
+    root_needed: int,
+    root_available: int,
+    inodes_needed: int,
+    inodes_available: int,
+    free_after: int,
+    esp_needed: int,
+    esp_available: int,
+    smallest_root: int,
+    smallest_disk: int,
+    refusals: List[Refusal],
+}
+
+struct RootForecast {
+    fits: bool,
+    needed: int,
+    sure: int,
+    free: int,
+    inodes: int,
+    inodes_available: int,
+}
+
+fn forecast_number(text: str, key: str) -> int {
+    let after = text.split("\"{key}\":\"")
+    if after.len != 2 { return -1 }
+    after[1].split("\"")[0].to_int() else |_| -1
+}
+
+fn parse_forecast(text: str) -> RootForecast ! {invalid} {
+    if !text.starts_with("forecast ") { return invalid }
+    let f = RootForecast {
+        fits: text.contains("\"fits\":true"),
+        needed: forecast_number(text, "bytes_needed"),
+        sure: forecast_number(text, "bytes_sure"),
+        free: forecast_number(text, "bytes_free_after"),
+        inodes: forecast_number(text, "inodes_needed"),
+        inodes_available: forecast_number(text, "inodes_available"),
+    }
+    for n in [f.needed, f.sure, f.free, f.inodes, f.inodes_available] {
+        if n < 0 { return invalid }
+    }
+    f
+}
+
+/// The plan's root and EFI partition against what the two forecasts say.
+/// Every refusal that applies, each with what is needed and what there is.
+fn fit_judge(p: Plan, f: RootForecast, esp_needed: int, esp_available: int) -> Fit {
+    var refusals = List[Refusal]()
+    // Below the smallest size found, that size is what is needed. Above it
+    // and still short (fit can flip back), the size that surely fits.
+    let need = if f.fits || p.root_bytes < f.needed then f.needed else f.sure
+    let disk = root_start(p.profile) + need + 33 * 512
+    if !f.fits {
+        if disk > p.target.bytes {
+            (mut refusals).push(Refusal {
+                code: "disk_too_small",
+                needed: disk,
+                available: p.target.bytes,
+                unit: "bytes",
+            })
+        }
+        (mut refusals).push(Refusal {
+            code: "root_too_small",
+            needed: need,
+            available: p.root_bytes,
+            unit: "bytes",
+        })
+        if f.inodes > f.inodes_available {
+            (mut refusals).push(Refusal {
+                code: "root_inodes",
+                needed: f.inodes,
+                available: f.inodes_available,
+                unit: "inodes",
+            })
+        }
+    }
+    if esp_needed > esp_available {
+        (mut refusals).push(Refusal {
+            code: "esp_too_small",
+            needed: esp_needed,
+            available: esp_available,
+            unit: "bytes",
+        })
+    }
+    Fit {
+        checked: true,
+        unchecked: "",
+        root_needed: need,
+        root_available: p.root_bytes,
+        inodes_needed: f.inodes,
+        inodes_available: f.inodes_available,
+        free_after: f.free,
+        esp_needed: esp_needed,
+        esp_available: esp_available,
+        smallest_root: need,
+        smallest_disk: disk,
+        refusals: refusals,
+    }
+}
+
+fn not_checked(why: str) -> Fit {
+    Fit {
+        checked: false,
+        unchecked: why,
+        root_needed: 0,
+        root_available: 0,
+        inodes_needed: 0,
+        inodes_available: 0,
+        free_after: 0,
+        esp_needed: 0,
+        esp_available: 0,
+        smallest_root: 0,
+        smallest_disk: 0,
+        refusals: List[Refusal](),
+    }
+}
+
+/// The root step's own arguments, its offset and device left out: what is
+/// forecast is what will be run.
+fn forecast_args(commands: List[Action]) -> List[str] {
+    var out = ["--forecast"]
+    for a in commands {
+        if a.phase != "root" { continue }
+        var i = 0
+        while i + 1 < a.args.len {
+            if a.args[i] == "--offset" {
+                i += 2
+                continue
+            }
+            (mut out).push(a.args[i])
+            i += 1
+        }
+    }
+    out
+}
+
+/// The boot files on an empty volume of the plan's EFI size, in the work
+/// directory: paxfat's own count of what they take and what there is.
+fn esp_forecast(p: Plan, tree: str, tools: str, work: str) -> (int, int) ! {io, invalid} {
+    let image = "{work}/esp-forecast.img"
+    let size = root_start(p.profile) - ESP_START
+    let fd = fs_open_perm(image, 4, 384) else |_| { return io }
+    fs_truncate(fd, size) else |_| {
+        fs_close(fd) else |_| {}
+        return io
+    }
+    fs_close(fd) else |_| { return io }
+    let (made, _) = tool(
+        "{tools}/paxfat",
+        ["--seed", p.seed, "mkfs", image, "{size}"],
+        work,
+        "fit-mkfs",
+    )
+    if made != 0 { return invalid }
+    let (status, text) = tool(
+        "{tools}/paxfat",
+        [
+            "plan",
+            image,
+            "{tree}/boot/pax",
+            "/boot/pax",
+            "{tree}/boot/limine/limine-bios.sys",
+            "/boot/limine/limine-bios.sys",
+            "{tree}/boot/limine/limine.conf",
+            "/boot/limine/limine.conf",
+            "{tree}/boot/EFI/BOOT/BOOTX64.EFI",
+            "/EFI/BOOT/BOOTX64.EFI",
+        ],
+        work,
+        "fit-esp",
+    )
+    fs_remove(image) else |_| { return io }
+    let w = text.words()
+    if status != 0 || w.len != 3 || w[0] != "space" { return invalid }
+    let need = w[1].to_int() else |_| { return invalid }
+    let have = w[2].to_int() else |_| { return invalid }
+    (need, have)
+}
+
+fn fit_check(p: Plan, commands: List[Action], tree: str, tools: str, work: str) -> Fit {
+    let (status, text) = tool("{tools}/paxext2", forecast_args(commands), work, "fit-root")
+    if status != 0 { return not_checked("paxext2 --forecast exit {status}") }
+    let root = parse_forecast(text) else |_| {
+        return not_checked("paxext2 --forecast gave no answer")
+    }
+    let (esp_needed, esp_available) = esp_forecast(p, tree, tools, work) else |_| {
+        return not_checked("paxfat gave no count for the EFI partition")
+    }
+    fit_judge(p, root, esp_needed, esp_available)
+}
+
+fn fit_line(r: Refusal) -> str {
+    let what = match r.code {
+        "disk_too_small" => "the disk needs",
+        "root_too_small" => "the root needs",
+        "root_inodes" => "the root needs",
+        _ => "the EFI partition needs",
+    }
+    "pax-install: refused before writes: {what} {r.needed} {r.unit} and has {r.available}"
+}
+
+/// One JSON object, counts as decimal strings (as paxpart dump has them).
+fn fit_json(p: Plan, f: Fit) -> str {
+    var list = ""
+    for r in f.refusals {
+        if list.len != 0 { list += "," }
+        list += "{{\"code\":\"{r.code}\",\"needed\":\"{r.needed}\",\"available\":\"{r.available}\",\"unit\":\"{r.unit}\"}}"
+    }
+    let fits = f.checked && f.refusals.len == 0
+    "{{\"v\":1,\"checked\":{f.checked},\"fits\":{fits},\"profile\":\"{p.profile}\",\"games\":{p.games}," +
+        "\"root\":{{\"bytes_needed\":\"{f.root_needed}\",\"bytes_available\":\"{f.root_available}\"," +
+        "\"inodes_needed\":\"{f.inodes_needed}\",\"inodes_available\":\"{f.inodes_available}\"," +
+        "\"bytes_free_after\":\"{f.free_after}\"}}," +
+        "\"esp\":{{\"bytes_needed\":\"{f.esp_needed}\",\"bytes_available\":\"{f.esp_available}\"}}," +
+        "\"smallest_root_bytes\":\"{f.smallest_root}\",\"smallest_disk_bytes\":\"{f.smallest_disk}\"," +
+        "\"refusals\":[{list}]}}"
+}

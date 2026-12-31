@@ -189,6 +189,9 @@ fn main() -> int {
         }
     }
     execute_plan(mut lg, p, source, o.payload, o.tools, work, shadow) else |e| {
+        if "{e}" == "no_room" {
+            return stop(mut lg, "pax-install: the payload does not fit; the target is unchanged")
+        }
         return stop(
             mut lg,
             "pax-install: stopped: {e}; no rollback promised. If writes began, inspect the target's persistent phase log; bootability is NOT established.",
