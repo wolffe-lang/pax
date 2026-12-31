@@ -216,13 +216,20 @@ static void again(int n) {
 }
 
 /* The kernel's own line of /proc/pax-io that begins with `what`, when there is one: why a wait was under the lock. */
-static void said(const char *what) {
+static void said(const char *when, const char *what) {
     int fd = open("/proc/pax-io", O_RDONLY);
     ssize_t n = fd < 0 ? 0 : read(fd, a, sizeof a - 1);
     if (fd >= 0) close(fd);
     a[n > 0 ? n : 0] = 0;
     char *p = strstr(a, what);
-    if (p) printf("CF said %.*s\n", (int)strcspn(p, "\n"), p);
+    if (p) printf("CF %s %.*s\n", when, (int)strcspn(p, "\n"), p);
+}
+
+/* What the disk was waited for, under the lock and off it, by origin and by how long, and the budgets spent. */
+static void waits(const char *when) {
+    said(when, "io-under ");
+    said(when, "io-late ");
+    said(when, "io under-klock ");
 }
 
 struct seen { volatile int on, stop; unsigned long long longest, slow, asked, limit; };
@@ -272,6 +279,8 @@ static void hold(const char *op, size_t len) {
     }
     if (pid < 0) { printf("CF hold-failed errno=%d\n", errno); return; }
     usleep(200000);
+    waits("before");
+    fflush(stdout);
     unsigned long long t0 = __rdtsc();
     s->on = 1;
     errno = 0;
@@ -293,6 +302,7 @@ static void hold(const char *op, size_t len) {
     int e = r ? errno : 0;
     s->on = 0;
     unsigned long long took = __rdtsc() - t0;
+    waits("after");
     s->stop = 1;
     waitpid(pid, NULL, 0);
     if (p) munmap(p, len);
@@ -300,8 +310,6 @@ static void hold(const char *op, size_t len) {
     if (fd >= 0) close(fd);
     printf("CF hold %s errno=%d took=%.1fms asked=%llu longest=%.1fms slow=%llu\n", op, e, (double)took / ms, s->asked,
            (double)s->longest / ms, s->slow);
-    said("io-late ");
-    said("io-under ");
 }
 
 static void mapped(size_t len) {
