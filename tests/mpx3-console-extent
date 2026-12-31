@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Focused console regression: Ctrl-Space as NUL and the complete box,
 # arrow and powerline extent, and a full-screen owner's picture while
-# a child exits and a warning is logged. No shell or mux fixtures.
+# a child exits and a warning is logged. Then the numbered terminals'
+# lifetime, memory and names, in boots of their own (pax.vts). No shell
+# or mux fixtures.
 # --no-boot builds once; --images reuses that immutable kernel/image pair.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
@@ -21,6 +23,11 @@ case $tiers in both) tiers='native release';; native|release) ;; *) die 'invalid
 case $accel in auto|tcg|kvm) ;; *) die 'invalid accel';; esac
 need python3 readelf
 D=$PAX_ROOT/tests/mpx3-console-extent.d
+# NAME|kernel command line|what linestate is asked, one program after another
+states='default||stale+frames+refuse+count 6
+two|pax.vts=2|count 2
+twelve|pax.vts=12|count 12
+seventy|pax.vts=70|count 70'
 if [ -z "$images" ]; then
     images=$PAX_BUILD/mpx3-console-extent
     mkdir -p "$images"
@@ -34,6 +41,13 @@ if [ -z "$images" ]; then
         -Wl,--build-id=none -Wl,-z,noexecstack "$D/owned.c" -o "$images/owned"
     "$cc" -static -nostdlib -ffreestanding -fno-pie -no-pie -fno-stack-protector -O2 -Wall -Wextra -Werror \
         -Wl,--build-id=none -Wl,-z,noexecstack "$D/lines.c" -o "$images/lines"
+    "$cc" -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
+        "$D/linestate.c" -o "$images/linestate"
+    while IFS='|' read -r name words asked; do
+        printf '%s\n' "$asked" | tr + '\n' | sed 's,^,/bin/linestate ,' > "$images/$name.run"
+        { cat "$PAX_ROOT/boot/limine-initramfs.conf"; printf '    cmdline: nonet%s\n' "${words:+ $words}"; } > "$images/$name.conf"
+        "$PAX_ROOT/tools/mkinitramfs" "$images/$name.cpio" "/bin/linestate=$images/linestate" "/etc/pax-run=$images/$name.run" > /dev/null
+    done <<< "$states"
     printf "SECOND" > "$images/line-text"
     printf "/bin/extent\n/bin/owned\n/bin/lines\n" > "$images/pax-run"
     "$PAX_ROOT/tools/mkinitramfs" "$images/extent.cpio" \
@@ -46,6 +60,9 @@ if [ -z "$images" ]; then
         elf=$("$PAX_ROOT/tools/build-kernel" "${flags[@]}" --src "$PAX_ROOT/kernel/kmain_console.lu" "$images/$tier")
         "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
             --add "$images/extent.cpio" initramfs.cpio "$elf" "$images/$tier/extent.iso"
+        while IFS='|' read -r name _ _; do
+            "$PAX_ROOT/tools/mkimage" --conf "$images/$name.conf" --add "$images/$name.cpio" initramfs.cpio "$elf" "$images/$tier/$name.iso" > /dev/null
+        done <<< "$states"
         printf 'PASS console-extent-build %s: elf=%s iso=%s\n' "$tier" \
             "$(sha256_of "$elf")" "$(sha256_of "$images/$tier/extent.iso")"
     done
@@ -54,6 +71,7 @@ fi
 fail=0
 python3 -I "$D/writers.py" || fail=1
 python3 -I "$D/replay.py" || fail=1
+python3 -I "$D/linestate.py" --selftest || fail=1
 for tier in $tiers; do
     elf=$images/$tier/kmain_console.elf
     for leg in $legs; do
@@ -92,6 +110,19 @@ for tier in $tiers; do
             echo "FAIL console-extent-boot $tier $leg: halt=$hrc keys=$krc; see $out"
             fail=1
         fi
+        while IFS='|' read -r name _ asked; do
+            log=$out/$name.serial.log hrc=0
+            "$PAX_ROOT/tools/qemu-halt" --accel "$accel" --firmware "$leg" --serial "$log" --timeout 120 --elf "$elf" \
+                --marker 'halt|PANIC .*' "$images/$tier/$name.iso" < /dev/null > "$out/$name.halt.log" 2>&1 || hrc=$?
+            IFS=+ read -ra modes <<< "$asked"
+            python3 -I "$D/linestate.py" "$log" "$tier $leg $name" "${modes[@]}" || fail=1
+            serial_norm "$log" > "$out/$name.norm"
+            if [ "$hrc" != 0 ] || grep -q '^PANIC ' "$out/$name.norm" || \
+                ! grep -q "^kernel: .* sha256 $(sha256_of "$elf"), " "$out/$name.norm"; then
+                echo "FAIL console-extent-boot $tier $leg $name: halt=$hrc; see $out"
+                fail=1
+            fi
+        done <<< "$states"
     done
 done
 exit "$fail"
