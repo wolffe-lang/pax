@@ -32,6 +32,7 @@ CLASSES = {
     'note_wait': 'this processor: a wait begins after account, which folded',
     'pending_charge': "this processor's open slice, read inside a locked call after syscall_begins folded",
     'task_state': 'reads ACCT_FROM as a state (a pause), not as time',
+    'load_counts': 'reads ACCT_FROM as a state (a pause), not as time',
     'tick_times': 'reads ACCT_FROM as a state (a pause), not as time',
     'totals': 'an ended process: every thread folded at its last switch',
     'fold': 'an ended process reaped: every thread folded at its last switch',
