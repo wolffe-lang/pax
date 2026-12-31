@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Writing to an ext4 volume whose free space is scattered no longer takes minutes.** For each new piece of a file PAX looked
+  through the whole volume for 128 free blocks in a row, and on a volume with none it did so again for every piece, while all
+  other programs waited. It now remembers which parts of the volume have no such run, until something there is deleted. The
+  blocks a file gets are the same as before.
+
 - **A boot entry for package maintenance.** The boot menu of an installed ext3 or ext4 system has a second entry, `PAX package
   maintenance`, which opens the maintenance prompt. The system still starts by itself after the same five seconds. A new install
   has the entry, an image upgrade adds it to an older system, and `pax-boot` keeps it when the kernel changes.
