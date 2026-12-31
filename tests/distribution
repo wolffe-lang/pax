@@ -41,6 +41,14 @@ def check_paxage_root(rows):
     assert data == (ROOT/'user/paxage-root'/pin['PAXAGE_ROOT_REV']).read_bytes(), 'image-paxage-root-bytes'
 
 
+def check_fit_tools(rows):
+    """Every program the installer's room check calls is in the image: a missing one is a packaging fault."""
+    called = sorted(set(re.findall(r'\{tools\}/(\w+)', (ROOT/'user/install/fit.lu').read_text())))
+    assert called, 'image-fit-tools-none'
+    for name in called:
+        assert 'bin/'+name in rows and rows['bin/'+name][0][1] == 0o100755, 'image-fit-tool-'+name
+
+
 def check(blob):
     rows = {}
     o = 0
@@ -243,6 +251,7 @@ def check(blob):
     assert rows['etc/pax-net'][0][1] == 0o100644 and rows['etc/pax-net'][0][2:4] == [0, 0], 'image-pax-net-mode'
     for name in ('pax-install', 'paxgpt', 'paxfat', 'paxext2', 'limine', 'reboot', 'poweroff'):
         assert rows['bin/'+name][0][1] == 0o100755, 'image-installer-mode-'+name
+    check_fit_tools(rows)
     assert rows['bin/poweroff'][1] == rows['bin/reboot'][1], 'image-poweroff-is-reboot'  # px87 (pax#243)
     # px115: pax-upgrade (tools/mkinstall's, its builder's bytes), its boot hook and the archive's own
     # boot entry for an upgrade sent over ssh, each user/install/pax-upgrade's.
