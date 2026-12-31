@@ -82,6 +82,47 @@ fn try_size(
     Used { fits: true, free: free, inodes: total }
 }
 
+/// The data blocks a volume of `bytes` has before anything is in it, and its
+/// inodes: the layout alone, no allocation and no file read.
+struct Room { blocks: int, inodes: int, slack: int }
+
+fn room(bytes: int, requested: int, root_profile: bool) -> Room {
+    let fs = layout(-1, 0, bytes, requested, root_profile) else |_| {
+        return Room { blocks: -1, inodes: 0, slack: 0 }
+    }
+    var free = 0
+    for g in fs.groups { free += g.free }
+    // The most a larger volume can have fewer of: one more inode-table
+    // block in every group, or one more group's own blocks.
+    let slack = fs.groups.len + fs.ipg / 16 + 2 * ((fs.groups.len * 32 + 4095) / 4096) + 8
+    Room { blocks: free, inodes: fs.groups.len * fs.ipg, slack: slack }
+}
+
+/// Fit flips back as a size grows: a few more blocks can cost more in inode
+/// tables than they give. From the smallest size found, the size from which
+/// every larger one fits.
+fn sure_size(
+    needed: int,
+    data: int,
+    used_inodes: int,
+    inodes: int,
+    root_profile: bool,
+    end: int,
+) -> int {
+    var last_short = needed - 4096
+    var bytes = needed
+    while bytes < end {
+        let r = room(bytes, inodes, root_profile)
+        if r.blocks < data || r.inodes < used_inodes {
+            last_short = bytes
+        } else if r.blocks >= data + r.slack && (inodes > 0 || bytes / 32768 >= used_inodes) {
+            break
+        }
+        bytes += 4096
+    }
+    last_short + 4096
+}
+
 fn print_forecast(
     nodes: List[Node],
     bytes: int,
@@ -137,8 +178,25 @@ fn print_forecast(
         low = bound
     }
     if needed == 0 { return full }
+    // What the tree takes, from the allocation at the size found.
+    let at_needed = try_size(
+        nodes,
+        known,
+        needed,
+        inodes,
+        root_profile,
+        extents,
+        journal,
+        seed,
+        epoch,
+    )?
+    let data = room(needed, inodes, root_profile).blocks - at_needed.free
+    var sure = sure_size(needed, data, used_inodes, inodes, root_profile, EXT2_MAX)
+    while !try_size(nodes, known, sure, inodes, root_profile, extents, journal, seed, epoch)?.fits {
+        sure += 4096
+    }
     print(
-        "forecast {{\"fits\":{here.fits},\"bytes_needed\":\"{needed}\",\"bytes_available\":\"{bytes}\"," +
+        "forecast {{\"fits\":{here.fits},\"bytes_needed\":\"{needed}\",\"bytes_sure\":\"{sure}\",\"bytes_available\":\"{bytes}\"," +
             "\"bytes_free_after\":\"{here.free * 4096}\",\"inodes_needed\":\"{used_inodes}\"," +
             "\"inodes_available\":\"{here.inodes}\"}}",
     )

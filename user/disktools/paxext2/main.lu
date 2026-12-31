@@ -5,7 +5,8 @@
 //! paxext2 --forecast [the same options] SIZE
 //! --forecast opens no image. It runs the same layout and allocation with
 //! every write discarded and prints whether the tree fits SIZE, what it
-//! uses there, and the smallest size it fits (forecast.lu).
+//! uses there, the smallest size it fits and the size from which every
+//! larger one fits (forecast.lu).
 //! 4 KiB blocks, 256-byte inodes, sparse-super backups. In the general format,
 //! --journal adds a journal of the given size in blocks (journal.lu): ext3, has_journal and an
 //! empty internal journal in inode 8. --extents makes it ext4 as X3 profiles
