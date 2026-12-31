@@ -10,7 +10,8 @@ Legs (processors, FLUSH held for):
   held-4, held-1   4 and 1, 900 ms: a commit's two FLUSHes outlast the 1,000 rounds the flusher waited off the lock
   mapped           4, 900 ms: held-4 with a file changed through a shared mapping, larger than the block cache
   ticket, skip     4; /b's disk 400 ms, the others 0: a commit stays inside those rounds
-  lost             4; /b's disk 125 s: past the 120 s the AHCI driver gives a FLUSH
+  lost             4; /b's disk 125 s, from the guest's word on (a mount has FLUSHes of its own): past the 120 s the AHCI
+                   driver gives a FLUSH
 Rows:
   FLUSHER-STANDSTILL-<leg>  the longest time between two ends of a small locked call made in a loop: under 10 ms
   FLUSHER-UNDER-<leg>       the flusher's budgets spent, and the FLUSHes and journal writes awaited under the kernel
@@ -262,7 +263,7 @@ def leg(out, iso, probe, name):
     for k, hold in enumerate(holds):
         image = d / f'disk{k}.img'
         volume(image, 256 if k == 0 else 64, root if k == 0 else None)
-        disks.append(Disk(image, str(d / f'nbd{k}'), hold))
+        disks.append(Disk(image, str(d / f'nbd{k}'), 0 if name == 'lost' else hold))
         args += ['-drive', f'file=nbd:unix:{d}/nbd{k},if=none,id=d{k},format=raw', '-device', f'ahci,id=c{k}', '-device', f'ide-hd,bus=c{k}.0,drive=d{k}']
     serial = d / 'serial'
     cmd = ['qemu-system-x86_64', '-name', 'pax,debug-threads=on', '-machine', 'q35', '-cpu', 'max', '-accel', 'kvm', '-m', '2G', '-smp', str(smp),
@@ -279,6 +280,8 @@ def leg(out, iso, probe, name):
         end = time.monotonic() + 420
         while True:
             seen = lines(serial)
+            if name == 'lost' and 'STAND hold' in seen:
+                disks[1].hold = holds[1] / 1000
             if 'STAND type' in seen and typist is None:
                 host['on'] = True
                 typist = Typist(qmp)
@@ -363,7 +366,7 @@ def rows(legs):
                                             f"longest-us {still} over-10ms {calls['over-10ms']} calls {calls['calls']} {host}")
         out[f'FLUSHER-TYPING-{name}'] = (extra < LIMIT_US and keys['keys'] > 100, void('typed'),
                                         f"extra-us {extra} keys {keys['keys']} sent {facts['sent']} host-press-us {facts['host-press-us']} {host}")
-        moved = {k: b[k] - a[k] for k in ('budget', 'flush', 'journal', 'data', 'under-us')}
+        moved = {k: b[k] - a[k] for k in ('budget', 'flush', 'journal', 'data', 'meta-read', 'meta-write', 'under-us')}
         flushed = facts['flushes'][0] >= 10  # the flusher had commits to write
         out[f'FLUSHER-UNDER-{name}'] = (moved['budget'] == moved['flush'] == moved['journal'] == 0, not flushed,
                                        ' '.join(f'{k} {v}' for k, v in moved.items()) + f" flushes {facts['flushes'][0]}")
@@ -462,7 +465,7 @@ def fixture(**change):
     """Legs as a kernel without the wait would leave them."""
     legs = {}
     for name in ('free-4', 'free-1', 'held-4', 'held-1', 'mapped'):
-        seen = ['STAND before budget 0 flush 2 journal 1 data 5 under-us 100', 'STAND after budget 0 flush 2 journal 1 data 6 under-us 150',
+        seen = ['STAND before budget 0 flush 2 journal 1 data 5 meta-read 7 meta-write 1 under-us 100', 'STAND after budget 0 flush 2 journal 1 data 6 meta-read 7 meta-write 1 under-us 150',
                 'STAND calls 900000 over-10ms 0 longest-us 800 700 1 1 1 1 1 1', 'STAND keys 1200 longest-gap-us 51000'] + [f'STAND kept {i}' for i in range(KEPT)]
         legs[name] = [seen, {'bad': [], 'host-wait-us': 90, 'host-press-us': 50400, 'sent': 1200, 'flushes': [24], 'kept': KEPT, 'clean': True, 'smp': 1 if name[-1] == '1' else 4}]
     legs['mapped'][0].append('STAND kept mapped')

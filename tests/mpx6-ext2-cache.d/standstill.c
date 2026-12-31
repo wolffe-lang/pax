@@ -63,8 +63,9 @@ static U number(const char *t, const char *line, const char *name) {
 static void counts(const char *when) {
     const char *t = slurp("/proc/pax-io");
     U budget = number(t, "io-late ", " bo-flusher "), flush = number(t, "io-under ", " flush "), log = number(t, "io-under ", " journal ");
-    U data = number(t, "io-under ", "under data "), whole = number(t, "io-late ", " under-us ");
-    printf("STAND %s budget %llu flush %llu journal %llu data %llu under-us %llu\n", when, budget, flush, log, data, whole);
+    U data = number(t, "io-under ", "under data "), read = number(t, "io-under ", " meta-read "), wrote = number(t, "io-under ", " meta-write ");
+    U whole = number(t, "io-late ", " under-us ");
+    printf("STAND %s budget %llu flush %llu journal %llu data %llu meta-read %llu meta-write %llu under-us %llu\n", when, budget, flush, log, data, read, wrote, whole);
 }
 static void make(const char *path, size_t n, int fill, int synced) {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -238,6 +239,10 @@ static void skip(void) {
 
 static void gone(void) {
     volumes();
+    /* the mounts' own FLUSHes are over: from here /b's disk holds each */
+    sync();
+    printf("STAND hold\n");
+    sleep(1);
     pid_t a = child();
     if (!a) caller();
     U before = begun(0);
