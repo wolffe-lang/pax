@@ -199,7 +199,7 @@ fn main() -> int {
     }
     if o.mode != "guided" {
         say(mut lg, "The root file system is {root_label(p.profile)}.")
-        install_limits(mut lg, p.profile)
+        install_limits(mut lg)
     }
     if o.mode == "--dry-run" { print_raw(plan_text(p)); return 0 }
     if o.mode != "guided" && o.reviewed.len == 0 {
