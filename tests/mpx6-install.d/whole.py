@@ -184,10 +184,22 @@ def config_text(uuid, profile):
             f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
 
 
+def config_single(uuid, profile):
+    """The menu installers wrote for an ext3 or ext4 root before the package maintenance entry: every machine
+    installed until then holds it."""
+    return (f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX {profile}\n    protocol: limine\n'
+            f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
+
+
+def settled(case, conf):
+    """Whether the EFI partition's menu starts the installed system: the one installed, or the new image's."""
+    return conf in (case.installed_conf, case.new_conf)
+
+
 class Case:
     """One installed disk and one new image over it."""
 
-    def __init__(self, name, profile='ext3', kinds=False, armed=False, root_mib=128, many=0, old_loader=False):
+    def __init__(self, name, profile='ext3', kinds=False, armed=False, root_mib=128, many=0, old_loader=False, old_menu=False):
         self.name, self.profile, self.armed = name, profile, armed
         self.top = work / name
         shutil.rmtree(self.top, ignore_errors=True)
@@ -208,9 +220,10 @@ class Case:
         # The installed disk.
         self.image = self.top / 'base.img'
         uuid = self.make_disk(root_mib)
-        conf = config_text(uuid, profile)
+        conf = config_single(uuid, profile) if old_menu else config_text(uuid, profile)
         fstab = f'PARTUUID={uuid} / {profile} rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n'
         self.installed_conf = conf.encode()
+        self.new_conf = config_text(uuid, profile).encode()
         old_release, new_release = 'release old\nkernel oldcommit -\n', 'release new\nkernel newcommit -\n'
         old_kernel = kernel.read_bytes() + b'the old image'
         installed = dict(base)
@@ -221,6 +234,14 @@ class Case:
                           '/etc/pax-run': f('/bin/started\n'), '/etc/pax-release': f(old_release)})
         old_cpio = cpio(self.top / 'old.cpio', installed)
         manifest = install_manifest(old_cpio.read_bytes(), old_kernel, 'pax-install, a fresh install')
+        if old_menu:
+            # A real installed system's record holds the digest of the menu its installer wrote.
+            manifest = ''.join(
+                f'g 0644 0 0 {len(conf)} {hashlib.sha256(conf.encode()).hexdigest()} /boot/limine/limine.conf\n'
+                if line.startswith('g ') and line.endswith(' /boot/limine/limine.conf') else line + '\n'
+                for line in manifest.splitlines())
+            self.before['/boot/limine/limine.conf'] = f(conf)
+            self.after['/boot/limine/limine.conf'] = f(self.new_conf)
         installed['/t/mine'] = self.before['/t/mine']
         installed.update({'/etc/pax-install': d(), '/etc/pax-install/manifest': f(manifest),
                           '/etc/shadow': f('root:!:1:0:99999:7:::\n', 0o600)})
@@ -316,7 +337,7 @@ class Case:
 
 # --- the machine ----------------------------------------------------------------------------------------------
 
-def boot(image, serial, iso=None, refuse=b'', timeout=90, keys=None, refuse_at=0, seen=None):
+def boot(image, serial, iso=None, refuse=b'', timeout=90, keys=None, refuse_at=0, seen=None, menu_keys=None):
     """One boot until the kernel halts, the upgrade ends, or the finisher asks. Returns (serial text, epochs)."""
     sock = serial.with_suffix('.sock')
     disk = FlushDisk(image, sock)
@@ -336,7 +357,7 @@ def boot(image, serial, iso=None, refuse=b'', timeout=90, keys=None, refuse_at=0
         args += ['-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={code}',
                  '-drive', f'if=pflash,format=raw,unit=1,file={variables}']
     fifo = None
-    if keys is None:
+    if keys is None and menu_keys is None:
         args += ['-serial', f'file:{serial}']
     else:
         fifo = serial.with_suffix('.in')
@@ -355,6 +376,12 @@ def boot(image, serial, iso=None, refuse=b'', timeout=90, keys=None, refuse_at=0
         text = grown
         if re.search(r'(^|\n)halt\r?\n|PANIC |Type poweroff to shut down', text):
             break
+        if menu_keys and not sent and 'package maintenance' in text:
+            time.sleep(0.5)
+            for key in menu_keys:
+                os.write(writer, key.encode())
+                time.sleep(0.2)
+            sent = True
         if 'try again' in text.lower() and 'power off' in text.lower():
             if keys and not sent:
                 os.write(writer, keys.encode())
@@ -463,14 +490,14 @@ def start_of(case, image, label):
     """What a power-on finds: (class, switching, entries of the configuration, the boot's serial or ''). A boot
     that does not finish the upgrade it was started for is 'stuck', whatever a mended root would hold."""
     conf = esp_conf(image)
-    if conf == case.installed_conf:
+    if settled(case, conf):
         return judged(case, image), False, 1, ''
     entries = len(re.findall(rb'(?m)^/', conf or b''))
     started = sparse(image, work / f'start-{threading.get_ident()}.img')
     text, epochs = boot(started, case.top / f'{label}.serial')
     for e in epochs:
         apply_epoch(started, e)
-    if esp_conf(started) != case.installed_conf:
+    if not settled(case, esp_conf(started)):
         said = [line.strip() for line in text.splitlines() if 'decided but not finished' in line]
         return f'stuck ({said[-1][:160] if said else "no word of why"})', True, entries, text
     return judged(case, started), True, entries, text
@@ -550,7 +577,7 @@ def cut_rows(case, epochs):
             said = subprocess.run([str(bins / 'paxfat'), '--offset', str(ESP_START), 'ls', str(image)], capture_output=True)
             print(f'R {case.name} point {k}: the tool says {said.stderr.decode(errors="replace").strip()!r}; a power-on there: '
                   f'{did(text)}; the root {classify(case, read_root(on)).split()[0]}')
-        elif conf != case.installed_conf:
+        elif not settled(case, conf):
             finishing.append(k)
     chosen = spread(finishing)
     judged = None if SAMPLE is None else SAMPLE(len(epochs)) | set(finishing[:2])
@@ -605,6 +632,50 @@ def planted():
     except Exception:
         traceback.print_exc()
         row('C-plant', False, 'the harness failed; the trace is above')
+    finally:
+        PROGRAM = 'pax-install'
+
+
+def entries_of(conf):
+    return len(re.findall(rb'(?m)^/', conf or b''))
+
+
+def after_menu(case, epochs):
+    """The menu a one-entry machine ends with, and each of its entries started from the disk."""
+    image = sparse(case.image, case.top / 'after.img')
+    for epoch in epochs:
+        apply_epoch(image, epoch)
+    esp, root = esp_conf(image), read_root(image).get('/boot/limine/limine.conf')
+    ok = esp == case.new_conf and bool(root) and root[4] == case.new_conf and entries_of(case.installed_conf) == 1
+    row(f'{case.name}-menu-after', ok, f'entries before {entries_of(case.installed_conf)}, on the EFI partition after '
+        f'{entries_of(esp)}, in the root {entries_of(root[4] if root else b"")}; the new image\'s menu on both: {ok}')
+    said = []
+    for label, keys in (('default', None), ('second', ['\x1b[B', '\r'])):
+        copy = sparse(image, case.top / f'entry-{label}.img')
+        text, _e = boot(copy, case.top / f'entry-{label}.serial', menu_keys=keys)
+        lines = [x.strip() for x in text.splitlines() if x.strip().startswith('cmdline:')]
+        said.append(('STARTED installed system' in text, lines[-1] if lines else ''))
+    ok = (all(started for started, _l in said) and 'pax.maintenance' not in said[0][1] and said[0][1] != ''
+          and 'pax.maintenance=pxg' in said[1][1])
+    row(f'{case.name}-entries', ok, f'the default entry: {said[0]}; the second: {said[1]}')
+
+
+def planted_menu():
+    """The control: an upgrade that leaves the one-entry menu on the EFI partition must be seen."""
+    global PROGRAM
+    PROGRAM = 'pax-install-plant'
+    try:
+        case = Case('plantmenu', old_menu=True)
+        _text, epochs, image = upgrade(case, 'run')
+        after = sparse(case.image, case.top / 'after.img')
+        for epoch in epochs:
+            apply_epoch(after, epoch)
+        esp = esp_conf(after)
+        row('one-plant', esp != case.new_conf and entries_of(esp) == 1,
+            f'the planted upgrade leaves {entries_of(esp)} entry on the EFI partition')
+    except Exception:
+        traceback.print_exc()
+        row('one-plant', False, 'the harness failed; the trace is above')
     finally:
         PROGRAM = 'pax-install'
 
@@ -1260,6 +1331,21 @@ def main():
         took('the finisher')
         planted()
         took('the planted control')
+        ending()
+    if mode == 'one-entry':
+        # A machine still on the one-entry menu, upgraded to the two-entry one: every durable point and torn write
+        # of the EFI partition, the menu after, both entries started, and the planted control.
+        for profile in ('ext3', 'ext4'):
+            globals()['ROOT_START'] = 69206016 if profile == 'ext3' else 1052672 * 512
+            found = whole_case(f'one-{profile}', profile=profile, old_menu=True)
+            if found:
+                try:
+                    after_menu(found[0], found[1])
+                except Exception:
+                    traceback.print_exc()
+                    row(f'one-{profile}-entries', False, 'the harness failed; the trace is above')
+        globals()['ROOT_START'] = 69206016
+        planted_menu()
         ending()
     if mode == 'many':
         # Thousands of files: the upgrade must come to its decision and be finished in the memory the guest has.
