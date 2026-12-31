@@ -21,7 +21,6 @@ case $tiers in both) tiers='native release';; native|release) ;; *) die 'invalid
 case $accel in auto|tcg|kvm) ;; *) die 'invalid accel';; esac
 need python3 readelf
 D=$PAX_ROOT/tests/mpx3-console-extent.d
-python3 -I "$D/writers.py"
 if [ -z "$images" ]; then
     images=$PAX_BUILD/mpx3-console-extent
     mkdir -p "$images"
@@ -49,6 +48,7 @@ if [ -z "$images" ]; then
 fi
 [ "$noboot" = 0 ] || exit 0
 fail=0
+python3 -I "$D/writers.py" || fail=1
 for tier in $tiers; do
     elf=$images/$tier/kmain_console.elf
     for leg in $legs; do
