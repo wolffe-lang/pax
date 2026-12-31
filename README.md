@@ -833,13 +833,20 @@ installed root needs about twice the archive's size free. Three commands, from t
 - `arm` is root's. Before staging the archive, it checks the receipt, the target, and space on both the root and
   EFI partitions. It refuses the installed image or one built before it, a disk with no model or serial, an
   archive with no boot entry of its own, an edited EFI `limine.conf`, a second arm, and a caller who is not root.
-  It names paths the new image drops and refuses missing components or a change between development and release
-  images. To apply such a plan, use the stick and confirm it there. An older image that does not say its kind is reported as unknown.
+  It names paths the new image drops. If components are missing or the image changes between known development
+  and release kinds, it refuses before staging and keeps the received archive. To accept those losses, run
+  `pax-upgrade arm --allow-removals`, with `--reboot` before or after the option if wanted. Each option may appear
+  once. Arm prints the same changes and names the consent when it succeeds. Path-only changes and unknown
+  information are reported without asking for consent. Older installed versions without this check still arm
+  without the option; the new image's installer does not show those losses until the upgrade is underway.
   Individual commit IDs do not tell you which component is newer. When both images carry order records from the
   same repository and branch, `arm` names any component that would go back and refuses before staging. It also
   refuses inconsistent records, such as two revisions sharing the same position on one branch. A missing or
-  incomparable record is reported as unknown, not as a downgrade. To roll back on purpose, use the stick:
-  it names the changes before asking you to confirm. After the checks, `arm` moves the archive
+  incomparable record is reported as unknown, not as a downgrade. `--allow-removals` cannot waive a downgrade,
+  an older image, unreadable or damaged inputs, space checks, or any other refusal. Arm also protects `/bin/pxg`
+  and its recovery copy, and will not arm while the package client is on trial; start the installed system to
+  finish the trial first. To roll back on purpose, use the stick: it names the changes before asking you to
+  confirm. After the checks, `arm` moves the archive
   into `/var/lib/pax-upgrade/`, verifies it again, puts its kernel on the EFI partition and makes `PAX: upgrade from
   the staged image` Limine's default for the next boot, with a five-second menu.
   On an EFI-space refusal, the received archive stays where it was and nothing is written to the EFI partition.

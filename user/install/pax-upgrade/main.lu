@@ -10,10 +10,11 @@
 //!   hashed as it arrives, synced, read back and hashed again; renamed to
 //!   `received` (its digest beside it) only when both are D. Anything else
 //!   keeps nothing.
-//! - `arm [--reboot]` (root): read the caller's receipt
+//! - `arm [--reboot] [--allow-removals]` (root): read the caller's receipt
 //!   as a newc archive for its kernel, release identity and boot entry. Refuse
 //!   bad receipts, target or space before staging. Name the image's impact;
-//!   component removals or a change of image kind require the stick.
+//!   component removals or a change of image kind require explicit consent.
+//!   Consent does not waive the component order, package-client, or other checks.
 //!   Then rename the archive onto the root, make it root's and verify it again.
 //!   Write and read back the attempts file, the ESP's kernel and targets line,
 //!   the arm record, and last the ESP's limine.conf: the staged entry first
@@ -54,6 +55,10 @@ const ATTEMPTS_ZERO: str = "00000000"
 const UPGRADE_TARGET: str = "/mnt/target"
 const APPLY_RESERVE: int = 8388608
 const STAGED_WORD: str = "pax.staged="
+const PXG_CLIENT: str = "/bin/pxg"
+const PXG_RECOVERY: str = "/usr/lib/pax-recovery/pxg"
+const PXG_STATE: str = "/var/lib/paxage"
+const PXG_CLIENT_RECORD: str = "/var/lib/paxage/client"
 
 struct Up {
     root: str,
@@ -65,7 +70,7 @@ struct Up {
 }
 
 fn usage() -> int {
-    eprint("usage: pax-upgrade receive --sha256 DIGEST < ARCHIVE | arm [--reboot] | disarm | status | clean | apply | boot")
+    eprint("usage: pax-upgrade receive --sha256 DIGEST < ARCHIVE | arm [--reboot] [--allow-removals] | disarm | status | clean | apply | boot")
     2
 }
 
@@ -309,6 +314,11 @@ fn newc_find(path: str, want: List[str], mut paths: Map[str, bool]) -> Map[str, 
         for w in want {
             if w == "/{name}" {
                 if w == COMPONENT_ORDER && ((found[w] else -1) >= 0 || hex8(h, 14)? & 61440 != 32768) { return invalid }
+                if w == PXG_CLIENT || w == PXG_RECOVERY {
+                    if (found[w] else -1) >= 0 || hex8(h, 14)? & 61440 != 32768 || hex8(h, 38)? != 1 || filesize == 0 {
+                        found["{w}!"] = 1
+                    }
+                }
                 found[w] = filesize
                 found["{w}@"] = data
             }
@@ -401,7 +411,61 @@ fn arm_paths(root: str) -> (List[str], bool) {
     (removal_candidates(old), true)
 }
 
-fn arm(mut u: Up, reboot: bool) -> int {
+/// A missing pathname is not an I/O error or a file we could not examine.
+fn arm_path_present(path: str) -> (bool, str) {
+    let _st = fs_lstat(path) else |e| match e {
+        not_found => { return (false, "") },
+        _ => { return (false, "cannot inspect {path}: {e}") },
+    }
+    (true, "")
+}
+
+/// paxage 0.6.0, TRANSACTIONS X14: the separate self-replacement record.
+/// No package client is started; unrecognized state is not taken as idle.
+fn arm_client_trial(root: str) -> str {
+    let path = "{root}{PXG_CLIENT_RECORD}"
+    let bad = "cannot determine the package client trial state from {PXG_CLIENT_RECORD}; finish package recovery first"
+    let st = fs_lstat(path) else |e| match e {
+        not_found => { return "" },
+        _ => { return bad },
+    }
+    if st[0] != 0 || st[6] != 0 || (st[4] & 0o7777) != 0o600 { return bad }
+    let fd = fs_open(path) else |_| { return bad }
+    defer fs_close(fd) else |_| {}
+    let size = fs_size(path) else |_| { return bad }
+    if size <= 0 || size > 4096 { return bad }
+    let bytes = fs_read_at(fd, 0, size) else |_| { return bad }
+    if bytes.len != size { return bad }
+    let text = str_from_utf8(bytes) else |_| { return bad }
+    let lines = text.lines()
+    if lines.len != 5 || !text.ends_with("\n") || lines[0] != "paxage-client 1" { return bad }
+    let active = lines[1].words()
+    let trial = lines[2].words()
+    let failed = lines[4].words()
+    if active.len != 3 || active[0] != "active" || !is_digest(active[2]) { return bad }
+    if lines[3] != "attempt 0" && lines[3] != "attempt 1" { return bad }
+    if lines[4] != "failed -" && (failed.len < 4 || failed[0] != "failed" || !is_digest(failed[2])) { return bad }
+    if lines[2] == "trial -" { return "" }
+    if trial.len != 3 || trial[0] != "trial" || !is_digest(trial[2]) { return bad }
+    "the package client is on trial; start the installed system to finish the trial before arming"
+}
+
+fn arm_client_guard(root: str, found: Map[str, int]) -> str {
+    let trial = arm_client_trial(root)
+    if trial.len != 0 { return trial }
+    let (managed, state_why) = arm_path_present("{root}{PXG_STATE}")
+    if state_why.len != 0 { return state_why }
+    for path in [PXG_CLIENT, PXG_RECOVERY] {
+        let (present, why) = arm_path_present("{root}{path}")
+        if why.len != 0 { return why }
+        if (present || managed) && ((found[path] else -1) <= 0 || (found["{path}!"] else 0) != 0) {
+            return "cannot omit {path} or replace it with an invalid archive entry; keep both package client copies"
+        }
+    }
+    ""
+}
+
+fn arm(mut u: Up, reboot: bool, allow_removals: bool) -> int {
     if !is_root() {
         return refuse("arm", "it needs root: printf '%s\\n' \"$PASSWORD\" | sudo -k -S -p '' pax-upgrade arm")
     }
@@ -466,7 +530,7 @@ fn arm(mut u: Up, reboot: bool) -> int {
     }
     // The archive's own kernel, release and entry.
     var incoming_paths = Map[str, bool]()
-    let wanted = ["/boot/pax", "/etc/pax-release", ENTRY, COMPONENT_ORDER]
+    let wanted = ["/boot/pax", "/etc/pax-release", ENTRY, COMPONENT_ORDER, PXG_CLIENT, PXG_RECOVERY]
     let found = newc_find(src, wanted, mut incoming_paths) else |_| {
         discard_archive(src, sums)
         return refuse("arm", "the staged archive is not a newc archive PAX reads; removed")
@@ -519,13 +583,25 @@ fn arm(mut u: Up, reboot: bool) -> int {
     for word in component_order_lines(order) { print("pax-upgrade: arm: {word}") }
     if order.invalid.len != 0 { return refuse("arm", "invalid component order metadata; use the stick to review this image") }
     if order.older != 0 { return refuse("arm", "a component would go back; use the stick to review and confirm a rollback") }
+    let client_why = arm_client_guard(u.root, found)
+    if client_why.len != 0 { return refuse("arm", client_why) }
+    var consent = ""
     if impact_requires_removals(impact) {
+        let names = words_list(impact.missing)
         var why = impact.other_kind
-        if impact.missing.len != 0 {
-            let missing = "components missing: {words_list(impact.missing)}"
+        if names.len != 0 {
+            let missing = "components missing: {names}"
             why += if why.len == 0 then missing else "; {missing}"
         }
-        return refuse("arm", "{why}; use the stick to confirm this change")
+        if !allow_removals {
+            let action = if names.len == 0 then "change image kind" else if impact.other_kind.len == 0 then "go on without them" else "accept these changes"
+            return refuse("arm", "{why}; use --allow-removals to {action}, or the stick")
+        }
+        if names.len != 0 { consent = "going on without {names}" }
+        if impact.other_kind.len != 0 {
+            let change = "a change from {impact.old_kind} to {impact.new_kind}"
+            consent += if consent.len == 0 then "going on with {change}" else "; going on with {change}"
+        }
     }
     let template = fs_read_text("{work}/entry") else |_| ""
     let (armed_text_conf, conf_why) = armed_conf(template, uuid, digest, conf, profile) // px162: the root's own (checked above)
@@ -584,6 +660,10 @@ fn arm(mut u: Up, reboot: bool) -> int {
             return refuse("arm", "the receipt changed while listing its paths; not armed")
         }
     }
+    // Use the verified archive for the hard client fence, too. Do not switch
+    // the ESP if a trial became visible while preparing the staged image.
+    let staged_client_why = arm_client_guard(u.root, trusted)
+    if staged_client_why.len != 0 { return refuse("arm", staged_client_why) }
     // The writes, each read back; the configuration last.
     let fails = arm_writes(u, st, dev, conf, armed_text_conf)
     if fails.len != 0 { return refuse("arm", "{fails}; not armed") }
@@ -614,6 +694,7 @@ fn arm(mut u: Up, reboot: bool) -> int {
         return refuse("arm", "{cw}; the configuration put back{if pb.len == 0 then "" else " failed too: {pb}"}; not armed")
     }
     up_log(u.root, "armed", "to {to} from {from}, archive sha256 {digest} ({size} bytes), {dev} PARTUUID={uuid}")
+    if consent.len != 0 { print("pax-upgrade: arm: --allow-removals: {consent}") }
     print("pax-upgrade: armed: the next boot upgrades {dev} from {from} to {to} (archive sha256 {short(digest)}); pax-upgrade disarm cancels")
     if reboot {
         print("pax-upgrade: rebooting")
@@ -896,8 +977,16 @@ fn main() -> int {
     let cmd = args[i]
     let n = args.len - i - 1
     if cmd == "receive" && n == 2 && args[i + 1] == "--sha256" { return receive(u, args[i + 2].lower()) }
-    if cmd == "arm" && n == 0 { return arm(mut u, false) }
-    if cmd == "arm" && n == 1 && args[i + 1] == "--reboot" { return arm(mut u, true) }
+    if cmd == "arm" {
+        var reboot = false
+        var allow_removals = false
+        for option in args[i + 1..] {
+            if option == "--reboot" && !reboot { reboot = true }
+            else if option == "--allow-removals" && !allow_removals { allow_removals = true }
+            else { return usage() }
+        }
+        return arm(mut u, reboot, allow_removals)
+    }
     if n != 0 { return usage() }
     if cmd == "disarm" { return disarm(mut u) }
     if cmd == "clean" { return clean(mut u) }
