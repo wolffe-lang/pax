@@ -4,6 +4,7 @@
 review-guest.py REPO WORK INSTALLER TOOLS MOUNT KERNEL LIMINE WITNESS
 
 I-review-list     each disk with what is on it and what becomes of it.
+I-review-names    a label of control bytes is written out, never passed on.
 I-review-writes   the apply's writes, recorded under the disk, against the
                   list: none without an entry, no entry without one.
 I-review-moved    the reviewed disk under another name is named, not used.
@@ -12,6 +13,7 @@ I-review-twin     two disks with the same facts are refused.
 """
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import shutil
@@ -129,7 +131,12 @@ def row(name, body):
 
 # The fixture's disks, the one with two named volumes first: it is the target.
 here, (stick, empty, two, mbr, damaged, mounted) = stick_for('list', REVIEW.format(disk='vda'))
-kept = {'data': two, 'empty': empty, 'mbr': mbr}
+# The second volume's label is someone else's bytes: an escape, a screen
+# clear and a byte that is not UTF-8 (ext2's s_volume_name, 120 into the
+# superblock).
+with two.open('r+b') as f:
+    f.seek(17 * MIB + 1024 + 120)
+    f.write(b'Pr\x1b[2J\xff'.ljust(16, b'\0'))
 pristine = work / 'pristine.img'
 shutil.copyfile(two, pristine)
 reviewed = {}
@@ -139,6 +146,7 @@ def listed():
     before = [D['sha'](p) for p in (two, empty, mbr)]
     text = boot(here, stick, [(two, 'SCREEN-DATA'), (empty, 'SCREEN-EMPTY'), (mbr, 'SCREEN-MBR')])
     assert [D['sha'](p) for p in (two, empty, mbr)] == before, 'a review wrote to a disk'
+    reviewed['text'] = text
     got = records(text)
     assert got and got[0]['record'] == 'review' and len(got[0]['id']) == 64, f'no review: {said(text)}'
     assert got[-1] == {'v': 1, 'record': 'end', 'writes': sum(r['record'] == 'write' for r in got)}, got[-1]
@@ -151,13 +159,25 @@ def listed():
         assert (d['serial'], d['fate']) == (serial, fate) and d['size'] and d['because'], d
     assert disks['vda']['table'] == 'gpt' and disks['vda']['table_id'] and disks['vdc']['table'] == 'mbr', disks
     volumes = [(r['disk'], r['slot'], r['system'], r['name'], r['fate']) for r in got if r['record'] == 'volume']
-    for wanted in (('vda', 1, 'ext2', 'Archive', 'lost'), ('vda', 2, 'ext2', 'Projects', 'lost'),
-                   ('vdc', 1, 'ext2', 'Work', 'kept')):
+    for wanted in (('vda', 1, 'ext2', 'Archive', 'lost'), ('vdc', 1, 'ext2', 'Work', 'kept')):
         assert wanted in volumes, f'{wanted} not among {volumes}'
-    assert all(r.get('size') for r in got if r['record'] in ('volume', 'write')), 'a count with no size'
+    assert any(v[:2] == ('vda', 2) for v in volumes), volumes
+    # A size beside every byte count, in the unit the installer uses elsewhere.
+    sized = [r for r in got if r['record'] in ('disk', 'volume', 'write')]
+    unit = re.compile(r'\d+\.\d (GB|TB)|less than 0\.1 GB')
+    assert all(unit.fullmatch(r.get('size', '')) for r in sized), [r.get('size') for r in sized]
     reviewed['id'] = got[0]['id']
     reviewed['writes'] = [r for r in got if r['record'] == 'write']
     return f'{len(disks)} disks, {len(volumes)} volumes, {len(reviewed["writes"])} writes; nothing written'
+
+
+def names():
+    lines = [line for line in reviewed.get('text', '').split('\n') if line.startswith('{"v":1,"record":')]
+    assert lines, 'there is no list to read'
+    assert all(32 <= ord(c) <= 126 for line in lines for c in line), 'a byte that is not printable in the list'
+    label = [r['name'] for r in map(json.loads, lines) if r['record'] == 'volume' and (r['disk'], r['slot']) == ('vda', 2)]
+    assert [n.lower() for n in label] == ['pr\\x1b[2j\\xff'], f'the label reads {label!r}'
+    return 'an escape and a byte that is not UTF-8 are written out; every line is printable'
 
 
 def replay(path):
@@ -263,6 +283,7 @@ def twin():
 
 
 row('I-review-list', listed)
+row('I-review-names', names)
 row('I-review-writes', writes)
 row('I-review-moved', moved)
 row('I-review-changed', changed)

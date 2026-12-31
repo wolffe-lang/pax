@@ -10,7 +10,13 @@ One JSON object on each line, UTF-8. Every object has `"v":1` and a `record`.
 Within version 1 a field never changes its meaning and never goes away; a
 reader ignores fields and record kinds it does not know. Byte counts and
 offsets are decimal strings, and each one that a person would see has a `size`
-beside it ("268.4 MB").
+beside it, in the units the installer uses elsewhere ("500.1 GB", "1.0 TB",
+or "less than 0.1 GB").
+
+Names read from a disk (model, serial, volume label) are untrusted. Every
+string in the list is printable ASCII: any other byte of a name appears as the
+four characters `\xHH` (two hexadecimal digits), so a decoded name is safe to
+show and nothing from a disk reaches a terminal as a control sequence.
 
 The records, in this order:
 
@@ -23,11 +29,11 @@ The records, in this order:
 
 ```
 {"v":1,"record":"review","id":"5f0c...e1","profile":"ext3","games":false}
-{"v":1,"record":"disk","disk":"vda","model":"","serial":"SCREEN-DATA","bytes":"268435456","size":"268.4 MB","table":"gpt","table_id":"0f3c...","fate":"erased","because":"the disk chosen"}
-{"v":1,"record":"volume","disk":"vda","slot":1,"bytes":"16777216","size":"16.8 MB","system":"ext2","name":"Archive","fate":"lost"}
-{"v":1,"record":"disk","disk":"sda","model":"QEMU HARDDISK","serial":"paxboot","bytes":"70254592","size":"70.3 MB","table":"gpt","table_id":"8d73...","fate":"kept","because":"the boot stick"}
-{"v":1,"record":"write","entry":1,"phase":"log","disk":"vda","what":"the install record","ranges":[["65536","65536"]],"size":"65.5 kB"}
-{"v":1,"record":"write","entry":2,"phase":"gpt","disk":"vda","what":"a new partition table","ranges":[["0","17408"],["268418560","16896"]],"size":"34.3 kB"}
+{"v":1,"record":"disk","disk":"vda","model":"","serial":"SCREEN-DATA","bytes":"268435456","size":"0.3 GB","table":"gpt","table_id":"0f3c...","fate":"erased","because":"the disk chosen"}
+{"v":1,"record":"volume","disk":"vda","slot":1,"bytes":"16777216","size":"less than 0.1 GB","system":"ext2","name":"Archive","fate":"lost"}
+{"v":1,"record":"disk","disk":"sda","model":"QEMU HARDDISK","serial":"paxboot","bytes":"70254592","size":"less than 0.1 GB","table":"gpt","table_id":"8d73...","fate":"kept","because":"the boot stick"}
+{"v":1,"record":"write","entry":1,"phase":"log","disk":"vda","what":"the install record","ranges":[["65536","65536"]],"size":"less than 0.1 GB"}
+{"v":1,"record":"write","entry":2,"phase":"gpt","disk":"vda","what":"a new partition table","ranges":[["0","17408"],["268418560","16896"]],"size":"less than 0.1 GB"}
 {"v":1,"record":"end","writes":2}
 ```
 
