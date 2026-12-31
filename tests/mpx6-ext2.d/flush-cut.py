@@ -5,6 +5,9 @@
                                            does not hold, 2 when a tool or a guest did not run
     flush-cut.py selftest                  the judge on states made up here, each planted fault seen
 
+PAX mounts the volume from its fstab, as an installed system does, and writes back; the case named -written-through has the
+option `sync`, each block awaited as it is written, and the kernel's `fstab:` line must say so.
+
 A case is one volume, one short plan of system calls (tests/mpx6-ext2.d/xr-probe's language) and the two states
 the plan may leave: the old one and the new one. The plan runs once in PAX and once in Linux, each on a fresh
 copy behind tests/mpx6-install.d/flushdisk.py, a disk that keeps only what was flushed and records each FLUSH
@@ -155,6 +158,7 @@ def cases():
     for case in out.values():
         case["steps"] = case["base"] in ("wide-ext4", "pair-ext4", "spread-ext4", "busy-ext4")
         case.setdefault("writers", ("linux", "pax"))
+    out["shrink-ext4-pair-zero" + THROUGH] = dict(out["shrink-ext4-pair-zero"], through=True)
     return out
 
 
@@ -164,8 +168,27 @@ READ = {"shrink": ["stat /mnt/f", "file /mnt/f"],
         "link": ["readlink /mnt/slow"]}
 
 
+THROUGH = "-written-through"
+
+
+def fstab(plan):
+    """The fstab that makes a plan's first mount before the plan runs, as on an installed system: written back, or, where the
+    plan's line ends in `sync`, each block awaited as it is written."""
+    m = re.match(r"^mount (/dev/vda) (/mnt) (\S+) (ro|rw)( sync)?$", plan[0])
+    return f"{m[1]} {m[2]} {m[3]} {m[4]}{',sync' if m[5] else ''} 0 0\n" if m else ""
+
+
+def mode_said(name, plan, text):
+    """Stops a row whose volume was mounted from the fstab, but not written as its plan says."""
+    said = re.findall(r"^fstab: /dev/vda on /mnt: .*$", text.replace("\r", ""), re.M)
+    if fstab(plan) and said and " rw" in plan[0] and ("write-through" in said[0]) != plan[0].endswith(" sync"):
+        raise ToolError(f"{name}: {plan[0]}, and the kernel says {said[0]}")
+    if fstab(plan) and not re.search(r"^fstab: ", text.replace("\r", ""), re.M):
+        raise ToolError(f"{name}: the kernel read no fstab")
+
+
 def write_plan(case):
-    return [f"mount /dev/vda /mnt {case['fs']} rw"] + case["plan"] + ([] if case.get("stay") else ["umount /mnt"])
+    return [f"mount /dev/vda /mnt {case['fs']} rw{' sync' if case.get('through') else ''}"] + case["plan"] + ([] if case.get("stay") else ["umount /mnt"])
 
 
 def read_plan(case):
@@ -525,9 +548,11 @@ class Rig:
         out.mkdir(parents=True, exist_ok=True)
         (out / "plan").write_text("\n".join(plan) + "\n")
         (out / "pax-run").write_text("/bin/xr-probe\n")
+        (out / "fstab").write_text(fstab(plan))
         p = subprocess.run([str(self.repo / "tools/mkinitramfs"), str(out / "fc.cpio"), "/mnt/:755", "/dev/:755",
                             f"/bin/xr-probe={self.work / 'xr-probe'}:755", f"/etc/xr/plan={out / 'plan'}:644",
-                            f"/etc/pax-run={out / 'pax-run'}:644"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                            f"/etc/pax-run={out / 'pax-run'}:644",
+                            f"/etc/fstab={out / 'fstab'}:644"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if p.returncode:
             raise ToolError("mkinitramfs: " + p.stdout.decode()[-300:])
         return out / "fc.cpio"
@@ -570,6 +595,7 @@ class Rig:
         if p.returncode or not answers(text)[2]:
             raise ToolError(f"{out}: the PAX guest did not end: exit {p.returncode}: "
                             f"{p.stdout.decode(errors='replace')[-300:]} {text[-300:]}")
+        mode_said(out, plan, text)
         return text
 
     def linux(self, out, image, plan, sock=None, raw=False):
@@ -1094,7 +1120,16 @@ def selftest():
         assert state(link, *answers(head + rest + "\n")[:2], None)[0] == want, rest
     refused = answers("XRO mount /dev/vda /mnt ext4 ro rc=-1 errno=22\n")
     assert state(link, *refused[:2], None)[0] == "refused"
-    assert wrote(link, {}) and len(cases()) == 24
+    assert wrote(link, {}) and len(cases()) == 25
+    assert fstab(["mount /dev/vda /mnt ext4 rw"]) == "/dev/vda /mnt ext4 rw 0 0\n" and fstab(["mount /dev/vda /mnt ext4 rw sync"]) == "/dev/vda /mnt ext4 rw,sync 0 0\n"
+    assert fstab(["mount dev /dev devtmpfs rw"]) == "" and write_plan(cases()["shrink-ext4-pair-zero" + THROUGH])[0].endswith(" rw sync")
+    mode_said("x", ["mount /dev/vda /mnt ext4 rw"], "fstab: /dev/vda on /mnt: ext4, read-write, data=ordered\r\n")
+    for plan, text in (("rw", "fstab: /dev/vda on /mnt: ext4, read-write, data=ordered, write-through\n"), ("rw sync", "fstab: /dev/vda on /mnt: ext4, read-write\n"), ("rw", "")):
+        try:
+            mode_said("x", ["mount /dev/vda /mnt ext4 " + plan], text)
+        except ToolError:
+            continue
+        raise AssertionError("a volume written otherwise passed")
     assert cls(old[:5 * BS]) == "short" and cls(cut(tail=True)[:5 * BS]) == "short" and cls(old[:5 * BS + 1]) == "other"
     assert cls(cut(4)[:5 * BS]) == "other" and cls(old[:3 * BS], 0) == "short"
     down = [("old", "", 0), ("short", "size 8192", 0), ("short", "size 4096", 0), ("new", "", 0)]
@@ -1132,7 +1167,7 @@ def selftest():
     assert lists_well(True, 2, 2, True) and lists_well(False, 0, 0, True)
     assert not lists_well(True, 1, 0, True)  # what a reader blind to the log counted on Linux's cuts of open-one
     assert not lists_well(True, 0, 0, True) and not lists_well(False, 1, 1, True) and not lists_well(False, 0, 0, False)
-    print("PASS FC-selftest: the classes, the judge and twenty-four cases")
+    print("PASS FC-selftest: the classes, the judge and twenty-five cases")
 
 
 if __name__ == "__main__":

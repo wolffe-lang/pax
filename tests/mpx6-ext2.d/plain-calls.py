@@ -12,6 +12,8 @@ minute. Each row is one boot of tests/mpx6-ext2.d/plain-calls.c on a volume flus
   PC-dir         a small ext4 volume with a directory Linux made, its one block full, and one Linux made and left empty
   PC-wide-ext4   a volume of 100 block groups with a file that has one block in each, as extents
   PC-wide-ext3   the same with a block map
+  PC-through     PC-dir with each block awaited as it is written (the fstab's `sync`); PAX mounts every row's volume from its
+                 fstab, as an installed system does, and writes the others back
 
 Wanted: every call's answer the one POSIX and Linux give (the program holds it), the free blocks and inodes as they are
 counted by e2fsck afterwards, and e2fsck -fn clean. Linux runs the same rows as the control.
@@ -22,7 +24,8 @@ import runpy
 import shutil
 import sys
 
-ROWS = {"PC-dir": ("dir", "ext4"), "PC-wide-ext4": ("wide-ext4", "ext4"), "PC-wide-ext3": ("wide-ext3", "ext3")}
+ROWS = {"PC-dir": ("dir", "ext4"), "PC-wide-ext4": ("wide-ext4", "ext4"), "PC-wide-ext3": ("wide-ext3", "ext3"),
+        "PC-through": ("dir", "ext4")}
 
 
 def judge(text, rc, fsck):
@@ -102,9 +105,11 @@ def guest(fc, rig, out, who, image, fs):
     import time
     tool, serial = fc["tool"], out / "serial"
     (out / "run").write_text(f"/bin/plain-calls {fs}\n")
+    through = out.name.startswith("PC-through-")
+    (out / "fstab").write_text(f"/dev/vda /mnt {fs} {'sync' if through else 'defaults'} 0 0\n")
     cpio = out / "pc.cpio"
     tool(out, rig.repo.resolve() / "tools/mkinitramfs", cpio, "/mnt/:755", "/dev/:755",
-         f"/bin/plain-calls={rig.work / 'plain-calls'}:755", f"/etc/pax-run={out / 'run'}:644")
+         f"/bin/plain-calls={rig.work / 'plain-calls'}:755", f"/etc/pax-run={out / 'run'}:644", f"/etc/fstab={out / 'fstab'}:644")
     if who == "pax":
         tool(out, rig.repo.resolve() / "tools/mkimage", "--conf", rig.repo.resolve() / "boot/limine-initramfs.conf", "--add", cpio,
              "initramfs.cpio", rig.work / "kernel.elf", out / "pc.iso")
@@ -129,6 +134,8 @@ def guest(fc, rig, out, who, image, fs):
     text = said()
     if not re.search(r"^PC end$|^PANIC", text, re.M):
         raise fc["ToolError"](f"the guest did not end: {text[-500:]} {(out / 'qemu.log').read_text(errors='replace')[-300:]}")
+    if who == "pax":
+        fc["mode_said"](out.name, [f"mount /dev/vda /mnt {fs} rw{' sync' if through else ''}"], text)
     return text
 
 
