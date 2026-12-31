@@ -32,9 +32,13 @@ PAX mounts every volume from its fstab, as an installed system does, and writes 
 
 Wanted where a write was refused (vdX's errors in the halt's lines are not 0):
   ANSWERS   the change itself 0; fsync and syncfs EIO, then and after a turn; a later create, chmod and open for writing EROFS;
-            the unmount 0; one line naming the block, and no other of the volume's
+            the unmount 0; one line naming the block, and no other of the volume's. Where the change does not touch the
+            refused block (LATER) the first write to refuse is that of the later create: all is 0 until the turn after it.
+  UNMOUNT   the unmount says how many blocks the disk does not have, and that the volume was not cleanly unmounted
   DISK      e2fsck -fn asks about nothing but what is marked in use without an owner (`leaks`)
-  NAMES     each name of /d opens and is whole, or is not there; no byte of a deleted file in any
+  NAMES     each name of /d opens and is whole, or is not there; no byte of a deleted file in any.
+            A file being shortened whose inode is refused keeps its old length, zeros where the rest was, and more blocks in
+            its count than it has: its indirect block is written before its inode. A power cut there leaves the same.
 and where none was (a change that does not touch the refused block): every answer 0 and e2fsck clean.
 """
 import argparse
@@ -53,6 +57,8 @@ OPS = ("rename", "unlink", "create", "mkdir", "rmdir", "truncate", "link")
 ROWS = {f"change-{op}-{'-'.join(kinds)}": (f"change {op}", kinds) for op in OPS for kinds in (KINDS[:3], KINDS[3:])}
 ROWS |= {"through": ("change rename", ("dir",)), "queued": ("queued", ("itable-new",)), "cleanup": ("cleanup", ("indirect",)), "data": ("data", ("free",)), "early": ("early", ("free",)),
          "over": ("over", ("own",)), "remount": ("remount", ("dir",)), "hiccup": ("change rename", ("once",)), "pair": ("pair", ("part", "none"))}
+# a change that leaves the block of this kind as it is, though the empty file made after it does not
+LATER = {("truncate", "ibmap"), ("link", "ibmap"), ("link", "gdt"), ("link", "sb")}
 FILES = {"a": b"a\n", "b": b"b\n", "c": b"c\n", "g": b"g\n", "f1": b"1\n", "f2": b"2\n"}
 T = 128 << 10
 MBR_START = 2048  # the first partition's sector; the second follows it
@@ -68,7 +74,7 @@ PLANTS = {
     "no-second-try": (BLOCK, "    if home && c0 >= rd(f + CH_TWICE * 8) {", "    if false {", "hiccup"),
     "old-data-shown": (BLOCK, "        put_hw(s, H_FLAGS, hw(s, H_FLAGS) | B_NEW)", "        let _n = s", "data"),
     "overwrite-stops": (BLOCK, "    f & (B_META | B_JMETA) == B_META || f & (B_NEW | B_DATA) == (B_NEW | B_DATA)", "    f & (B_META | B_JMETA) == B_META || f & B_DATA != 0", "over"),
-    "superblock-written": ("ext2/ext2.lu", "        return unmount_stopped(v)", "        let _n = v", "change-rename-dir-itable-bbmap"),
+    "unmount-as-ever": ("ext2/ext2.lu", "        return unmount_stopped(v)", "        let _n = v", "change-rename-dir-itable-bbmap"),
 }
 
 
@@ -140,8 +146,9 @@ def pair_disk(d, imgs):
     return disk
 
 
-def leaks(text):
-    """The lines of an `e2fsck -fn` that say more than: marked in use, or counted, without an owner."""
+def leaks(text, short=False):
+    """The lines of an `e2fsck -fn` that say more than: marked in use, or counted, without an owner; `short`: or an inode
+    that counts more blocks than it has."""
     bad = []
     for line in text.splitlines():
         m = re.match(r"^(Block|Inode) bitmap differences: (.*)$", line)
@@ -157,13 +164,16 @@ def leaks(text):
         if re.search(r"^Unattached (zero-length )?inode|^Free (blocks|inodes) count wrong|^Directories count wrong|^(Deleted|Unused) inode \d+ has zero dtime|"
                      r"^Connect to /lost\+found\? no|^Fix\? no|^Clear\? no|^Padding at end of", line):
             continue
+        m = re.match(r"^Inode \d+, i_blocks is (\d+), should be (\d+)\.", line)
+        if short and m and int(m[1]) > int(m[2]):
+            continue
         if re.search(r"\? +no\b|has deleted/unused inode|multiply-claimed|illegal|invalid|corrupt|bad ", line, re.I):
             bad.append(line)
     return bad
 
 
-def whole(name, fact):
-    """Whether what a second boot read under a name is whole. `fact`: errno, size, read, first, last, foreign; None for a directory."""
+def whole(name, fact, short=False):
+    """Whether what a second boot read under a name is whole. `fact`: errno, size, read, first, last, foreign; None for a directory. `short`: t may be half cut."""
     if fact is None:
         return name in ("e", "m")
     er, size, read, first, last, foreign = fact
@@ -176,7 +186,7 @@ def whole(name, fact):
     if name in ("f1", "f2"):
         return size == 2 and chr(first) == name[1]
     if name == "t":
-        return size in (5, T) and first in (ord("T"), ord("o")) and last == ord("T")
+        return size in (5, T) and first in (ord("T"), ord("o")) and (last == ord("T") or (short and size == T and last == 0))
     return name == "n" and (size == 0 or (size == 5000 and first == last == ord("n")))
 
 
@@ -203,7 +213,8 @@ def judge(row, what, kind, v, disk, text, fsck, text2, state=""):
         return not wrong, "; ".join(wrong) or " ".join(f"{k}={w}" for k, w in want.items())
     got = names(text2, v)
     here = f"STOP v{v} read-all" in text2
-    broken = [f"{n} {x}" for n, x in got.items() if not whole(n, x)]
+    short = (what, kind) == ("change truncate", "itable")
+    broken = [f"{n} {x}" for n, x in got.items() if not whole(n, x, short)]
     kept = [n for n in ("c", "t") if n not in got]  # names no row takes away
     if kind == "own":
         ok, said = answers({"fsyncn": 5, "create": 0, "late": 0, "chmod": 0, "openw": 0})
@@ -234,10 +245,15 @@ def judge(row, what, kind, v, disk, text, fsck, text2, state=""):
             want["fsyncn"] = 5
     else:
         want = changed | {"fsync1": 0, "syncfs1": 0, "late": 0, "chmod": 0, "openw": 0, "fsync2": 0, "syncfs2": 0, "umount": 0}
+    if (first, kind) in LATER:
+        out.append(("REFUSED", refused > 0, f"errors={refused}"))
+        want |= {"fsync1": 0, "syncfs1": 0, "late": 0, "chmod": 0, "openw": 0, "fsync2": 5, "syncfs2": 5}
     ok, said = answers(want)
     out.append(("ANSWERS", ok and [k for _b, k in lines] == ([SAID[kind]] if stopped else []), f"{said} lines={lines}"))
+    ends = re.findall(rf"^ext2: {disk}: unmounted; ([1-9]\d*) blocks were not written after the disk refused one; not cleanly unmounted: ", text, re.M)
+    out.append(("UNMOUNT", len(ends) == (1 if stopped else 0), f"not written: {ends}"))
     if stopped:
-        out.append(("DISK", not leaks(fsck), str(leaks(fsck)[:3])))
+        out.append(("DISK", not leaks(fsck, short), str(leaks(fsck, short)[:3])))
     else:
         out.append(("DISK", fsck.startswith("exit 0\n"), fsck[:60].strip().replace("\n", " ")))
     if first == "early":
@@ -329,6 +345,7 @@ def selftest():
     stop = ("fstab: /dev/vda on /v0: ext2, read-write, write-back\nSTOP v0 mount=0\nSTOP v0 rename=0\nSTOP v0 fsync1=5\nSTOP v0 syncfs1=5\nSTOP v0 late=30\n"
             "STOP v0 chmod=30\nSTOP v0 openw=30\nSTOP v0 fsync2=5\nSTOP v0 syncfs2=5\nSTOP v0 umount=0\nSTOP DONE\n"
             "ext2: vda: block 40, a directory block, refused by the disk: the volume is read-only until it is unmounted\n"
+            "ext2: vda: unmounted; 3 blocks were not written after the disk refused one; not cleanly unmounted: check it (e2fsck -f) before it is used\n"
             "block: vda: 9 reads (72 sectors), 8 writes (64 sectors), 3 flushes, 2 errors, 0 refused\n")
     leak = "exit 4\nUnattached inode 15\nConnect to /lost+found? no\nInode 15 ref count is 1, should be 0.  Fix? no\nBlock bitmap differences:  -9 -(11--12)\nFix? no\n"
     read = ("STOP v0 name a errno=0 size=2 read=2 first=98 last=10 foreign=0\nSTOP v0 name c errno=0 size=2 read=2 first=99 last=10 foreign=0\n"
@@ -358,12 +375,24 @@ def selftest():
     if fails(kind="gdt", t=none, k="exit 0\n") or fails(kind="gdt", t=none) != ["DISK"]:
         bad.append("a change that touches nothing refused")
     for kind in KINDS:  # the kernel's words for each kind, a comma in one of them
-        if fails(kind=kind, t=stop.replace("a directory block", SAID[kind])) or fails(kind=kind, t=re.sub(r"^ext2:.*\n", "", stop, flags=re.M)) != ["ANSWERS"]:
+        if fails(kind=kind, t=stop.replace("a directory block", SAID[kind])) or fails(kind=kind, t=re.sub(r"^ext2:.*, refused by.*\n", "", stop, flags=re.M)) != ["ANSWERS"]:
             bad.append(f"the line for {kind}")
+    if fails(t=re.sub(r"^ext2: vda: unmounted.*\n", "", stop, flags=re.M)) != ["UNMOUNT"]:
+        bad.append("an unmount that says nothing")
+    after = re.sub(r"(fsync1|syncfs1|late|chmod|openw)=\d+", r"\1=0", stop.replace("rename=0", "link=0")).replace("a directory block", SAID["gdt"])
+    if fails("change link", "gdt", after) or fails("change link", "gdt", after.replace("fsync2=5", "fsync2=0")) != ["ANSWERS"] or \
+            fails("change link", "gdt", after.replace("2 errors", "0 errors")) != ["REFUSED", "ANSWERS", "UNMOUNT", "DISK"] or "ANSWERS" not in fails("change link", "itable", after):
+        bad.append("a change that leaves the refused block to a later one")
+    half, count = read.replace("last=84", "last=0"), leak + "Inode 20, i_blocks is 264, should be 104.  Fix? no\n"
+    cut = stop.replace("rename=0", "truncate=0").replace("a directory block", SAID["itable"])
+    if fails("change truncate", "itable", cut, count, half) or fails(k=count, r=half) != ["DISK", "NAMES"] or \
+            fails("change truncate", "itable", cut, count.replace("is 264, should be 104", "is 104, should be 264"), half) != ["DISK"] or \
+            fails("change truncate", "itable", cut, count, half.replace("foreign=0", "foreign=9")) != ["NAMES"]:
+        bad.append("a file half cut")
     source = (HERE.parents[1] / "kernel/ext2/ext2.lu").read_text()
     if any(f'log.put("{w}")' not in source for w in SAID.values() if w):
         bad.append("kernel/ext2 has other words for a refused block")
-    if fails(kind="once", t=once, k="exit 0\n") or fails(kind="once") != ["ONCE", "ANSWERS", "DISK"]:
+    if fails(kind="once", t=once, k="exit 0\n") or fails(kind="once") != ["ONCE", "ANSWERS", "UNMOUNT", "DISK"]:
         bad.append(f"the hiccup: {fails(kind='once')}")
     again = stop.replace("STOP v0 fsync1=5\n", "STOP v0 fsync0=5\nSTOP v0 ro=0\nSTOP v0 rw=30\nSTOP v0 fsync1=5\n")
     if fails("remount", t=again, s="not clean") or fails("remount", t=again, s="clean") != ["NOTCLEAN"] or fails("remount", t=again.replace("rw=30", "rw=0"), s="not clean") != ["ANSWERS"]:
