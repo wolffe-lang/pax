@@ -778,7 +778,12 @@ an attacker**.
 
 The first line keeps the boot console and its serial port. For each additional open line `vterm/` keeps a state
 frame, an input ring frame and two grids at the physical screen’s cell count. Each grid takes one frame per 512
-cells, rounding up. At 160 by 50 cells a line takes 34 frames, or 136 KiB. There is only one physical front grid.
+cells, rounding up. At 160 by 50 cells a line takes 35 frames, or 140 KiB: one is the page table that maps the grids
+as one range, at an address made from the line's number (PML4 slots 418 to 421, 2 MiB a number). There is only one
+physical front grid. Where the cells are is a word of the parser's record, so a cell of any line costs the same to find.
+While a hidden line is written the display counts as held, so nothing is drawn, and a kernel line that comes then
+finds the screen busy and is taken to the console. A byte to the line on the screen asks none of this
+(`tests/mpx3-conspeed`'s C12): it is settled when a write begins and ends, and at a switch.
 The terminal handle is pinned by its controlling session or an open file, never exposed as a device number.
 Releasing the session retires that handle; an inherited descriptor then hangs up rather than following the name.
 
