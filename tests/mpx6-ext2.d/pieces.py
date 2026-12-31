@@ -15,6 +15,10 @@ nothing about an installed system. The kernel's last line must say write-back.
                      a block costs must not grow with the volume. The second is a wide margin, for a copy that hangs.
                      The source lies in a row on the disk: at most one read for PER_REQUEST of its blocks. Into pieces of 64
                      the copy's blocks do too: at most one write for PER_REQUEST of them, and SPARE more.
+  FP-cost-P-V-ahci   the same on an AHCI disk, whose driver takes many blocks in one request.
+  FP-bad-64-384*     the read of the source's block BAD fails, always (QEMU's blkdebug), on both kinds of disk. Wanted: every
+                     block before it copied and counted, then EIO; the copy holds those blocks and nothing else; e2fsck
+                     -fn clean. Beside it a request of many blocks fails whole for the one. Linux's row is told, not judged.
   FP-time-P-M        M MiB (22 and 55): the same, without the bound on lookups or time. MEASURED: the times beside Linux's (the
                      rows that end in -linux), and how long another process waited for its getppid.
 """
@@ -34,9 +38,11 @@ spec.loader.exec_module(cf)
 PER_BLOCK, PER_GROUP, LIMIT_S, GUEST_S = 200, 8, 30, 420
 PER_REQUEST = 8  # blocks a request holds at the least, on the whole, where they lie in a row
 PIECES = (1, 8, 64)
-# name, who, the piece, the volume's MiB, the file's MiB
-ROWS = [(f"FP-cost-{p}-{v}", "pax", p, v, 4) for v in (384, 768) for p in PIECES]
-ROWS += [(f"FP-time-{p}-{m}{t}", w, p, 384, m) for m in (22, 55) for p in PIECES for w, t in (("pax", ""), ("linux", "-linux"))]
+BAD = 300
+# name, who, the piece, the volume's MiB, the file's MiB, the disk
+ROWS = [(f"FP-cost-{p}-{v}{t}", "pax", p, v, 4, d) for d, t in (("vda", ""), ("sda", "-ahci")) for v in (384, 768) for p in PIECES]
+ROWS += [(f"FP-bad-64-384{t}", w, 64, 384, 4, d) for w, d, t in (("pax", "vda", ""), ("pax", "sda", "-ahci"), ("linux", "vda", "-linux"))]
+ROWS += [(f"FP-time-{p}-{m}{t}", w, p, 384, m, "vda") for m in (22, 55) for p in PIECES for w, t in (("pax", ""), ("linux", "-linux"))]
 
 
 def free_runs(out, image):
@@ -68,15 +74,25 @@ def in_pieces(out, image, piece):
     return sum(runs), len(runs)
 
 
-def boot(repo, work, out, who, image):
+def failing(out, image, block):
+    """QEMU's name for the image with every read of file /src's block `block` failing."""
+    at = int(cf.tool(out, "debugfs", "-R", f"bmap /src {block}", image)[1].split()[-1])
+    cfg = out / "blkdebug.cfg"
+    cfg.write_text(f'[inject-error]\nevent = "read_aio"\niotype = "read"\nerrno = "5"\nsector = "{at * 8}"\nonce = "off"\nimmediately = "off"\n')
+    return f"blkdebug:{cfg}:{image}"
+
+
+def boot(repo, work, out, who, image, disk="vda", source=None):
     """One guest, ended by us when it says so or after GUEST_S seconds; what it said."""
     out.mkdir()
     serial, cpio = out / "serial", out / "fp.cpio"
     (out / "run").write_text("/bin/pieces ext4\n")
-    (out / "fstab").write_text("/dev/vda /mnt ext4 defaults 0 0\n")
+    (out / "fstab").write_text(f"/dev/{disk} /mnt ext4 defaults 0 0\n")
     cf.tool(out, repo / "tools/mkinitramfs", cpio, "/mnt/:755", "/dev/:755", f"/bin/pieces={work / 'pieces'}:755", f"/etc/pax-run={out / 'run'}:644",
             f"/etc/fstab={out / 'fstab'}:644")
-    drive = ["-drive", f"file={image},if=none,id=d0,format=raw,cache=writeback", "-device", "virtio-blk-pci,drive=d0,write-cache=on"]
+    drive = ["-drive", f"file={source or image},if=none,id=d0,format=raw,cache=writeback"]
+    drive += {"vda": ["-device", "virtio-blk-pci,drive=d0,write-cache=on"],
+              "sda": ["-device", "ahci,id=ah1", "-device", "ide-hd,drive=d0,bus=ah1.0"]}[disk]
     if who == "pax":
         iso = out / "fp.iso"
         cf.tool(out, repo / "tools/mkimage", "--conf", repo / "boot/limine-initramfs.conf", "--add", cpio, "initramfs.cpio", work / "kernel.elf", iso)
@@ -108,7 +124,7 @@ def boot(repo, work, out, who, image):
     return text
 
 
-def judge(text, blocks, fsck, groups, pax=True, piece=1):
+def judge(text, blocks, fsck, groups, pax=True, piece=1, disk="vda"):
     """What is wrong with a copy; `groups` 0 when its cost is not asked."""
     m = re.search(r"^FP copied errno=(\d+) bytes=(\d+) of=(\d+) calls=\d+ fsync=(\d+) copy-ms=(\d+) fsync-ms=(\d+) ", text, re.M)
     if not m:
@@ -125,7 +141,7 @@ def judge(text, blocks, fsck, groups, pax=True, piece=1):
         out.append("no clean end")
     if fsck:
         out.append(f"e2fsck -fn exit {fsck}")
-    if pax and not re.search(r"^block: vda: .*, policy write-back$", text, re.M):
+    if pax and not re.search(rf"^block: {disk}: .*, policy write-back$", text, re.M):
         out.append("the volume was not written back")
     if groups:
         n, most = lookups(text), blocks * PER_BLOCK + groups * PER_GROUP
@@ -133,7 +149,7 @@ def judge(text, blocks, fsck, groups, pax=True, piece=1):
             out.append("no count of lookups")
         elif n > most:
             out.append(f"{n} lookups in the cache for {blocks} blocks (at most {most})")
-        reads, writes = requests(text)
+        reads, writes = requests(text, disk)
         if reads is None or reads > blocks // PER_REQUEST:
             out.append(f"{reads} reads for the {blocks} blocks of the source (at most {blocks // PER_REQUEST})")
         if piece >= 4 * PER_REQUEST and (writes is None or writes > blocks // PER_REQUEST + SPARE):
@@ -143,13 +159,30 @@ def judge(text, blocks, fsck, groups, pax=True, piece=1):
     return out
 
 
+def judge_bad(text, fsck, copy, source):
+    """What is wrong with a copy whose source has a block that cannot be read; `copy` what the volume holds of it."""
+    m = re.search(r"^FP copied errno=(\d+) bytes=(\d+) of=\d+ calls=\d+ fsync=(\d+) ", text, re.M)
+    if not m:
+        return ["the copy never ended"]
+    out = []
+    if (m[1], m[3]) != ("5", "0"):
+        out.append(f"errno {m[1]} (EIO is 5), fsync {m[3]}")
+    if int(m[2]) != BAD * 4096:
+        out.append(f"{m[2]} bytes copied before the block that cannot be read (wanted {BAD * 4096})")
+    if copy != source[:BAD * 4096]:
+        out.append(f"the copy's {len(copy)} bytes are not the source's up to that block")
+    if not re.search(r"^FP umount errno=0$", text, re.M):
+        out.append("no clean end")
+    return out + ([f"e2fsck -fn exit {fsck}"] if fsck else [])
+
+
 SPARE = 64  # writes that are not the copy's data: the journal, the metadata, the superblock
 
 
-def requests(text):
+def requests(text, disk):
     """(the reads of file data the copy made, all writes from boot to halt)."""
     c = [re.search(rf"^FP {w} io-reads .*?\bdata (\d+)", text, re.M) for w in ("before", "after")]
-    w = re.search(r"^block: vda: \d+ reads .*?, (\d+) writes ", text, re.M)
+    w = re.search(rf"^block: {disk}: \d+ reads .*?, (\d+) writes ", text, re.M)
     return int(c[1][1]) - int(c[0][1]) if all(c) else None, int(w[1]) if w else None
 
 
@@ -158,7 +191,7 @@ def lookups(text):
     return int(c[1][1]) + int(c[1][2]) - int(c[0][1]) - int(c[0][2]) if all(c) else None
 
 
-def run_row(repo, work, name, who, piece, mib, size):
+def run_row(repo, work, name, who, piece, mib, size, on):
     out = work / "fp" / name
     shutil.rmtree(out, ignore_errors=True)
     (out / "tree").mkdir(parents=True)
@@ -167,7 +200,8 @@ def run_row(repo, work, name, who, piece, mib, size):
     cf.tool(out, "mke2fs", "-q", "-F", "-t", "ext4", "-b", 4096, "-I", 256, "-O", cf.PROFILE, "-J", "size=16", "-E",
             "lazy_itable_init=0,lazy_journal_init=0", "-d", out / "tree", image, f"{mib}M")
     free, runs = in_pieces(out, image, piece)
-    text = boot(repo, work, out / "guest", who, image)
+    bad = name.startswith("FP-bad")
+    text = boot(repo, work, out / "guest", who, image, on, failing(out, image, BAD) if bad else None)
     (work / "results" / f"{name}.serial.txt").write_text(text)
     cf.tool(out, "e2fsck", "-fy", "-E", "journal_only", image, ok=None)  # a guest we had to end left a journal to replay
     rc, fsck = cf.tool(out, "e2fsck", "-fn", image, ok=None)
@@ -176,14 +210,20 @@ def run_row(repo, work, name, who, piece, mib, size):
     (work / "results" / f"{name}.stat.txt").write_text(stat)
     parts = len(re.findall(r"(?<!ETB)\(\d+(?:-\d+)?\):", stat.split("EXTENTS:")[-1]))
     cost = name.startswith("FP-cost")
-    why = judge(text, size * 256, rc, (mib + 127) // 128 if cost else 0, who == "pax", piece)
+    why = judge(text, size * 256, rc, (mib + 127) // 128 if cost else 0, who == "pax", piece, on)
+    if bad:
+        cf.tool(out, "debugfs", "-R", f"dump /out {out / 'out'}", image)
+        why = judge_bad(text, rc, (out / "out").read_bytes() if (out / "out").exists() else b"", cf.source(size << 20))
+        if who == "linux":
+            print(f"NOTE {name} judged as PAX's row it would say: {'; '.join(why) or 'nothing'}", flush=True)
+            why = []
     said = re.search(r"^FP copied (.*)$", text, re.M)
-    commits = re.search(r"^journal: vda: (\d+) commits", text, re.M)
-    disk = re.search(r"^block: vda: .*?, (\d+) writes .*?, (\d+) flushes", text, re.M)
+    commits = re.search(rf"^journal: {on}: (\d+) commits", text, re.M)
+    disk = re.search(rf"^block: {on}: .*?, (\d+) writes .*?, (\d+) flushes", text, re.M)
     print(f"NOTE {name} {free} blocks free in {runs} pieces; {said[1] if said else 'no end'}; lookups={lookups(text)} pieces-of-the-copy={parts} "
           f"commits={commits[1] if commits else '-'} writes={disk[1] if disk else '-'} flushes={disk[2] if disk else '-'}", flush=True)
-    word = "FAIL" if why else "CONTROL" if who == "linux" else "PASS" if cost else "MEASURED"
-    print(f"{word} {name}: {'; '.join(why) or 'whole, equal and clean'}", flush=True)
+    word = "FAIL" if why else "CONTROL" if who == "linux" else "PASS" if cost or bad else "MEASURED"
+    print(f"{word} {name}: {'; '.join(why) or 'every block before the bad one, then EIO, and clean' if bad else 'whole, equal and clean'}", flush=True)
     shutil.rmtree(out)
     return not why
 
@@ -214,11 +254,17 @@ def selftest():
                      ("compare equal", "compare DIFFERENT"), ("umount errno=0", "umount errno=16"), ("hits 90100", "hits 107090100"),
                      ("FP after io-cache", "FP afte io-cache"), ("data 40", "data 1024"), ("copy-ms=900", "copy-ms=30000"), ("policy write-back", "policy write-through"), ("FP copied", "FP at 3 s: 4096 bytes\nFP copie")):
         assert old in good and len(judge(good.replace(old, new), 1024, 0, 3)) == 1, old
-    assert judge(good, 1024, 0, 3, piece=64) == [] and len(judge(good.replace(" 90 writes", " 1047 writes"), 1024, 0, 3, piece=64)) == 1
+    assert judge(good, 1024, 0, 3, piece=64) == [] and judge(good.replace(": vda:", ": sda:"), 1024, 0, 3, disk="sda") == [] and len(judge(good.replace(" 90 writes", " 1047 writes"), 1024, 0, 3, piece=64)) == 1
     assert judge(good.replace(" 90 writes", " 1053 writes"), 1024, 0, 3, piece=1) == []
     assert len(judge(good, 1024, 4, 3)) == 1 and judge(good.replace("hits 90100", "hits 107090100"), 1024, 0, 0) == []
-    assert len(ROWS) == 18 and len({r[0] for r in ROWS}) == 18
-    print("PASS FP-selftest: the judge, and eighteen rows")
+    src = cf.source(4 << 20)
+    bad = f"FP copied errno=5 bytes={BAD * 4096} of=4194304 calls=2 fsync=0 copy-ms=9\nFP umount errno=0\n"
+    assert judge_bad(bad, 0, src[:BAD * 4096], src) == [] and judge_bad("", 0, b"", src)
+    for old, new in (("errno=5", "errno=0"), (f"={BAD * 4096}", f"={BAD * 4096 - 4096}"), ("fsync=0", "fsync=5"), ("umount errno=0", "umount errno=16")):
+        assert len(judge_bad(bad.replace(old, new), 0, src[:BAD * 4096], src)) == 1, old
+    assert len(judge_bad(bad, 4, src[:BAD * 4096], src)) == 1 and len(judge_bad(bad, 0, src[:BAD * 4096 + 4096], src)) == 1
+    assert len(ROWS) == 27 and len({r[0] for r in ROWS}) == 27
+    print("PASS FP-selftest: the judges, and twenty-seven rows")
 
 
 if __name__ == "__main__":
