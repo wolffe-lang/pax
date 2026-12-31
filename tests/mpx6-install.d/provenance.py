@@ -128,11 +128,20 @@ def dry_run_proof(text, dt, stick, here, before, after):
     log = D['run'](dt/'paxfat', '--offset', 2*D['MIB'], 'cat', stick, '/pax/logs/install-1.txt')
     (here/'stick-transcript.txt').write_text(log)
     token = [line for line in text.splitlines() if line.startswith('confirmation ERASE /dev/vda ')]
-    if (text.count('INSTALLER-EXIT-0\n') != 1 or 'PAX install plan v2\n' not in text
-            or len(token) != 1 or not token[0].endswith(' 268435456 transcript ext3')
-            or 'mode --dry-run\n' not in log or 'The root file system is ext3 (default), journalled (data=ordered).\n' not in log
-            or before['data.img'] != after['data.img'] or before['live.img'] == after['live.img']):
-        print(f'FAIL {row}: expected v2/token/exit 0, stick transcript and an unchanged target', flush=True)
+    notice = 'The root file system is ext3 (default), journalled (data=ordered).\n'
+    # The legacy dry run returns without a second log flush: the stick
+    # transcript includes the inventory and mode, not the plan and notice.
+    checks = {
+        'exit 0': text.count('INSTALLER-EXIT-0\n') == 1,
+        'v2 plan and notice on the console': 'PAX install plan v2\n' in text and notice in text,
+        'exact token suffix': len(token) == 1 and token[0].endswith(' 268435456 transcript ext3'),
+        'stick transcript': 'mode --dry-run\n' in log and 'serial=SCREEN-DATA\n' in log and notice not in log,
+        'target unchanged': before['data.img'] == after['data.img'],
+        'stick changed': before['live.img'] != after['live.img'],
+    }
+    failures = [name for name, ok in checks.items() if not ok]
+    if failures:
+        print(f'FAIL {row}: {", ".join(failures)}', flush=True)
         return False
     print(f'PASS {row}: ext3 v2 plan/token, exit 0, stick transcript written, target unchanged', flush=True)
     return True
