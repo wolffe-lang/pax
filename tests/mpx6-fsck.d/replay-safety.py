@@ -338,15 +338,12 @@ class Rows:
             self.refusal(name, self.logged(name, base, txs), LAYOUT)
         for name, txs in layout:
             self.row(name, lambda name=name, txs=txs: layout_row(name, txs))
-        def late_orphan():
-            v = self.volume(base)
-            try:  # the first file (mode 0100000) with a name past the reserved inodes
-                ino = next(n for n in range(12, 200) if (lambda i: struct.unpack_from('<H', i)[0] & 0xf000 == 0x8000 and
-                           struct.unpack_from('<H', i, 26)[0])(v.block(itable + (n - 1) * isize // bs)[(n - 1) * isize % bs:]))
-            finally:
-                v.f.close()
-            self.refusal('late-orphan', self.logged('late-orphan', base, [[f'patch 0 1256 {le(ino)}']]), b'waits to be cut to its size')
-        self.row('late-orphan', late_orphan)
+        # Inode 12, free on this empty volume, becomes a file of 5,000 bytes with one link (inodes.rst: i_mode,
+        # i_size_lo, i_links_count), and heads the list.
+        file12 = le(0x81a4, 2) + le(0, 2) + le(5000) + le(0) * 4 + le(0, 2) + le(1, 2)
+        self.row('late-orphan', lambda: self.refusal(
+            'late-orphan', self.logged('late-orphan', base, [[f'patch {itable} {11 * isize} {file12}', f'patch 0 1256 {le(12)}']]),
+            b'waits to be cut to its size'))
         # The root's i_faddr: pass 1 refuses it; inode 8's bytes in the same block are unchanged.
         self.row('late-pass', lambda: self.refusal(
             'late-pass', self.logged('late-pass', base, [[f'patch {itable} {isize + 112} 01000000']]),
