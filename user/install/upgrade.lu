@@ -94,34 +94,6 @@ fn absent_row(path: str) -> Row {
     Row { kind: "", mode: 0, uid: 0, gid: 0, size: 0, digest: "-", path: path }
 }
 
-/// Whether a parent of `host` is no directory, so nothing can be at `host` (ENOTDIR). A link
-/// that cannot be followed is not one: the kernel's own refusal stands then.
-fn below_a_file(host: str) -> bool {
-    var at = ""
-    let parts = host.split("/")
-    for k in 0..parts.len - 1 {
-        if k > 0 { at += "/" }
-        at += parts[k]
-        if at.len == 0 { continue }
-        let st = fs_lstat(at) else |_| { return false }
-        if st[0] == 1 || fs_is_dir(at) { continue }
-        return fs_exists(at)
-    }
-    false
-}
-
-/// Whether anything is at `host`: "there", "absent", or why that cannot be told. Only ENOENT, and
-/// a parent that is no directory, say absent: a path that could not be read is never planned as one
-/// the new image may fill.
-fn presence(host: str) -> str {
-    let _st = fs_lstat(host) else |e| match e {
-        not_found => { return "absent" },
-        denied => { return if below_a_file(host) then "absent" else "permission denied" },
-        io => { return if below_a_file(host) then "absent" else "I/O error" },
-    }
-    "there"
-}
-
 /// Why `target_row` failed at `host`: the lstat's refusal, or else its bytes or link.
 fn why_unread(host: str) -> str {
     let at = presence(host)
@@ -362,18 +334,6 @@ fn known_texts(old: Manifest, payload: str) -> List[str] {
     k
 }
 
-/// The ESP's file `dst` as the target has it, hashed (by paxfat cat).
-fn esp_sha(dev: str, dst: str, tools: str, work: str, n: int) -> str {
-    let (status, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", "cat", dev, dst], work, "esp-{n}")
-    if status != 0 { return "absent" }
-    hash_file("{work}/esp-{n}.out") else |_| "absent"
-}
-
-fn esp_failure(work: str, tag: str, op: str, path: str, status: int) -> str {
-    let err = (fs_read_text("{work}/{tag}.err") else |_| "").trim()
-    if err.len == 0 then "paxfat {op} {path} exited {status}" else "paxfat {op} {path} exited {status}: {err}"
-}
-
 /// The whole ordered ESP plan compared with its current free clusters. A
 /// source already present byte-for-byte is not written by esp_write.
 fn esp_space(dev: str, files: List[List[str]], tools: str, work: str) -> (str, int, int) {
@@ -396,33 +356,6 @@ fn esp_space(dev: str, files: List[List[str]], tools: str, work: str) -> (str, i
     if need < 0 || have < 0 { return ("{dev}'s EFI partition: invalid paxfat space counts", -1, -1) }
     if need > have { return ("{dev}'s EFI partition: esp-space: need {need} bytes, have {have}", need, have) }
     ("", need, have)
-}
-
-/// `src`'s bytes at the ESP's `dst`, made or replaced, and read back: "" or why not. paxfat replaces only
-/// a file that is there; one that was lost is made again, with its directories. `n` names the scratch files.
-fn esp_write(dev: str, src: str, dst: str, tools: str, work: str, n: int) -> str {
-    let want = file_sha(src)
-    let have = esp_sha(dev, dst, tools, work, n)
-    if have == want { return "" }
-    let op = if have == "absent" then "copy" else "replace"
-    if have == "absent" {
-        // Re-create missing parents. A parent already there is not a failure.
-        var parent = ""
-        let parts = dst.split("/")
-        for k in 1..parts.len - 1 {
-            parent += "/{parts[k]}"
-            let (status, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", "mkdir", dev, parent], work, "esp-mkdir")
-            if status != 0 {
-                let err = (fs_read_text("{work}/esp-mkdir.err") else |_| "").trim()
-                if err != "paxfat: exists" { return esp_failure(work, "esp-mkdir", "mkdir", parent, status) }
-            }
-        }
-    }
-    let (status, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", op, dev, src, dst], work, "esp-put")
-    if status != 0 { return esp_failure(work, "esp-put", op, dst, status) }
-    let back = esp_sha(dev, dst, tools, work, n)
-    if back != want { return "the ESP's {dst} read back has sha256 {short(back)}, not {short(want)}" }
-    ""
 }
 
 /// Get the root UUID and byte offset together from paxgpt's verified

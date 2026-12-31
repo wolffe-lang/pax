@@ -2,7 +2,6 @@
 //! maintenance/rescue input is recommended. Every source byte is hashed before
 //! copying and again afterward; detected mutation aborts before target writes.
 
-use std.x.crypto.sha2
 
 struct Entry {
     path: str,
@@ -64,37 +63,6 @@ fn metadata_equal(a: List[int], b: List[int]) -> bool {
         if a[i] != b[i] { return false }
     }
     true
-}
-
-fn hash_file(path: str) -> str ! {io} {
-    let fd = fs_open(path) else |_| { return io }
-    defer fs_close(fd) else |_| {}
-    var hash = sha2.new256()
-    loop {
-        region chunk {
-            let data = fs_read_chunk(fd, 65536) else |e| match e {
-                eof => { break },
-                io => { return io },
-            }
-            // The pinned sha2 update replaces its buffer. Keep that scratch
-            // in this region and carry only scalar state back into storage
-            // the outer hash already owns (bounded memory across file size).
-            var next = copy hash
-            sha2.update256(mut next, data)
-            hash.h0 = next.h0
-            hash.h1 = next.h1
-            hash.h2 = next.h2
-            hash.h3 = next.h3
-            hash.h4 = next.h4
-            hash.h5 = next.h5
-            hash.h6 = next.h6
-            hash.h7 = next.h7
-            hash.total = next.total
-            (mut hash.buf).reset()
-            for b in next.buf { (mut hash.buf).push(b) }
-        }
-    }
-    sha2.to_hex(sha2.final256(take hash))
 }
 
 /// The package client's two copies and the recovery copy's directory are root's and 0755 on every root, whatever the

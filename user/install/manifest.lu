@@ -129,10 +129,6 @@ fn parse_manifest(text: str) -> Manifest ! {invalid} {
     m
 }
 
-fn file_sha(path: str) -> str {
-    hash_file(path) else |_| "-"
-}
-
 /// The kernel row's commit in a pax-release text ("unknown" without one).
 fn release_commit(text: str) -> str {
     for line in text.lines() {
@@ -188,10 +184,6 @@ fn image_manifest(base: str, rows: List[Entry], source: str) -> Manifest {
 
 fn same_image(a: Manifest, b: Manifest) -> bool {
     a.commit == b.commit && a.kernel == b.kernel && a.release == b.release && a.files == b.files
-}
-
-fn short(digest: str) -> str {
-    if digest.len > 12 then digest[0..12] else digest
 }
 
 /// The contract's item 1: a fresh install's own manifest, so it can be
