@@ -1241,6 +1241,25 @@ count ext2 and ext3 can name. It keeps one bit per block and three bytes per ino
 1,073,741,824 inodes or 1,048,576 groups by name. See `docs/BOOT.md`,
 "Checking a volume from rescue".
 
+### `rename` and `renameat2`: what is promised
+
+`rename(2)` (82), `renameat(2)` (264) and `renameat2(2)` (316, with no flag or RENAME_NOREPLACE) move a name of a file or
+of a directory. With RENAME_NOREPLACE a taken new name answers EEXIST and nothing changes; the look and the move are one
+step, so of two programs that ask for one free name only one gets it. RENAME_EXCHANGE, RENAME_WHITEOUT and unknown flags
+answer EINVAL. Between two file systems the answer is EXDEV.
+
+| File system | Rename | If the power is cut while a program renames |
+|---|---|---|
+| ext3, and ext4 with a journal | as above | once the journal has been replayed (by PAX as it mounts, or by `e2fsck`) each file or folder has exactly one of its names |
+| ext2, and any volume without a journal | as above | nothing is promised: a move between directories can leave two names or none; `e2fsck` repairs the volume |
+| the tree in memory, and each `tmpfs` | as above | nothing in memory is kept |
+| `/dev`, `/dev/pts`, `/proc`, `/sys` | nothing is renamed: EEXIST for a taken name with RENAME_NOREPLACE, else EXDEV | |
+| FAT and other types | the kernel does not mount them (`mount(2)` answers ENODEV) | |
+
+A rename that has returned is not yet on the disk: `fsync(2)`, `syncfs(2)` or `sync(2)` put it there. The power-cut rows
+kill the machine under QEMU, where what the disk was given stays in the order it was given; a disk that reorders writes it
+has not been told to flush is not covered by them.
+
 ## Tests
 
 Every suite is a script under `tests/` that builds images, boots them under QEMU and asserts the serial log, the exit
