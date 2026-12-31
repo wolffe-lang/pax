@@ -4217,8 +4217,13 @@ pub fn wbuf(v: u64, ino: u64, blk: u64, off: u64, want: u64, made: bool) -> (u64
     let n = if want < b - o { want } else { b - o }
     let a = if made || (o == 0 && n == b) { block.fresh_data(vw(v, V_DEV), blk, b) } else { dget(v, blk) }
     if a == 0 {
-        // a file never ends past the data that was written to it: the journal stops, so no commit names this block
-        if made && vw(v, V_EXT) != 0 { journal.unfilled(v) }
+        // A file never ends past the data that was written to it: the journal stops, so no commit names this block, and the file ends
+        // before it for whoever reads it while the volume stays mounted
+        if made && vw(v, V_EXT) != 0 {
+            journal.unfilled(v)
+            let x = inode(v, ino)
+            if x != 0 && size(v, ino) > off { xw_set_size(x, off) }
+        }
         return (0, 0)
     }
     if made { block.new_data(vw(v, V_DEV), blk, b) } // on the disk the block still holds what another file left
