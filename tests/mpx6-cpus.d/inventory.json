@@ -2473,120 +2473,127 @@
   [
     "global",
     "kernel/screen/screen.lu",
-    932,
+    953,
     "<module>",
     "var readback: bool = false"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    949,
+    970,
     "<module>",
     "var probe_read: u64 = 0"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    950,
+    971,
     "<module>",
     "var probe_write: u64 = 0"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    955,
+    976,
     "<module>",
     "var forced: u64 = 0"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    956,
+    977,
     "<module>",
     "var decided: bool = false"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    1037,
+    1058,
     "<module>",
     "var spent: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1797,
+    1825,
     "put_shown",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1832,
+    1860,
     "batch_begin",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1845,
+    1873,
     "batch_end",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1866,
+    1894,
     "release",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1891,
+    1926,
     "hold",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1909,
+    1944,
     "give_back",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1986,
+    2021,
     "attach",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2088,
+    2123,
     "answer",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2119,
+    2154,
     "mouse_reset",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2132,
+    2167,
     "pointer",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2200,
+    2235,
     "cell_colour",
+    "let flags = unsafe { pax_irq_save() }"
+  ],
+  [
+    "irq-save",
+    "kernel/screen/screen.lu",
+    2449,
+    "show_line",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
@@ -3103,49 +3110,49 @@
   [
     "global",
     "kernel/user/user.lu",
-    2835,
+    2836,
     "<module>",
     "var end_cmd: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2836,
+    2837,
     "<module>",
     "var end_pid: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2837,
+    2838,
     "<module>",
     "var end_name: u64 = 0"
   ],
   [
     "global",
     "kernel/user/user.lu",
-    2838,
+    2839,
     "<module>",
     "var end_len: u64 = 0"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    2919,
+    2920,
     "say_killed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/user/user.lu",
-    3045,
+    3046,
     "end_processes",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/user/user.lu",
-    3082,
+    3083,
     "the_end",
     "let _off = sync.irq_save()"
   ],
@@ -3397,224 +3404,224 @@
   [
     "global",
     "kernel/xhci/xhci.lu",
-    253,
+    256,
     "<module>",
     "var storage: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    270,
+    273,
     "page",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    290,
+    293,
     "say_error",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    473,
+    480,
     "raw_flush",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    484,
+    491,
     "raw_flush",
     "let saved = sync.acquire(sync.console())"
-  ],
-  [
-    "irq-save",
-    "kernel/xhci/xhci.lu",
-    625,
-    "command",
-    "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
     633,
     "command",
+    "let saved = sync.irq_save()"
+  ],
+  [
+    "irq-save",
+    "kernel/xhci/xhci.lu",
+    641,
+    "command",
     "let s = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    665,
+    673,
     "control_k",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    682,
+    690,
     "control_k",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    744,
+    752,
     "log_bytes",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    790,
+    798,
     "refuse_pointer",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    847,
+    855,
     "pointer",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    854,
+    862,
     "pointer",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    917,
+    925,
     "configure",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1050,
+    1058,
     "configure",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1056,
+    1064,
     "configure",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1072,
+    1080,
     "configure",
     "let s = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1079,
+    1087,
     "configure",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1188,
+    1196,
     "bulk_start",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1254,
+    1262,
     "say_removed",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1422,
+    1430,
     "bulk_poll",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1473,
+    1481,
     "command_now",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1496,
+    1504,
     "control_now",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1557,
+    1565,
     "drive_storage",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1591,
+    1599,
     "drive_storage",
     "let saved = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1602,
+    1610,
     "drive_storage",
     "let flags = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1731,
+    1739,
     "discard_allocations",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1858,
+    1866,
     "detach",
     "let saved = sync.irq_save()"
   ],
   [
     "lock",
     "kernel/xhci/xhci.lu",
-    1875,
+    1883,
     "detach",
     "let s = sync.acquire(sync.console())"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1882,
+    1890,
     "detach",
     "let s = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1965,
+    1973,
     "ask_recover",
     "let saved = sync.irq_save()"
   ],
   [
     "irq-save",
     "kernel/xhci/xhci.lu",
-    1972,
+    1980,
     "ask_recover",
     "let s = sync.irq_save()"
   ],
