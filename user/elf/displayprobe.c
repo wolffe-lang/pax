@@ -6,7 +6,8 @@
  *   displayprobe            every row but the ones below, as the first process
  *   displayprobe panic HOW  a child holds the screen (HOW `idle`, or `draw`:
  *                           three threads drawing without pause), then the
- *                           test kernel's op 0x5105cd04 panics it
+ *                           test kernel's op 0x5105cd04 panics it; HOW `hidden`: no holder, a write to
+ *                           a hidden text terminal under way instead
  *   displayprobe stuck      the holder is killed under pax.slowleave
  *   displayprobe end        the first process ends while a child that ignores
  *                           every signal it can holds the screen and draws
@@ -740,6 +741,18 @@ int main(int argc, char **argv) {
     sigaction(SIGINT, &sa, 0);
     sh = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (sh == MAP_FAILED) { printf("DPYERR shared\nDPYDONE\n"); return 1; }
+    if (!strcmp(mode, "panic") && argc > 2 && !strcmp(argv[2], "hidden")) {
+        /* No session on the console and a write under way on a hidden text terminal: the report belongs on the screen. */
+        step("panic", 0);
+        signal(SIGHUP, SIG_IGN);
+        int left = ioctl(0, TIOCNOTTY), hidden = open("/dev/tty2", O_RDWR);
+        if (left || hidden < 0 || write(hidden, "hidden\r\n", 8) != 8) { printf("DPYERR hidden %d %d errno=%d\nDPYDONE\n", left, hidden, errno); return 1; }
+        static const char clean[] = "\033[H\033[2J";
+        if (write(1, clean, sizeof clean - 1) != sizeof clean - 1) return 1;
+        printf("DPYPANIC %ld\n", syscall(SYS_getppid, 0x5105cd04));
+        printf("DPYDONE\n");
+        return 1;
+    }
     if (!strcmp(mode, "panic")) {
         drawing = argc > 2 && !strcmp(argv[2], "draw");
         held_by_child("panic");
