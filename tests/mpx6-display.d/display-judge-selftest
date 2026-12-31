@@ -212,6 +212,7 @@ class Session:
     def panic(self):
         self.line('DPYSTEP panic 0')
         self.dump('panic', 0)
+        self.log += self.f.get('open', b'')  # a clear by the program, its line not ended
         self.line('PANIC a test 0x0000000000000000')
         self.dump('panic-held', 8)
         self.dump('panic-held', 9)
@@ -330,6 +331,8 @@ ONES = [
     ('panic', 'panic', {}, set()),
     ('panic: drawn over later', 'panic', dict(dump={('panic-held', 9): corner}), {'panic-held'}),
     ('panic: no line', 'panic', dict(drop=['PANIC']), {'panic-held'}),
+    ('panic: after a clear on the same line', 'panic', dict(open=b'\x1b[H\x1b[2J'), set()),
+    ('panic: the word inside a line', 'panic', dict(text=[('PANIC a', 'no PANIC a')]), {'panic-held'}),
 ]
 
 
