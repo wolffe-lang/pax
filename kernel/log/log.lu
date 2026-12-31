@@ -26,7 +26,8 @@
 //! program's ordinary life (an exec, an exit, a death by a signal's
 //! default action or by a fault, the counts after a run) are written
 //! at 6, info: under `quiet`, once the first program starts, they stay
-//! off the screen while warnings and worse still draw.
+//! off the screen. Even a warning never draws over a controlling session.
+//! The fatal path alone gets a clean screen after stopping the other CPUs.
 //!
 //! The level of the line being written is one word in kernel/kmsg's
 //! state: a thread writes with IF clear or under `sync.console()`, so
@@ -77,7 +78,7 @@ pub fn set_quiet(on: bool) {
 extern "c" let pax_log_line: *u64
 
 fn lw(i: u64) -> u64 {
-    // # Safety: boot/console.S's two words after pax_log_quiet; i < 2.
+    // # Safety: boot/console.S reserves four words here; i < 4.
     unsafe { ((pax_log_line as u64 + i * 8) as *u64).read_volatile() }
 }
 
@@ -85,6 +86,29 @@ fn put_lw(i: u64, v: u64) {
     // # Safety: as `lw`.
     unsafe { ((pax_log_line as u64 + i * 8) as *u64).write_volatile(v) }
 }
+
+// Only sched's controlling-session setter changes the owner. A line in
+// progress can lose the screen, never gain it in the middle of the line.
+const OWNED: u64 = 2
+const FATAL: u64 = 3
+
+pub fn console_owned(on: bool) {
+    put_lw(OWNED, if on { 1 } else { 0 })
+    if on && lw(1) == 1 { put_lw(1, 2) }
+}
+
+fn visible(priority: u64) -> bool {
+    lw(OWNED) == 0 && priority < kmsg.console_level()
+}
+
+/// Mark the first fatal record before its line is written. Neither a
+/// supplied priority nor text written to /dev/kmsg can request a takeover.
+pub fn fatal_start() {
+    if lw(OWNED) != 0 && lw(FATAL) == 0 { put_lw(FATAL, kmsg.next() + 1) }
+}
+
+/// One plus the sequence, or zero on an unowned screen or a normal halt.
+pub fn fatal_mark() -> u64 { lw(FATAL) }
 
 /// The level of the line about to be written (before its first byte).
 pub fn at(level: u64) {
@@ -102,7 +126,7 @@ fn level() -> u64 {
 fn emit(b: u8) {
     var how = lw(1)
     if how == 0 {
-        how = if level() < kmsg.console_level() { 1 } else { 2 }
+        how = if visible(level()) { 1 } else { 2 }
         put_lw(1, how)
     }
     kmsg.stage(b as u64)
@@ -125,7 +149,7 @@ pub fn put(s: str) {
 pub fn end() {
     var how = lw(1)
     if how == 0 {
-        how = if level() < kmsg.console_level() { 1 } else { 2 }
+        how = if visible(level()) { 1 } else { 2 }
     }
     if how == 1 {
         serial.put(13)
@@ -215,7 +239,7 @@ pub fn set_console_level(v: u64) {
 /// `facility`, and a line on the console as a kernel line at that level
 /// is. A line of the kernel's own being written is left as it is.
 pub fn inject(level: u64, facility: u64, from: u64, n: u64) {
-    let shown = level < kmsg.console_level()
+    let shown = visible(level)
     var i: u64 = 0
     while i < n {
         let b = kmsg.user_at(from + i) as u8

@@ -1,13 +1,12 @@
 //! screen — the console drawn on the framebuffer (px19): a text grid in
-//! a bitmap font, colours, a cursor and scrolling, fed the same bytes as
-//! the serial console.
+//! a bitmap font, colours, a cursor and scrolling. Program output and
+//! keyboard echo remain separate from the kernel log.
 //!
-//! **One hook.** Every byte the kernel or a program writes to the
-//! console reaches the wire through `serial.put` (kernel/log's lines,
-//! kernel/console's echo, kernel/user's `write`), and `serial.put` hands
-//! it to `put` here. Before the screen is attached (kernel/fb, after
-//! PAX's paging is up), `put` keeps the bytes in boot/screen.S's 16 KiB
-//! early buffer; `attach` clears the screen and replays them, so the
+//! **One hook.** A terminal byte reaches `put` here through kernel/serial.
+//! Kernel log bytes take this route only when the screen has no session
+//! and the console level permits them. Until kernel/fb attaches the screen
+//! after paging starts, `put` keeps the bytes in the 16 KiB early buffer
+//! in boot/screen.S; `attach` clears the screen and replays them, so the
 //! screen shows the boot from its first line. A kernel that never
 //! attaches only fills the buffer (counted when it overflows).
 //!
@@ -183,6 +182,7 @@
 //! other kernel's source.
 
 use boot_info
+use kmsg
 use triage
 
 extern "c" fn pax_irq_save() -> u64
@@ -2215,3 +2215,53 @@ pub fn deferred() -> bool { sv(S_BOOT) == 2 }
 /// Pause direct writes across the CR3 switch; retain the transcript for fb.start.
 pub fn pause_early() { if sv(S_BOOT) != 0 { put_sv(S_ON, 0) } }
 pub fn scale() -> u64 { sv(S_SCALE) }
+
+/// The first fault record and those that followed, on a fresh grid. The
+/// panic path has stopped other processors. Never wait on the holder or its
+/// space, and never interpret a session's cursor, palette, or partial escape
+/// sequence. Keep drawing deferred through the clear and replay; give_back
+/// invalidates the front grid and draws the complete picture with margins.
+pub fn emergency(first: u64) {
+    if sv(S_ON) == 0 || sv(S_BOOT) != 0 { return }
+    put_sv(S_ON, 0) // a second fault in the redraw must not enter it again
+    put_sv(S_HELD, 1)
+    put_sv(S_BATCH, 0)
+    put_sv(S_BUSY, 1)
+    put_sv(S_KEPT, 0)
+    put_sv(S_CUR, 0)
+    put_sv(S_PTR, 0)
+    put_sv(S_ALT, 0)
+    put_sv(S_CX, 0)
+    put_sv(S_CY, 0)
+    put_sv(S_VISIBLE, 1)
+    put_sv(S_ESC, 0)
+    put_sv(S_UN, 0)
+    put_sv(S_TOP, 0)
+    put_sv(S_END, sv(S_ROWS))
+    put_sv(S_FG, 7)
+    put_sv(S_BG, 0)
+    put_sv(S_BOLD, 0)
+    put_sv(S_INV, 0)
+    reset_palette()
+    erase(0, sv(S_COLS) * sv(S_ROWS))
+    var seq = if first < kmsg.first() { kmsg.first() } else { first }
+    let end = kmsg.next()
+    var hint: u64 = 0
+    while seq < end {
+        let off = kmsg.at(seq, hint)
+        if kmsg.facility_at(off) == kmsg.KERN {
+            let n = kmsg.len_at(off)
+            var i: u64 = 0
+            while i < n {
+                let b = kmsg.byte_at(off, i)
+                feed(if b >= 32 && b < 127 { b } else { 63 })
+                i += 1
+            }
+            feed(13)
+            feed(10)
+        }
+        hint = kmsg.next_at(off)
+        seq += 1
+    }
+    give_back()
+}

@@ -68,8 +68,13 @@ pub fn restart_on_panic() {
 /// exception and a stack overflow come here with them running (that they do so at any other time is #1088). No lock is
 /// taken and no mapping changed: a stopped processor writes nothing more.
 fn last_screen() {
-    if screen.held() && ipi.count() >= 2 {
+    let fatal = log.fatal_mark()
+    if (fatal != 0 || screen.held()) && ipi.count() >= 2 {
         let _late = ipi.stop_others(ipi.CAUSE_PANIC, ipi.PANIC_BOUND)
+    }
+    if fatal != 0 {
+        screen.emergency(fatal - 1)
+        return
     }
     screen.release() // px129: a write's held drawing, the panic's lines with it
 }
@@ -139,6 +144,7 @@ pub fn fail(what: str, v: u64) -> never {
     let me = if ipi.count() == 0 { 1 } else { percpu.index() + 1 }
     // # Safety: boot/isr.S's word; a compare-exchange, as kernel/klock's.
     let (old, ok) = unsafe { (pax_panicking as u64 as *u64).atomic_cas(0, me, Order.acquire, Order.relaxed) }
+    if ok { log.fatal_start() }
     if !ok && old == me {
         // The first panic's processor again, inside its own panic (a fault in
         // its printing or its stop): one line the first time, then the halt at
@@ -259,6 +265,7 @@ fn stop_self() -> never {
 export fn wolf_trap(kind: i32, file: *u8, file_len: i64, line: i64, col: i64) {
     // # Safety: as for fail, before the first byte of a compiler trap.
     unsafe { pax_early_fault(0xe0) }
+    log.fatal_start()
     log.put("PANIC ")
     log.put(kind_name(kind as int))
     log.put(" ")

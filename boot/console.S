@@ -27,9 +27,9 @@
      pax_tty_table  px111: 258 pairs of eight-byte words, each terminal's
                     session and foreground group by its id (1 the
                     console, 2 + n pty n): kernel/sched's
-     pax_log_line   px130: two eight-byte words, kernel/log's line being
+     pax_log_line   px130: four eight-byte words, kernel/log's line being
                     written (its level + 1, 0 for none given; whether its
-                    bytes reach the screen, decided at its first byte)
+                    bytes reach the screen), ownership, first fatal record + 1
      pax_kmsg_state px130: 32 eight-byte words, kernel/kmsg's ring (the
                     oldest record, the next, the readers' marks, the
                     console level, dmesg_restrict)
@@ -64,7 +64,7 @@ pax_tty_table:
         .p2align 3
         .globl pax_log_line
 pax_log_line:
-        .zero 16
+        .zero 32
         .p2align 6
         .globl pax_kmsg_state
 pax_kmsg_state:
