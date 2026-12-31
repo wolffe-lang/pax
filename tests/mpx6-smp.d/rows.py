@@ -457,10 +457,12 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            and 16 and at 2 under KVM, printed at 2 under TCG (two processors: whether the group's end
                            lands inside a wait is the scheduler's there; under KVM it is hit every time); printed in
                            memplain, which has no gap and stays at six rounds.
-              MEM-EXEC-WAIT  (amendment 12, a guard) six rounds, each a sibling's exec (`move_area`) while another
+              MEM-EXEC-WAIT  (amendment 12, a guard) six rounds or more, each a sibling's exec (`move_area`) while another
                            sibling's entries wait off the kernel lock behind a brk: every exec runs (status 9, the child's
                            line), no fault; with `pax.entrygap` at least one waiter is refused after its wait (`refused`),
-                           else not forced, judged at 4 and 16, printed at 2 with its reason (the split exec gives its
+                           else not forced. At 4 and 16, after six clean misses, the probe starts another round only while
+                           the extra 15 seconds have not elapsed and nothing has failed. A started round finishes.
+                           Printed at 2 with its reason (the split exec gives its
                            space's word back before it builds and takes it again only to publish, in the same kernel
                            lock hold, so at two processors no waiter can be inside a wait off the lock when the exec ends
                            it); printed in memplain. Red by a kernel fault under the pollarea plant
@@ -4264,11 +4266,6 @@ elif a.kind == 'memory':
     # is on the window must have been hit; in memplain the counts are printed
     gap = re.search(r'^testwords: pax\.entrygap=(\d+) \(a test kernel\)', text, re.M)
     unforced = ' (printed: the boot has no `pax.entrygap`, so the window is not forced)'
-    # MEM-EXEC-WAIT's window at two processors: the holder and the waiter fill both, so the exec'ing sibling runs only on
-    # a processor one of them gives up at a tick, and whether its exec lands inside the waiter's wait off the lock is the
-    # scheduler's interleaving under TCG (a hosted run read refused 0 in both boots at 2). Under KVM (the boot's own accel
-    # line) it is hit every time: 32 of 32 forced boots at 2 in the KVM records, refused 5-6. So judged at 16, and at 2
-    # under KVM; printed at 2 under TCG with the reason. A missing exec, a panic or a fault is red at 2 under either.
     # Stage 3a.3's split exec: the exec gives its space's word back before it builds and takes it again only to
     # publish, in the same kernel-lock hold, so a waiter can be ended in place inside a wait off the lock only while it
     # waits on a third thread's word: the holder, the waiter and the exec on three processors at once. At 2 that never
@@ -4359,17 +4356,53 @@ elif a.kind == 'memory':
         kids = len(re.findall(r'^SMP-MEM execwait child pid \d+$', text, re.M))
         if ek != er or kids != er:
             why.append(f'{ek} of {er} execs ran (status 9), {kids} child lines')
+        if er < least:
+            why.append(f'only {er} rounds, at least {least} required')
         if gc is None:
             why.append(gwhy)
-        elif gap and exec_judged and gc['refused'] == 0:
-            why.append(f'not forced: no waiter was ended in place while it waited off the lock (refused 0, '
-                       f'{gc["waits"]} waits)')
+        elif gc['refused'] < 0 or gc['waits'] < gc['refused']:
+            why.append(f'invalid off-lock counts: {gc["refused"]} refusals in {gc["waits"]} waits')
+        # Check how long the probe looked and why it stopped. Each additional
+        # round names its start, not its end: the last child must be reaped.
+        window = re.findall(r'^SMP-MEM execwait window-ms (\d+) elapsed-ms (\d+) first-six (-?\d+) bad (\d+)$', text, re.M)
+        retries = [(int(r), int(ms), int(count)) for r, ms, count in re.findall(
+            r'^SMP-MEM execwait retry (\d+) start-ms (\d+) refused (-?\d+)$', text, re.M)]
+        if len(window) != 1:
+            why.append('missing or duplicate window line')
+        else:
+            bound, elapsed, first, bad = map(int, window[0])
+            if bad:
+                why.append(f'{bad} failed waiter call(s)')
+            if bound != 15000:
+                why.append(f'window is {bound} ms, want 15000 ms')
+            if not (gap and exec_judged) and er > least:
+                why.append('unexpected retry where the window is only printed')
+            if len(retries) != max(0, er - least) or any(r != i for i, (r, _, _) in enumerate(retries, least + 1)):
+                why.append(f'retry receipts do not cover rounds {least + 1} through {er}')
+            starts = [ms for _, ms, _ in retries]
+            counts = [first] + [count for _, _, count in retries]
+            if starts != sorted(starts) or (starts and (starts[-1] >= bound or starts[-1] > elapsed)):
+                why.append('retry start outside the window or out of order')
+            if min(counts) < 0:
+                why.append('refusal count unreadable or regressed')
+            elif any(counts[:-1]):
+                why.append('continued after a refusal')
+            elif gc and counts[-1] != gc['refused']:
+                why.append(f'last sample has {counts[-1]} refusals, ledger has {gc["refused"]}')
+            if not why and gap and exec_judged and gc['refused'] == 0:
+                if elapsed < bound:
+                    why.append(f'stopped before the {bound} ms window ended ({elapsed} ms, {er} rounds)')
+                else:
+                    why.append(f'not forced in {bound} ms after six rounds: no waiter was ended in place while it waited '
+                               f'off the lock (refused 0, {gc["waits"]} waits), {er} rounds, {elapsed} ms of retries')
     if why:
         fail('MEM-EXEC-WAIT', '; '.join(why[:4]), why[4:])
     else:
         ok('MEM-EXEC-WAIT', f'{er} rounds: each sibling\'s exec ran (the child\'s line, status 9) while its siblings called '
                             f'({ec} calls); off the lock {gc["waits"]} waits, {gc["refused"]} refused after a wait (ended in '
-                            f'place by the exec), no fault' + (unforced if not gap else '' if exec_judged else exec_at_two))
+                            f'place by the exec), no fault'
+                            + (f' (first six missed, hit in round {er} after {elapsed} ms)' if er > least else '')
+                            + (unforced if not gap else '' if exec_judged else exec_at_two))
     # MEM-RESTART (stage 3a.3): the shared pre-effect retry, kernel/sched's `mm_restart`, for a regular file's read, a
     # stat, an open and a directory's listing, each waiting off the kernel lock behind a sibling's brk while the group
     # ends (even rounds) or a sibling execs (odd rounds). The test build's witness, since the boot: at each retake after
