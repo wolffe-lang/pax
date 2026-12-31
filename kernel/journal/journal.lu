@@ -244,7 +244,7 @@ const J_CNREV: u64 = 62
 const J_CCKPT: u64 = 63
 const J_CNOW: u64 = 64
 const J_FR_CPEND: u64 = 66
-const J_FR_CBM: u64 = 127 // retained across replay; rp_clear zeros words 116 through 126
+const J_FR_CBM: u64 = 127 // retained across replay; rp_clear zeros words 116 through 125
 const G_RUN: u64 = 0x4000000000000000
 const G_PEND: u64 = 0x2000000000000000
 const G_HOLE: u64 = 0x1000000000000000 // vacant, but a colliding key may follow
@@ -1980,7 +1980,7 @@ const J_XCANCELS: u64 = 86
 const J_XMISUSE: u64 = 87 // misuse after a change (or outside every plan) that aborted the journal
 const J_XNEWG: u64 = 88 // guard slots the open operation keyed at its admission
 const J_XLASTC: u64 = 89 // the distinct blocks the last admission asked for counted (granted or refused)
-const J_XHOLD: u64 = 123 // pax#927: 1: a naming call is under way (`x_hold`): no commit between its operations
+const J_XHOLD: u64 = 126 // pax#927: 1: a naming call is under way (`x_hold`): no commit between its operations
 const J_XSHARED: u64 = 65 // X2b: 1: a read-write mount's profile (`x_share`): changes outside operations join
 
 /// The bounds of one operation, and of the running transaction with it (EFBIG past any):
@@ -2746,7 +2746,7 @@ const J_RP2_CPART: u64 = 121 // the copy walk: its part,
 const J_RP2_CI: u64 = 122 // the map entry next,
 const J_RP2_CPOS: u64 = 124 // the log block next (the entry's),
 const J_RP2_CO: u64 = 125 // the transaction ordinal,
-const J_RP2_CBLK: u64 = 126 // the last copy's home block
+const J_RP2_CBLK: u64 = 123 // the last copy's home block
 
 const J_FR_MAPIDX: u64 = 60 // #632: the log map's top index frame (physical): taken for a replay, released after
 // #632's map entries: the kind in bits 56 to 59, a tag's escape flag in bit 32, the value (a tag's home block, a
@@ -2836,7 +2836,7 @@ pub fn rp_clear(v: u64) {
         w += 1
     }
     w = J_RP2_WLO
-    while w <= J_RP2_CBLK {
+    while w <= J_RP2_CO {
         put_jw(v, w, 0)
         w += 1
     }
