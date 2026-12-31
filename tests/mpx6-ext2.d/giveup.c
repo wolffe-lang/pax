@@ -16,11 +16,8 @@
      check    the second boot of jnl's image, no fault: read /m/d/new
      rename   rename /m/d/b over /m/d/a (the directory's block refused); fsync /m/d, syncfs; wait five turns
      unlink   remove /m/d/g; the rest as rename
-     data     make /m/d/new and fsync it; rewrite /m/f (its data block refused) and fsync it; remove new; fsync /m/d,
-              syncfs; wait five turns
-     going    make /m/d/new (one block) and fsync it; write /m/d/go (1.3 MiB) and fsync it (its first blocks refused);
-              remove new and go; syncfs; wait
-     gone     write /m/d/go (8 KiB) and fsync it (refused); remove g and go; syncfs; wait
+     cleanup  write /m/d/go (256 KiB) and fsync it (its indirect block refused); remove /m/e1/h, /m/e2/h and go;
+              syncfs; wait
      names    the second boot of those two, no fault: open and read /m/d/a, b and g
      hello    say so
    Every line `GIVE <what> ...` at column 0; the count rows also print /proc/pax-io's io-given-up lines as
@@ -320,64 +317,21 @@ int main(int argc, char **argv) {
         op("syncfs1", r, r ? errno : 0);
         if (dfd >= 0) close(dfd);
         until(t0, 26000);
-    } else if (!strcmp(scn, "data")) {
+    } else if (!strcmp(scn, "cleanup")) {
         t0 = now_ms();
-        int nfd = open("/m/d/new", O_CREAT | O_EXCL | O_WRONLY, 0644);
-        long w = nfd >= 0 ? write(nfd, "n\n", 2) : -1;
-        errno = 0;
-        long r = w == 2 ? fsync(nfd) : -1;
-        op("fsync0", r, r ? errno : 0);
-        if (nfd >= 0) close(nfd);
-        int fd = open("/m/f", O_WRONLY);
-        fill(buf, 4096, 0, 'd');
-        w = fd >= 0 ? pwrite(fd, buf, 4096, 0) : -1;
-        errno = 0;
-        r = w == 4096 ? fsync(fd) : -1;
-        op("fsync1", r, r ? errno : 0);
-        if (fd >= 0) close(fd);
-        errno = 0;
-        r = unlink("/m/d/new");
-        op("data", r, r ? errno : 0);
-        int dfd = open("/m/d", O_RDONLY | O_DIRECTORY);
-        errno = 0;
-        r = dfd >= 0 ? fsync(dfd) : -1;
-        op("fsyncdir", r, r ? errno : 0);
-        errno = 0;
-        r = dfd >= 0 ? syncfs_call(dfd) : -1;
-        op("syncfs1", r, r ? errno : 0);
-        if (dfd >= 0) close(dfd);
-        until(t0, 26000);
-    } else if (!strcmp(scn, "going") || !strcmp(scn, "gone")) {
-        int small = !strcmp(scn, "gone");
-        t0 = now_ms();
-        errno = 0;
-        long r = 0, w = 0;
-        if (!small) {
-            int nfd = open("/m/d/new", O_CREAT | O_EXCL | O_WRONLY, 0644);
-            w = nfd >= 0 ? write(nfd, "n\n", 2) : -1;
-            r = w == 2 ? fsync(nfd) : -1;
-            op("fsync0", r, r ? errno : 0);
-            if (nfd >= 0) close(nfd);
-        }
         int fd = open("/m/d/go", O_CREAT | O_EXCL | O_WRONLY, 0644);
-        long left = small ? 8 * KIB : 1300 * KIB;
-        fill(buf, small ? 8 * KIB : 64 * KIB, 0, 'd');
-        while (fd >= 0 && left > 0) {
-            long n = left < 64 * KIB ? left : 64 * KIB;
-            w = write(fd, buf, (size_t)n);
-            if (w <= 0) break;
-            left -= w;
-        }
+        fill(buf, 256 * KIB, 0, 'd');
+        long w = fd >= 0 ? write(fd, buf, 256 * KIB) : -1;
         errno = 0;
-        r = fd >= 0 ? fsync(fd) : -1;
+        long r = w == 256 * KIB ? fsync(fd) : -1;
         op("fsync1", r, r ? errno : 0);
         if (fd >= 0) close(fd);
+        /* nothing between the three: each removal's ordered write is queued while the one before it is */
         errno = 0;
-        r = unlink(small ? "/m/d/g" : "/m/d/new");
-        int first = r ? errno : 0;
-        errno = 0;
-        long r2 = unlink("/m/d/go");
-        op(scn, r ? r : r2, r ? first : r2 ? errno : 0);
+        long a = unlink("/m/e1/h");
+        long b = unlink("/m/e2/h");
+        long c = unlink("/m/d/go");
+        op("cleanup", a || b || c ? -1 : 0, a || b || c ? errno : 0);
         int dfd = open("/m/d", O_RDONLY | O_DIRECTORY);
         errno = 0;
         r = dfd >= 0 ? syncfs_call(dfd) : -1;
