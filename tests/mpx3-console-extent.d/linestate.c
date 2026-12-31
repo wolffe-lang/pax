@@ -2,7 +2,7 @@
  *   linestate stale     a descriptor kept past its session's end answers as a hung-up terminal and never
  *                       reaches the next session on the same name (Linux's answers: tests/mpx5-pty.d/linux,
  *                       probe-root.txt H4 to H14)
- *   linestate frames    names cost nothing, a first open its state, input ring and two grids, nothing later
+ *   linestate frames    names cost nothing, a first open its state, input ring, two grids and their page table, nothing later
  *   linestate refuse    no memory for one more: ENOMEM, the open one intact, and room once memory is back
  *   linestate count N   pax.vts=N: the names tty1 to ttyN, each with its number, and no other
  * One line a mode: `linestate: MODE ok ...` or `linestate: MODE FAIL ...`. */
@@ -186,7 +186,7 @@ static void frames(void) {
     int fd = open("/dev/tty2", FREE_FLAGS);
     long b = pages();
     NEED(fd >= 0 && !ioctl(fd, TIOCGWINSZ, &z), "tty2");
-    long cells = (long)z.ws_col * z.ws_row, want = 2 + 2 * ((cells + 511) / 512);
+    long cells = (long)z.ws_col * z.ws_row, want = 3 + 2 * ((cells + 511) / 512);
     NEED(a - b == want, "%ld pages at %dx%d, %ld wanted", a - b, z.ws_col, z.ws_row, want);
     int again = open("/dev/tty2", FREE_FLAGS), copy = dup(fd);
     NEED(again >= 0 && copy >= 0 && pages() == b, "a second open costs pages");
