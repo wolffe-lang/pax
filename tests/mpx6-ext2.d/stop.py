@@ -57,13 +57,14 @@ SIZE = 16 * MIB
 
 # name: the file, the text, what stands there instead, and the row that must turn red
 BLOCK = "block/block.lu"
+SAID = {"dir": "a directory block", "once": "", "part": "a directory block", "itable": "an inode table block", "itable-new": "an inode table block",
+        "free": "a file's new data"} | dict.fromkeys(("bbmap", "ibmap", "gdt", "sb"), "a bitmap, group descriptor or superblock block")
 PLANTS = {
     "queued-goes-on": (BLOCK, "        } else if ew(e, E_TAG) & EF_VITAL != 0 && dw(ew(e, E_DEV), D_FLAGS) & F_STOPPED != 0 {", "        } else if false {", "queued"),
     "no-second-try": (BLOCK, "    if home && c0 >= rd(f + CH_TWICE * 8) {", "    if false {", "hiccup"),
     "old-data-shown": (BLOCK, "        put_hw(s, H_FLAGS, hw(s, H_FLAGS) | B_NEW)", "        let _n = s", "data"),
     "overwrite-stops": (BLOCK, "    f & (B_META | B_JMETA) == B_META || f & (B_NEW | B_DATA) == (B_NEW | B_DATA)", "    f & (B_META | B_JMETA) == B_META || f & B_DATA != 0", "over"),
-    "changed-in-the-call": (BLOCK, "    if dw(d, D_FLAGS) & F_STOPPED != 0 && vital(hw(s, H_FLAGS)) {", "    if false {", "change-rename-dir-itable-bbmap"),
-    "superblock-written": ("ext2/ext2.lu", "        return unmount_stopped(v)", "        let _n = v", "remount"),
+    "superblock-written": ("ext2/ext2.lu", "        return unmount_stopped(v)", "        let _n = v", "change-rename-dir-itable-bbmap"),
 }
 
 
@@ -188,7 +189,7 @@ def judge(row, what, kind, v, disk, text, fsck, text2, state=""):
     refused = int(m[1]) if m else -1
     mode = re.findall(rf"^fstab: /dev/{disk} on /v{v}: .*$", text, re.M)
     right = len(mode) == 1 and ("write-through" in mode[0]) == (row == "through")
-    lines = re.findall(rf"^ext2: {disk}: block (\d+), ([^,]+), refused by the disk: the volume is read-only until it is unmounted$", text, re.M)
+    lines = re.findall(rf"^ext2: {disk}: block (\d+), (.+), refused by the disk: the volume is read-only until it is unmounted$", text, re.M)
     first = what.split()[-1]
     out = [("RAN", "STOP DONE" in text and refused >= 0 and f.get("mount") == 0 and right and "PANIC" not in text,
             f"errors={refused} mount={f.get('mount')} {mode}")]
@@ -225,7 +226,7 @@ def judge(row, what, kind, v, disk, text, fsck, text2, state=""):
     else:
         want = changed | {"fsync1": 0, "syncfs1": 0, "late": 0, "chmod": 0, "openw": 0, "fsync2": 0, "syncfs2": 0, "umount": 0}
     ok, said = answers(want)
-    out.append(("ANSWERS", ok and len(lines) == (1 if stopped else 0), f"{said} lines={lines}"))
+    out.append(("ANSWERS", ok and [k for _b, k in lines] == ([SAID[kind]] if stopped else []), f"{said} lines={lines}"))
     if stopped:
         out.append(("DISK", not leaks(fsck), str(leaks(fsck)[:3])))
     else:
@@ -287,6 +288,7 @@ def boot(args, row):
     n = len(kinds)
     how = "sync" if row == "through" else "defaults"
     text, problem = boot_once(args, d, f"{what} {n}", faulty, "boot1", [(name, how) for name in names_of])
+    (d / "boot1.txt").write_text(text)
     fsck, state = [], []
     for k, img in enumerate(imgs):
         if row == "pair":
@@ -301,6 +303,7 @@ def boot(args, row):
     for k, img in enumerate(imgs):
         plain += ["-drive", f"file={img},format=raw,if=none,id=v{k}", "-device", f"virtio-blk-pci,drive=v{k}"]
     text2, problem2 = boot_once(args, d, f"names {n}", plain, "boot2", [(f"vd{'abc'[k]}", "defaults") for k in range(n)])
+    (d / "boot2.txt").write_text(text2)
     out = []
     for k in range(n):
         out += [(f"v{k}-{kinds[k]}-{b}", ok, x) for b, ok, x in judge(row, what, kinds[k], k, names_of[k], text, fsck[k], text2, state[k])]
@@ -326,7 +329,7 @@ def selftest():
     if fails():
         bad.append(f"a right stop judged {fails()}")
     for old, new, want in (("rename=0", "rename=5", "ANSWERS"), ("fsync1=5", "fsync1=0", "ANSWERS"), ("late=30", "late=0", "ANSWERS"), ("umount=0", "umount=5", "ANSWERS"),
-                           ("syncfs2=5", "syncfs2=0", "ANSWERS"), ("ext2: vda: block 40", "ext2: vda: blok 40", "ANSWERS"), ("STOP DONE", "STOP", "RAN"),
+                           ("syncfs2=5", "syncfs2=0", "ANSWERS"), ("ext2: vda: block 40", "ext2: vda: blok 40", "ANSWERS"), ("a directory block", "an inode table block", "ANSWERS"), ("STOP DONE", "STOP", "RAN"),
                            ("write-back", "write-through", "RAN"), ("fstab: /dev/vda", "fstab: /dev/vdb", "RAN")):
         if fails(t=stop.replace(old, new)) != [want]:
             bad.append(f"{old} -> {new}: {fails(t=stop.replace(old, new))}")
@@ -344,6 +347,12 @@ def selftest():
     none, once = quiet.replace("2 errors", "0 errors"), quiet.replace("2 errors", "1 errors")
     if fails(kind="gdt", t=none, k="exit 0\n") or fails(kind="gdt", t=none) != ["DISK"]:
         bad.append("a change that touches nothing refused")
+    for kind in KINDS:  # the kernel's words for each kind, a comma in one of them
+        if fails(kind=kind, t=stop.replace("a directory block", SAID[kind])) or fails(kind=kind, t=re.sub(r"^ext2:.*\n", "", stop, flags=re.M)) != ["ANSWERS"]:
+            bad.append(f"the line for {kind}")
+    source = (HERE.parents[1] / "kernel/ext2/ext2.lu").read_text()
+    if any(f'log.put("{w}")' not in source for w in SAID.values() if w):
+        bad.append("kernel/ext2 has other words for a refused block")
     if fails(kind="once", t=once, k="exit 0\n") or fails(kind="once") != ["ONCE", "ANSWERS", "DISK"]:
         bad.append(f"the hiccup: {fails(kind='once')}")
     again = stop.replace("STOP v0 fsync1=5\n", "STOP v0 fsync0=5\nSTOP v0 ro=0\nSTOP v0 rw=30\nSTOP v0 fsync1=5\n")
