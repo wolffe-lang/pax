@@ -1,0 +1,99 @@
+//! pax-finish: an upgrade that was decided, carried out to its end. It is the
+//! one command of the boot entry the upgrade leaves while it switches (an
+//! archive on the EFI partition holding this, paxfat and the boot files), with
+//! the installed root at /mnt/target as the stick's upgrade entry mounts it.
+//! It uses nothing of the root it is changing. On a lasting error it names the
+//! path and waits for `t` (try again) or `p` (power off).
+
+extern "c" fn install_power(command: int) -> int
+
+const ROOT: str = "/mnt/target"
+
+const WORK: str = "/tmp/pax-finish"
+
+const CONFIG: str = "/etc/pax-finish/limine.conf"
+
+const RESTART: int = 19088743
+
+const POWER_OFF: int = 1126301404
+
+/// The disk whose partition 2 is mounted at the root's mount point.
+fn disk() -> str {
+    let mounts = fs_read_text("/proc/self/mountinfo") else |_| ""
+    var id = ""
+    for line in mounts.lines() {
+        let w = line.words()
+        if w.len > 4 && w[4] == ROOT { id = w[2] }
+    }
+    if id.len == 0 { return "" }
+    let names = sorted_names("/sys/block") else |_| { return "" }
+    for n in names {
+        for part in ["{n}2", "{n}p2"] {
+            let have = fs_read_text("/sys/block/{n}/{part}/dev") else |_| ""
+            if have.trim() == id { return "/dev/{n}" }
+        }
+    }
+    ""
+}
+
+fn attempt() -> (str, str) {
+    let dev = disk()
+    if dev.len == 0 { return (ROOT, "the installed system's disk is not mounted") }
+    let list = "{ROOT}{SWITCH_LIST}"
+    let at = presence(list)
+    var s = Switch { to: "", bios: false, steps: List[Step]() }
+    var boot = List[List[str]]()
+    if at == "there" {
+        let text = fs_read_text(list) else |_| { return (SWITCH_LIST, "I/O error") }
+        s = parse_switch(text) else |_| { return (SWITCH_LIST, "it does not check") }
+        // The new kernel is the one this archive was started with, kept on the EFI partition.
+        let (status, _t) = tool(
+            "/bin/paxfat",
+            ["--offset", "{ESP_START}", "cat", dev, FINISH_KERNEL],
+            WORK,
+            "kernel",
+        )
+        if status != 0 { return (FINISH_KERNEL, "it cannot be read from the EFI partition") }
+        (mut boot).push(["{WORK}/kernel.out", "/boot/pax"])
+        (mut boot).push(["/boot/limine/limine-bios.sys", "/boot/limine/limine-bios.sys"])
+        (mut boot).push(["/boot/EFI/BOOT/BOOTX64.EFI", "/EFI/BOOT/BOOTX64.EFI"])
+    } else if at != "absent" {
+        // A cut after the list was removed leaves only the configuration to put back.
+        return (SWITCH_LIST, at)
+    }
+    finish_upgrade(ROOT, dev, s, boot, CONFIG, "/bin", WORK)
+}
+
+fn power(command: int) {
+    // # Safety: reboot(2) with its magic; root's, the file systems synced above.
+    let _r = unsafe { install_power(command) }
+}
+
+fn main() -> int {
+    print(
+        "PAX is finishing an upgrade of this machine. If it is switched off, it carries on at the next start.",
+    )
+    fs_create_dir_mode(WORK, 448) else |_| {}
+    loop {
+        let (path, why) = attempt()
+        if path.len == 0 { break }
+        print(unfinished(path, why))
+        if why == "neither old nor new" || why == "it does not check" {
+            print(
+                "If trying again does not help, start from the upgrade stick and check the disk (e2fsck -f, the root unmounted).",
+            )
+        }
+        print("Type t and press Enter to try again, or p and press Enter to power off.")
+        loop {
+            let s = read_line() else |_| { return 1 }
+            if s == "t" { break }
+            if s == "p" {
+                power(POWER_OFF)
+                return 1
+            }
+        }
+    }
+    print("The upgrade is finished. Starting the new system.")
+    power(RESTART)
+    0
+}
