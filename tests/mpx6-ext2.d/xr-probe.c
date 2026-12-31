@@ -377,6 +377,18 @@ static void op_fillrun(const char *what, const char *dir, int n) {
     say(what, e ? -1 : 0, e, more);
 }
 
+/* Whether `src` is on `dst` already: PAX mounts it from its fstab, as an installed system does, and so writes back. */
+static int there(const char *src, const char *dst) {
+    static char all[8192];
+    char want[1100];
+    int fd = open("/proc/self/mounts", O_RDONLY);
+    ssize_t n = fd < 0 ? 0 : read(fd, all, sizeof all - 1);
+    if (fd >= 0) close(fd);
+    all[n > 0 ? n : 0] = 0;
+    snprintf(want, sizeof want, "%s %s ", src, dst);
+    return strstr(all, want) != NULL;
+}
+
 int main(int argc, char **argv) {
     const char *planpath = argc > 1 ? argv[1] : "/etc/xr/plan";
     FILE *plan = fopen(planpath, "r");
@@ -389,7 +401,7 @@ int main(int argc, char **argv) {
         if (sscanf(line, "%31s", op) != 1 || op[0] == '#') continue;
         errno = 0;
         if (!strcmp(op, "mount") && sscanf(line, "%*s %511s %511s %63s %15s", x, y, z, w) == 4) {
-            int rc = mount(x, y, z, strcmp(w, "ro") ? 0 : MS_RDONLY, NULL);
+            int rc = there(x, y) ? 0 : mount(x, y, z, strcmp(w, "ro") ? 0 : MS_RDONLY, NULL);
             say(line, rc, errno, "");
         } else if (!strcmp(op, "umount") && sscanf(line, "%*s %511s", x) == 1) {
             int rc = umount2(x, 0);
