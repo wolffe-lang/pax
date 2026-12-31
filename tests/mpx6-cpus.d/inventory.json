@@ -2151,21 +2151,28 @@
   [
     "tlb",
     "kernel/paging/paging.lu",
-    768,
+    775,
+    "drop_kernel_table",
+    "unsafe { pax_invlpg(va) }"
+  ],
+  [
+    "tlb",
+    "kernel/paging/paging.lu",
+    792,
     "unlink_tables",
     "unsafe { pax_invlpg(lo) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    1012,
+    1036,
     "protect_at",
     "unsafe { pax_invlpg(va) }"
   ],
   [
     "tlb",
     "kernel/paging/paging.lu",
-    1662,
+    1686,
     "switch_to",
     "unsafe { pax_set_cr3(pml4) }"
   ],
@@ -2473,127 +2480,134 @@
   [
     "global",
     "kernel/screen/screen.lu",
-    953,
+    1004,
     "<module>",
     "var readback: bool = false"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    970,
+    1021,
     "<module>",
     "var probe_read: u64 = 0"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    971,
+    1022,
     "<module>",
     "var probe_write: u64 = 0"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    976,
+    1027,
     "<module>",
     "var forced: u64 = 0"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    977,
+    1028,
     "<module>",
     "var decided: bool = false"
   ],
   [
     "global",
     "kernel/screen/screen.lu",
-    1058,
+    1109,
     "<module>",
     "var spent: u64 = 0"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1825,
-    "put_shown",
+    1829,
+    "put",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1860,
+    1876,
     "batch_begin",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1873,
+    1889,
     "batch_end",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1894,
+    1910,
     "release",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1926,
+    1945,
     "hold",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    1944,
+    1963,
     "give_back",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2021,
+    2041,
     "attach",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2123,
+    2143,
     "answer",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2154,
+    2174,
     "mouse_reset",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2167,
+    2187,
     "pointer",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2235,
+    2255,
     "cell_colour",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
     "irq-save",
     "kernel/screen/screen.lu",
-    2449,
+    2459,
     "show_line",
+    "let flags = unsafe { pax_irq_save() }"
+  ],
+  [
+    "irq-save",
+    "kernel/screen/screen.lu",
+    2485,
+    "line_byte",
     "let flags = unsafe { pax_irq_save() }"
   ],
   [
@@ -3358,6 +3372,13 @@
     2242,
     "trace_address",
     "if !paging.protect_user(pml4, pg, flags) { return 0 }"
+  ],
+  [
+    "mapping-change",
+    "kernel/vterm/vterm.lu",
+    161,
+    "free_grids",
+    "let pa = paging.unmap_batch(pml4, grid_page(n, per, i)) else 0"
   ],
   [
     "global",
