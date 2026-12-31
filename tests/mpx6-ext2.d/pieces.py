@@ -23,6 +23,8 @@ nothing about an installed system. The kernel's last line must say write-back.
   FP-cost-P-V-write-K  the file written from memory by write(2), K KiB in each call. With 4 a call is one block: told, not bound.
   FP-full-64-384     the free space is 5 pieces of 64 blocks and 100 more, for 1,024. Wanted: as many bytes as there is room for,
                      then ENOSPC; the copy the source's first bytes, no block free, e2fsck -fn clean. Also with 1 MiB a call.
+  FP-last-64-384-write-4096  the same with 4 pieces and the 100 blocks, in one call. The file's fifth piece needs a block for its tree, and the
+                     call wants all that is left: one of those blocks must go to the tree, and the rest to the file. Wanted: as above.
   FP-badw-64-384     the disk refuses the 11th block of every free piece, always. Wanted: fsync answers EIO, and what the
                      volume holds of the copy once its journal is replayed is the source's, byte for byte.
   FP-cost-P-V-ahci   the same on an AHCI disk, whose driver takes many blocks in one request.
@@ -60,6 +62,7 @@ ROWS += [("FP-cost-64-384-q64", "pax", 64, 384, 4, "vda:64")]
 ROWS += [(f"FP-bad-64-384{t}", w, 64, 384, 4, d) for w, d, t in (("pax", "vda", ""), ("pax", "sda", "-ahci"), ("linux", "vda", "-linux"))]
 ROWS += [("FP-cost-0-384", "pax", 0, 384, 4, "vda")] + [(f"FP-cost-{p}-384-write-{k}", "pax", p, 384, 4, "vda") for p in (0, 64) for k in (1024, 4)]
 ROWS += [(f"FP-{what}-64-384{k}{t}", w, 64, 384, 4, "vda") for what in ("full", "badw") for k in ("", "-write-1024") for w, t in (("pax", ""), ("linux", "-linux"))]
+ROWS += [(f"FP-last-64-384-write-4096{t}", w, 64, 384, 4, "vda") for w, t in (("pax", ""), ("linux", "-linux"))]
 ROWS += [(f"FP-time-{p}-55{k}{t}", w, p, 384, 55, "vda") for p in (0, 64) for k in ("", "-write-1024", "-write-4") for w, t in (("pax", ""), ("linux", "-linux")) if p == 0 or k]
 ROWS += [(f"FP-time-{p}-{m}{t}", w, p, 384, m, "vda") for m in (22, 55) for p in PIECES for w, t in (("pax", ""), ("linux", "-linux"))]
 
@@ -274,8 +277,8 @@ def make_image(work, name, piece, mib, size):
     image = out / "disk.img"
     cf.tool(out, "mke2fs", "-q", "-F", "-t", "ext4", "-b", 4096, "-I", 256, "-O", cf.PROFILE, "-J", "size=16", "-E",
             "lazy_itable_init=0,lazy_journal_init=0", "-d", out / "tree", image, f"{mib}M")
-    full, badw = name.startswith("FP-full"), name.startswith("FP-badw")
-    free, runs = in_pieces(out, image, piece, 5 if full else None) if piece else (sum(free_runs(out, image)), len(free_runs(out, image)))
+    most, badw = {"FP-full": 5, "FP-last": 4}.get(name[:7]), name.startswith("FP-badw")
+    free, runs = in_pieces(out, image, piece, most) if piece else (sum(free_runs(out, image)), len(free_runs(out, image)))
     tenth = [int(lo) + 10 for line in re.findall(r"^\s+Free blocks: (.*)$", cf.tool(out, "dumpe2fs", image)[1], re.M)
              for lo, hi in re.findall(r"(\d+)-(\d+)", line) if int(hi) - int(lo) >= 10] if badw else []
     if badw and len(tenth) < 64:
@@ -301,7 +304,7 @@ def images(work, named):
 
 def run_row(repo, work, name, who, piece, mib, size, on):
     on, _, queue = on.partition(":")
-    full, badw, bad = (name.startswith(f"FP-{w}") for w in ("full", "badw", "bad-"))
+    full, badw, bad = (name.startswith(w) for w in (("FP-full", "FP-last"), "FP-badw", "FP-bad-"))
     call = re.search(r"-write-(\d+)", name)
     each = str(int(call[1]) * 1024) if call else ""
     out, image, free, runs, tenth = make_image(work, name, piece, mib, size)
@@ -388,11 +391,11 @@ def selftest():
         assert len(judge_bad(bad.replace(old, new), 0, src[:BAD * 4096], src)) == 1, old
     assert len(judge_bad(bad.replace("queue 26", "queue 49"), 0, src[:BAD * 4096], src)) == 1
     assert len(judge_bad(bad, 4, src[:BAD * 4096], src)) == 1 and len(judge_bad(bad, 0, src[:BAD * 4096 + 4096], src)) == 1
-    assert len(ROWS) == 51 and len({r[0] for r in ROWS}) == 51
+    assert len(ROWS) == 53 and len({r[0] for r in ROWS}) == 53
     was = [100, 64, 64, 64, 64, 63]  # what the full rows' disk has: 419 blocks in 6 runs, and a check that wanted all 320 refused it, twice
     assert laid(was, 64, 5) and laid([99, 64, 64, 64, 30, 33, 64], 64, 5) and not laid(was, 64) and not laid([164] + was[1:], 64, 5) and not laid([100, 64, 64, 64], 64, 5)
     assert laid([64] * 1339 + [100], 64) and not laid([64] * 1339 + [130], 64)
-    print("PASS FP-selftest: the judges, and fifty-one rows")
+    print("PASS FP-selftest: the judges, and fifty-three rows")
 
 
 if __name__ == "__main__":
