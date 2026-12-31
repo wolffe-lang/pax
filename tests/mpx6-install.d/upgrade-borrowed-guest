@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# upgrade-borrowed-guest WORK [KERNEL.elf]: tmp_of on an ext2 disk inside PAX, where a file has a second name
+# it does not count (debugfs link), as a cut inside a rename leaves it. The witness (upgrade-borrowed-guest.lu)
+# runs from an initramfs with that disk at /mnt/target. Needs /dev/kvm or patience, qemu, xorriso and e2fsprogs.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ $# -ge 1 ] && [ $# -le 2 ] || die 'usage: upgrade-borrowed-guest WORK [KERNEL.elf]'
+need python3 mke2fs debugfs qemu-system-x86_64 xorriso
+work=$1
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+export PAX_WOLF
+PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
+"$PAX_ROOT/tools/fetch-limine"
+"$PAX_ROOT/tools/mkinstall" "$work/bin" upgrade-borrowed-guest
+rm -rf "$work/tree"
+mkdir -p "$work/tree/etc"
+echo 'the live file' > "$work/tree/etc/live"
+echo other > "$work/tree/etc/other"
+echo 'a leftover' > "$work/tree/etc/other.pax-tmp"
+echo 'counted twice' > "$work/tree/etc/both"
+ln "$work/tree/etc/both" "$work/tree/etc/both.pax-tmp"
+rm -f "$work/disk.img"
+truncate -s 64M "$work/disk.img"
+mke2fs -q -t ext2 -d "$work/tree" "$work/disk.img"
+# debugfs writes the entry and leaves the count: the state a cut inside a rename leaves.
+number=$(debugfs -R 'stat /etc/live' "$work/disk.img" 2>/dev/null | sed -n 's/^Inode: *\([0-9]*\).*/\1/p')
+[ -n "$number" ] || die 'no inode number for /etc/live'
+debugfs -w -R "link <$number> /etc/live.pax-tmp" "$work/disk.img" >> "$work/debugfs.log" 2>&1
+printf '/dev/vda /mnt/target ext2 defaults 0 0\n' > "$work/fstab"
+printf '/bin/upgrade-read\n' > "$work/pax-run"
+"$PAX_ROOT/tools/mkinitramfs" "$work/witness.cpio" /mnt/:755 /mnt/target/:755 \
+    "/bin/upgrade-read=$work/bin/pax-upgrade-borrowed-guest:755" \
+    "/etc/fstab=$work/fstab:644" "/etc/pax-run=$work/pax-run:644" > "$work/cpio.log"
+kernel=${2:-}
+if [ -z "$kernel" ]; then
+    kernel=$("$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/kernel" | tail -n 1)
+fi
+cp "$kernel" "$work/kernel.elf"
+"$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
+    --add "$work/witness.cpio" initramfs.cpio "$work/kernel.elf" "$work/witness.iso"
+halted=0
+"$PAX_ROOT/tools/qemu-halt" --firmware bios --serial "$work/serial.log" --timeout 240 \
+    --elf "$work/kernel.elf" --marker 'halt|PANIC .*' \
+    --qemu -m --qemu 1G --qemu -drive --qemu "file=$work/disk.img,if=none,id=d0,format=raw" \
+    --qemu -device --qemu virtio-blk-pci,drive=d0 "$work/witness.iso" || halted=$?
+tr -d '\r' < "$work/serial.log" | grep -aE '^(PASS|FAIL) ' || true
+[ "$halted" = 0 ] || die "the guest did not halt cleanly (qemu-halt $halted; $work/serial.log)"
+grep -q 'PASS upgrade-borrowed-guest: 4 rows' "$work/serial.log"

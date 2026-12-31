@@ -1,0 +1,58 @@
+//! A temporary name the upgrade finds beside a file (upgrade.lu's tmp_of),
+//! on an ext2 disk inside PAX. A cut inside one rename can leave a file with
+//! two names that counts one: taking the temporary one away would free the
+//! file the other still names. The disk (upgrade-borrowed-guest) holds such a
+//! pair, a plain leftover, and a counted second name. Every row prints PASS
+//! or FAIL by name; the run exits 1 when any row failed.
+
+fn check(name: str, ok: bool, words: str) -> int {
+    if ok {
+        print("PASS {name}: {words}")
+        return 0
+    }
+    print("FAIL {name}: {words}")
+    1
+}
+
+/// Whether `tmp_of` cleared the way for `path`.
+fn cleared(path: str) -> bool {
+    let _t = tmp_of(path) else |_| { return false }
+    true
+}
+
+fn holds(path: str, text: str) -> bool {
+    let have = fs_read_text(path) else |_| { return false }
+    have == text
+}
+
+fn main() -> int {
+    var bad = 0
+    let refused = !cleared("/mnt/target/etc/live")
+    bad += check(
+        "B1-borrowed-refused",
+        refused,
+        "a name the live file does not count is not taken away",
+    )
+    bad += check(
+        "B2-borrowed-kept",
+        holds("/mnt/target/etc/live", "the live file\n") &&
+            fs_exists("/mnt/target/etc/live.pax-tmp"),
+        "the live file and the second name are as they were",
+    )
+    bad += check(
+        "B3-leftover",
+        cleared("/mnt/target/etc/other") && !fs_exists("/mnt/target/etc/other.pax-tmp"),
+        "a leftover of its own file is removed as before",
+    )
+    bad += check(
+        "B4-counted",
+        cleared("/mnt/target/etc/both") && holds("/mnt/target/etc/both", "counted twice\n"),
+        "a second name the file counts is removed, and the file stays",
+    )
+    if bad != 0 {
+        print("FAIL upgrade-borrowed-guest: {bad} row(s)")
+        return 1
+    }
+    print("PASS upgrade-borrowed-guest: 4 rows")
+    0
+}
