@@ -19,19 +19,31 @@ extern "c" let pax_load: *u64
 
 /// What a thread's state is to the load: `NONE` no thread at all.
 pub const NONE: u64 = 0
+
 pub const WAITS: u64 = 1
+
 pub const RUNS: u64 = 2
+
 pub const HELD: u64 = 3 // uninterruptible with no processor: a vfork parent
 
 const THREADS: u64 = 0
+
 const RUNNABLE: u64 = 1
+
 const SUSPENDED: u64 = 2
+
 const AREA: u64 = 3
+
 const LAST: u64 = 4 // the TSC AREA is summed to; 0 before the first period
+
 const NEXT: u64 = 5 // the tick the period ends at
+
 const FIRST: u64 = 6 // the TSC the period began at
+
 const MEANS: u64 = 7 // the three averages
+
 const PERIOD: u64 = 500 // ticks
+
 const ONE: u64 = 1048576 // 1.0 in an average
 
 fn word(i: u64) -> u64 {

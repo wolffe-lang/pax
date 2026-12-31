@@ -1314,7 +1314,7 @@ pub fn child_at(d: u64, k: u64) -> u64 {
         if seen + 5 == k { return SMOUNTINFO }
         if seen + 6 == k { return (sched.self_pid() << 16) | PMEM }
         if seen + 7 == k { return (sched.self_pid() << 16) | PTASK }
-        if seen + 8 == k { return (sched.self_pid() << 16) | PSTATM }
+        if seen + 8 == k { return sched.self_pid() << 16 | PSTATM }
         return NONE
     }
     if d != 0 {

@@ -24,12 +24,19 @@ extern "c" let pax_cpu_times: *u64
 
 /// What a slice was.
 pub const USER: u64 = 1
+
 pub const NICE: u64 = 2
+
 pub const SYSTEM: u64 = 3
+
 pub const IDLE: u64 = 4
+
 pub const DISK: u64 = 5
+
 const FROM: u64 = 0
+
 const CALLS: u64 = 6 // cycles in system calls, not yet in a closed slice
+
 const SWITCHES: u64 = 7
 
 /// Word `k` of processor `i`'s line.
