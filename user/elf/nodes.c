@@ -64,6 +64,7 @@
      nodes mount SRC DIR [TYPE]   mount(2) (default ext2), no flags
      nodes umount DIR        umount2(2)
      nodes mounts            /proc/mounts' lines whose source is in /dev
+     nodes line PATH WORD    PATH's lines whose first word is WORD
 
    Every answer is the call's value or `-errno NAME`. Built with the
    host's cc: `cc -static -O1` (tools/mkdiskprobe). Written from the man
@@ -580,6 +581,16 @@ static void mounts(void) {
     fclose(f);
 }
 
+static void line(const char *path, const char *word) {
+    FILE *f = fopen(path, "r");
+    if (!f) { say("%s: %s\n", path, ans(-1)); return; }
+    char l[4096];
+    size_t n = strlen(word);
+    while (fgets(l, sizeof l, f))
+        if (!strncmp(l, word, n) && (l[n] == ' ' || l[n] == '\n')) say("%s", l);
+    fclose(f);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: nodes stat|dev|sys|ioctl|io|wio|pattern|check|put|rrpart|add|del|excl|hold|mount|umount|mounts ...\n"); return 2; }
     const char *c = argv[1];
@@ -631,6 +642,7 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(c, "umount") && argc == 3) { say("umount %s: %s\n", argv[2], ans(umount2(argv[2], 0))); return 0; }
     if (!strcmp(c, "mounts")) { mounts(); return 0; }
+    if (!strcmp(c, "line") && argc == 4) { line(argv[2], argv[3]); return 0; }
     fprintf(stderr, "nodes: unknown command %s\n", c);
     return 2;
 }
