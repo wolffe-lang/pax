@@ -286,9 +286,12 @@ def b_loop(r):
     im = Image(good)
     top = im.root
     child, = struct.unpack_from('<Q', im.node(top), HEAD + 17)
+    second = im.node(top)[HEAD + PTR + 17:HEAD + PTR + 33]  # a sound node, in the wrong place
     gen = struct.unpack_from('<Q', im.node(top), 0x50)[0]
     for at, edits, where in (
             (top, [(HEAD + 17, U64(top) + U64(gen))], top),
+            (top, [(HEAD + 17, second)], struct.unpack('<Q', second[:8])[0]),
+            (top, [(HEAD + PTR + 17, im.node(top)[HEAD + 17:HEAD + 33])], child),
             (child, [(HEAD + 17, U64(top) + U64(gen))], top),
             (child, [(HEAD + 17, U64(child))], child),
             (child, [(0x64, b'\x05')], child),
