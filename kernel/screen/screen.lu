@@ -266,6 +266,9 @@ const S_BT0: u64 = 81 // the TSC when the outermost hold began (its cycles go to
 const S_COLON: u64 = 82 // bit i set when the CSI's parameter i followed a colon
 const S_HELD: u64 = 83 // 1 while a process holds the display: nothing here draws
 const S_KEPT: u64 = 84 // bytes written while held and busy, kept in the early buffer for `release`
+const S_SWITCHES: u64 = 92 // text terminals put on the screen since boot
+const S_HIDDEN: u64 = 93 // 1 while the words here are those of a line that is not on the screen
+const S_SHOWN: u64 = 94 // the line on the screen: its record's address, 0 the console
 const RQ_BYTES: u64 = 32
 
 const MAX_COLS: u64 = 320 // px129: 2560 pixels at scale 1 (pax#357); was 256
@@ -290,11 +293,12 @@ const UL_ROW_BITS: u64 = 0xff00000000000000 // row 15 of a glyph's 16 bytes, in 
 const UL_ROW_BYTE: u64 = 0xff // the row itself, all eight pixels
 
 // One parser handles both visible and hidden writes, always in the record
-// below, so a visible byte pays nothing for the other lines. Around a hidden
-// write its words are exchanged with the line's own: the console's wait in
-// the line's record meanwhile. Only the kernel lock's holder does this, with
-// interrupts off, and it neither sleeps nor calls a file operation until it
-// has put them back. The framebuffer, the geometry, the holds and the early
+// below, so a visible byte pays nothing for the other lines. At rest the
+// words there are the shown line's. Around a hidden write they are exchanged
+// with that line's own. The console has no second record: its words wait in
+// the record of whichever other line's are here. Only the kernel lock's
+// holder does this, with interrupts off, and it neither sleeps nor calls a
+// file operation until the shown line's are back (`rest`). The framebuffer, the geometry, the holds and the early
 // bytes are the console's alone and never leave this record; so what a fault
 // on another processor can find half exchanged is what `emergency` sets anew.
 
@@ -320,7 +324,7 @@ fn exchange(state: u64) {
     exchange_words(state, S_CX, S_BUSY) // the cursor, the rendition, the sequence being read
     exchange_words(state, S_SCROLLS, S_REPLAYED) // counts, the palette, the drawn cursor
     exchange_words(state, S_VISIBLE, S_FORMAT) // saved cursors, answers, the grid shown, the region
-    exchange_words(state, S_MPROTO, S_PMOVES) // the mouse modes and the pointer
+    exchange_words(state, S_MPROTO, S_PTR) // the mouse modes; the pointer is the person's, not a line's
     exchange_words(state, S_COLON, S_HELD)
 }
 
@@ -332,7 +336,20 @@ pub fn select_line(state: u64) {
     if state != 0 { exchange(state) }
     // # Safety: as selected.
     unsafe { ((pax_screen_state as u64 + 95 * 8) as *u64).write_volatile(state) }
+    put_sv(S_HIDDEN, if state == sv(S_SHOWN) { 0 } else { 1 })
 }
+
+/// The shown line's words back in the record.
+pub fn rest() { select_line(sv(S_SHOWN)) }
+
+/// The record of the line on the screen, 0 for the console.
+pub fn shown() -> u64 { sv(S_SHOWN) }
+
+/// How many times another line came on the screen. A key or a button held
+/// from before the last one belongs to neither side (kernel/console).
+pub fn switches() -> u64 { sv(S_SWITCHES) }
+
+fn hidden() -> bool { sv(S_HIDDEN) != 0 }
 
 fn sv(i: u64) -> u64 {
     // # Safety: i < 96, inside boot/screen.S's 768-byte pax_screen_state.
@@ -543,7 +560,7 @@ fn level(i: u64) -> u64 {
 /// px129: every cell is drawn again at the next pass (its front word
 /// unknown); the fill recolours the pixels outside the grid.
 fn repaint_palette() {
-    if selected() != 0 { return }
+    if hidden() { return }
     hide()
     let p = pal(0)
     if sv(S_HELD) == 0 {
@@ -681,7 +698,7 @@ fn put_dirty(y: u64, v: u64) {
 
 /// Cell (x, y) may show something else now: the next `flush` looks at it.
 fn touch(x: u64, y: u64) {
-    if selected() != 0 { return }
+    if hidden() { return }
     let d = dirty(y)
     let lo = d & 0xffffffff
     let hi = d >> 32
@@ -698,7 +715,7 @@ fn touch(x: u64, y: u64) {
 
 /// Every cell of the grid, as `touch` each.
 fn touch_all() {
-    if selected() != 0 { return }
+    if hidden() { return }
     let cols = sv(S_COLS)
     let rows = sv(S_ROWS)
     var y: u64 = 0
@@ -732,7 +749,7 @@ fn front_reset(v: u64) {
 /// CUR_BIT where the cursor is drawn and PTR_BIT where the arrow is. A run of such cells is drawn a pixel row at a time
 /// (`blit`); the arrow's cell alone (`draw_arrow`). Nothing while the display is held: what is touched stays touched.
 fn flush() {
-    if selected() != 0 { return }
+    if hidden() { return }
     if sv(S_HELD) != 0 {
         return
     }
@@ -1051,9 +1068,10 @@ fn add_spent(c: u64) {
 /// px19's pixel copy (REP MOVSQ of the framebuffer onto itself, about
 /// 23 MB of reads a line through the write-combining mapping of kasumi's
 /// GPU) runs only under the `fbread` word.
-// Move complete eight-byte cells upward. Split at both page boundaries;
-// unlike a visible scroll no dirty spans or framebuffer reads are needed.
+// Move complete eight-byte cells upward. Split at both page boundaries. On
+// the screen the pass compares the region's rows with what is drawn there.
 fn scroll_private() {
+    hide()
     let cols = sv(S_COLS)
     var dst = sv(S_TOP) * cols
     let last = (sv(S_END) - 1) * cols
@@ -1072,6 +1090,12 @@ fn scroll_private() {
         put_cell(dst, c)
         dst += 1
     }
+    var y = sv(S_TOP)
+    while y < sv(S_END) {
+        touch(0, y)
+        touch(cols - 1, y)
+        y += 1
+    }
     bump(S_SCROLLS)
 }
 
@@ -1080,7 +1104,7 @@ fn scroll() {
         scroll_private()
         return
     }
-    if get_readback() && sv(S_HELD) == 0 {
+    if get_readback() && sv(S_HELD) == 0 && !hidden() {
         scroll_readback()
         return
     }
@@ -1864,7 +1888,14 @@ pub fn batch_end() {
 pub fn release() {
     // # Safety: as `put`.
     let flags = unsafe { pax_irq_save() }
-    select_line(0) // an end from inside a hidden write draws the console
+    // An end from inside a hidden write, or with another line shown: the
+    // console's lines are what there is to read.
+    select_line(0)
+    if sv(S_SHOWN) != 0 {
+        put_sv(S_SHOWN, 0)
+        put_sv(S_HIDDEN, 0)
+        put_sv(S_HELD, 1) // all of it drawn, as after a hold
+    }
     put_sv(S_BATCH, 0)
     if sv(S_HELD) != 0 && sv(S_ON) != 0 {
         put_sv(S_BUSY, 0)
@@ -1884,7 +1915,7 @@ pub fn held() -> bool { sv(S_HELD) != 0 }
 /// until the holder draws. Whether there is a screen to hold. Called under the
 /// kernel lock (kernel/display).
 pub fn hold() -> bool {
-    if sv(S_ON) == 0 || sv(S_BOOT) != 0 || sv(S_HELD) != 0 {
+    if sv(S_SHOWN) != 0 || sv(S_ON) == 0 || sv(S_BOOT) != 0 || sv(S_HELD) != 0 {
         return false
     }
     // # Safety: as `put`.
@@ -2326,6 +2357,8 @@ pub fn scale() -> u64 { sv(S_SCALE) }
 /// invalidates the front grid and draws the complete picture with margins.
 pub fn emergency(first: u64) {
     select_line(0)
+    put_sv(S_SHOWN, 0)
+    put_sv(S_HIDDEN, 0)
     if sv(S_ON) == 0 || sv(S_BOOT) != 0 { return }
     put_sv(S_ON, 0) // a second fault in the redraw must not enter it again
     put_sv(S_HELD, 1)
@@ -2397,11 +2430,38 @@ pub fn start_line(state: u64) {
         grid += 1
     }
     put_sv(S_ALT, 0)
-    select_line(0)
+    rest()
 }
 
-/// Already under the kernel lock. Only the selected private parser takes
-/// the byte; a hidden line has no physical cursor and no serial mirror.
+/// The line whose record is at `state` (0: the console) comes on the screen,
+/// every pixel drawn, the margins too, before this returns; nothing when it
+/// is there already or a process holds the display. The one point between the
+/// two pictures is marked below: a lock of the screen would stand there. The
+/// pointer goes until it is moved. Called under the kernel lock, from a key's
+/// interrupt or the end of the shown line.
+pub fn show_line(state: u64) {
+    if sv(S_ON) == 0 || sv(S_BOOT) != 0 || sv(S_HELD) != 0 || state == sv(S_SHOWN) { return }
+    // # Safety: as `put`.
+    let flags = unsafe { pax_irq_save() }
+    put_sv(S_PTR, 0)
+    rest()
+    put_sv(S_CUR, 0)
+    put_sv(S_SHOWN, state)
+    select_line(state)
+    put_sv(S_HIDDEN, 0)
+    bump(S_SWITCHES)
+    // Here the old picture's owner has its words back and the new one's is not drawn yet.
+    put_sv(S_KEPT, 0)
+    put_sv(S_CUR, 0)
+    put_sv(S_HELD, 1)
+    give_back()
+    // # Safety: as `put`.
+    unsafe { pax_irq_restore(flags) }
+}
+
+/// A byte of the numbered line selected, under the kernel lock: to its own
+/// cells, and drawn when it is the line on the screen. Never to COM1.
 pub fn line_byte(b: u64) {
-    if selected() != 0 { feed(b) }
+    if selected() == 0 { return }
+    if hidden() { feed(b) } else { put_shown((b & 0xff) as u8) }
 }
