@@ -417,32 +417,31 @@ export fn pax_flushd(_arg: u64) {
             // pax#849: the turn is a call's start (kernel/block's P1): every
             // volume's writes, its file data among them, appended to its
             // disk's chain in their order (a plain volume's classes, a
-            // journal's commit) and waited for off the kernel lock on this
-            // processor (kernel/block's `gap`, a millisecond at most a round,
-            // DRAIN_ROUNDS rounds at most), the sync asked again after each
-            // (kernel/tree's `sync_all`), then under the lock.
+            // journal's commit) and waited for off the kernel lock, the sync
+            // asked again after each wait (kernel/tree's `sync_all`).
+            // pax#913: however long the disk takes. The flusher holds nothing
+            // and nobody waits for it, so it never waits under the lock; a
+            // request that never comes back is given up (kernel/block's `lost`).
             block.p1_begin(true)
+            var place: u64 = 0
+            var ends: u64 = 0
             var r = tree.sync_all()
-            var t: u64 = 0
-            var come: u64 = 0
-            while r == block.AGAIN && t < DRAIN_ROUNDS {
+            while r == block.AGAIN {
                 let w = block.p1_take()
-                if w == 0 || !block.gap(w - 1) {
-                    block.p1_off()
+                let was = if w == 0 { 0 } else { block.handed(w - 1) }
+                if tree.sync_place() != place {
+                    place = tree.sync_place()
+                    ends = block.ended()
+                } else if place != 0 && block.ended() - ends > block.NB {
+                    // a page written through a mapping waits for buffers, and more requests than there are buffers have
+                    // ended without any for it: what holds them is not on its way to a disk, or others take them. The
+                    // commit can free them; the pages keep their marks for the next turn.
+                    tree.sync_past_pages()
                 }
-                t += 1
-                if tree.sync_place() != come {
-                    come = tree.sync_place() // counted anew from each page written through a mapping (as kernel/user's `serve`)
-                    t = 0
+                if w == 0 || !block.gap(w - 1) || block.handed(w - 1) == was {
+                    nap() // the disk is still at the same request: the processor to others meanwhile
                 }
                 r = tree.sync_all()
-            }
-            if r == block.AGAIN {
-                if t >= DRAIN_ROUNDS {
-                    block.budget_out_at(block.BO_FLUSHER, 0) // pax#957: the turn's rounds spent: the rest is waited for under the lock
-                }
-                block.p1_off()
-                let _e = tree.sync_all()
             }
             block.p1_begin(false)
             // # Safety: a scalar module var, IF clear.
@@ -452,9 +451,20 @@ export fn pax_flushd(_arg: u64) {
     }
 }
 
-/// pax#849: the flusher's waits at most (each a millisecond at most) for its
-/// turn's writes off the lock.
-const DRAIN_ROUNDS: u64 = 1000
+/// pax#913: a tick's sleep in the middle of the flusher's turn. How far its sync is lies in the processor's scratch
+/// (kernel/block's `p1_word`), which the next call there takes for its own, and the flusher may wake on another
+/// processor: the words are kept here, and no call's while it sleeps. Each disk's queue moves on at the ticks
+/// (kernel/block's `tick`; a USB disk's when the sync is asked again).
+fn nap() {
+    let (a, b, c, d) = (block.p1_word(0), block.p1_word(1), block.p1_word(2), block.p1_word(3))
+    block.p1_begin(false)
+    let _s = sched.sleep(1)
+    block.p1_begin(true)
+    block.put_p1_word(0, a)
+    block.put_p1_word(1, b)
+    block.put_p1_word(2, c)
+    block.put_p1_word(3, d)
+}
 
 fn byte(a: u64) -> u64 {
     // # Safety: a byte of the initramfs's /etc/fstab, mapped read-only in
