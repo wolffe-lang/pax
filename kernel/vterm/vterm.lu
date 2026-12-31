@@ -138,9 +138,10 @@ fn map_grids(n: u64, per: u64) -> bool {
     var i: u64 = 0
     while i < per * 2 {
         let pa = frames.alloc_promised()
-        let made = paging.map(paging.live(), grid_page(n, per, i), pa, paging.RW | paging.NX) else 99
+        let va = grid_page(n, per, i)
+        let made = paging.map(paging.live(), va, pa, paging.RW | paging.NX) else 99
         if made == 99 {
-            if i != 0 { panic.fail("vterm: a grid's page was refused at", grid_page(n, per, i)) }
+            if i != 0 { panic.fail("vterm: a grid's page was refused at", va) }
             frames.free(pa)
             frames.uncharge(per * 2 - 1)
             return false
