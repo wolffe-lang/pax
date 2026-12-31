@@ -159,7 +159,7 @@ def listed():
         assert (d['serial'], d['fate']) == (serial, fate) and d['size'] and d['because'], d
     assert disks['vda']['table'] == 'gpt' and disks['vda']['table_id'] and disks['vdc']['table'] == 'mbr', disks
     volumes = [(r['disk'], r['slot'], r['system'], r['name'], r['fate']) for r in got if r['record'] == 'volume']
-    for wanted in (('vda', 1, 'ext2', 'Archive', 'lost'), ('vdc', 1, 'ext2', 'Work', 'kept')):
+    for wanted in (('vda', 1, 'ext2', 'Archive', 'lost'), ('vdc', 1, 'ext3', 'Work', 'kept')):
         assert wanted in volumes, f'{wanted} not among {volumes}'
     assert any(v[:2] == ('vda', 2) for v in volumes), volumes
     # A size beside every byte count, in the unit the installer uses elsewhere.
