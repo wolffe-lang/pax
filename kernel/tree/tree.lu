@@ -3484,6 +3484,19 @@ fn vsymlink(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: 
         return neg(ENOENT)
     }
     let t = now()
+    // pax#927: the inode, its target and its name are one transaction
+    let h = volume.name_begin(v, tlen >= 60, t)
+    if failed(h) {
+        return h
+    }
+    let r = vsymlink_made(d, name, len, target, tlen, uid, gid, t)
+    volume.name_end(v)
+    r
+}
+
+/// `vsymlink`'s changes, the name known to be free.
+fn vsymlink_made(d: u64, name: u64, len: u64, target: u64, tlen: u64, uid: u64, gid: u64, t: u64) -> u64 {
+    let v = vol(d)
     let ino = volume.ialloc(v, vino(d), S_IFLNK | 0x1ff, uid, gid, t)
     if failed(ino) {
         return ino

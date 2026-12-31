@@ -1980,6 +1980,7 @@ const J_XCANCELS: u64 = 86
 const J_XMISUSE: u64 = 87 // misuse after a change (or outside every plan) that aborted the journal
 const J_XNEWG: u64 = 88 // guard slots the open operation keyed at its admission
 const J_XLASTC: u64 = 89 // the distinct blocks the last admission asked for counted (granted or refused)
+const J_XHOLD: u64 = 123 // pax#927: 1: a naming call is under way (`x_hold`): no commit between its operations
 const J_XSHARED: u64 = 65 // X2b: 1: a read-write mount's profile (`x_share`): changes outside operations join
 
 /// The bounds of one operation, and of the running transaction with it (EFBIG past any):
@@ -2074,10 +2075,66 @@ fn shared_now(v: u64) -> bool {
 /// operations, the running transaction is committed so the step may look once more, as ext4 retries an
 /// allocation after a commit. true when a commit was made and succeeded; the strict profile never commits here.
 pub fn x_free_commit(v: u64, now: u64) -> bool {
-    if !xok(v) || !active(v) || failed(v) || jw(v, J_XSHARED) == 0 || jw(v, J_XSTATE) != 0 || keyed_groups(v) == 0 {
+    if !xok(v) || !active(v) || failed(v) || jw(v, J_XSHARED) == 0 || jw(v, J_XSTATE) != 0 || jw(v, J_XHOLD) != 0 || keyed_groups(v) == 0 {
         return false
     }
     commit(v, now) == 0
+}
+
+/// pax#927: whether the running transaction guards a group (blocks it freed there are not free before its commit).
+pub fn x_guards(v: u64) -> bool {
+    xok(v) && keyed_groups(v) != 0
+}
+
+/// pax#927: a call that makes an inode and then its name begins, on the shared profile: until `x_unhold` nothing
+/// commits between its operations, so all of it is in one transaction. `blocks` bounds what the call adds to the
+/// running transaction up to and with its last admitted operation; when that would not fit, the running
+/// transaction is committed here (`now` its time), before the call has changed anything. An admission that
+/// would still need a commit is refused (`x_admit`), never made half way. 0; -EINVAL (an operation open, a call
+/// held already); -EIO; -EFBIG or -ENOMEM as `x_admit`.
+pub fn x_hold(v: u64, blocks: u64, now: u64) -> u64 {
+    if !xok(v) || jw(v, J_XSHARED) == 0 || jw(v, J_XSTATE) != 0 || jw(v, J_XHOLD) != 0 {
+        return neg(EINVAL)
+    }
+    if failed(v) || !active(v) {
+        return neg(EIO)
+    }
+    var tries: u64 = 0
+    while true {
+        let cu = jw(v, J_RUN) + blocks
+        let ring = ring_need(v, cu, jw(v, J_NREV)) + 1
+        let (others, own) = block.held(jw(v, J_DEV))
+        let log_ok = ring <= span(v) - used(v)
+        let room = others + own + blocks + X_SPARE <= block.NB
+        if cu <= X_BLOCKS && log_ok && room {
+            break
+        }
+        if tries == 0 && (jw(v, J_RUN) != 0 || jw(v, J_NREV) != 0) {
+            if commit(v, now) != 0 {
+                return neg(EIO)
+            }
+            bump(v, J_XBETWEEN, 1)
+            tries = 1
+            continue
+        }
+        if tries <= 1 && !log_ok {
+            if checkpoint(v) != 0 {
+                return neg(EIO)
+            }
+            tries = 2
+            continue
+        }
+        return neg(if room { EFBIG } else { ENOMEM })
+    }
+    put_jw(v, J_XHOLD, 1)
+    0
+}
+
+/// pax#927: the call `x_hold` began has made its last change (or gave everything back).
+pub fn x_unhold(v: u64) {
+    if xok(v) {
+        put_jw(v, J_XHOLD, 0)
+    }
 }
 
 /// W1: whether volume `v` has an operation open (admitted, not finished or cancelled).
@@ -2362,6 +2419,9 @@ pub fn x_admit(v: u64, now: u64) -> u64 {
             most(v, J_XMAXRING, ring)
             most(v, J_XMAXPEAK, own + fresh)
             break
+        }
+        if jw(v, J_XHOLD) != 0 {
+            return x_deny(v, if fits { ENOMEM } else { EFBIG }) // pax#927: never a commit inside a naming call
         }
         let nonempty = jw(v, J_RUN) != 0 || jw(v, J_NREV) != 0 || qu != q
         if tries == 0 && nonempty {

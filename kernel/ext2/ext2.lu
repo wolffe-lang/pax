@@ -4465,6 +4465,40 @@ pub fn set_target(v: u64, ino: u64, src: u64, n: u64, now: u64) -> u64 {
     0
 }
 
+/// What a naming call on an extent volume adds to the running transaction up to its last admitted step: the new
+/// inode (its bitmap, descriptor block and table block, the superblock), then a slow link's target (its block, that
+/// block's bitmap and descriptor block).
+const NAME_BLOCKS: u64 = 8
+
+/// pax#927: a call that makes an inode and then its name begins on volume `v`: the running transaction has room for
+/// all of it, or is committed now (`now`, nanoseconds), and nothing commits before `name_end`. A target's block that
+/// only a commit would make free is made so here too. `blk`: the call needs such a block; without one, and on a
+/// volume without extent trees, no step is admitted and nothing is to do. 0 or -errno, nothing changed.
+pub fn name_begin(v: u64, blk: bool, now: u64) -> u64 {
+    if !blk || vw(v, V_EXT) == 0 || !journal.active(v) {
+        return 0
+    }
+    if journal.x_guards(v) {
+        let pa = frame()
+        if pa == 0 {
+            return neg(ENOMEM)
+        }
+        let q = xw_find(v, vw(v, V_CURSOR), 1, pa + frames.hhdm())
+        frames.free(pa)
+        if q == 0 && !journal.x_free_commit(v, now) {
+            return neg(EIO)
+        }
+    }
+    journal.x_hold(v, NAME_BLOCKS, now)
+}
+
+/// pax#927: the call `name_begin` began is over, whatever came of it.
+pub fn name_end(v: u64) {
+    if vw(v, V_EXT) != 0 {
+        journal.x_unhold(v)
+    }
+}
+
 // --- directory hints (px264) ------------------------------------------------------------
 //
 // A large plain directory's lookups start at logical block 0 (`find`): for N names in B blocks a pass that lists the
