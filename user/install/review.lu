@@ -119,16 +119,21 @@ fn review_id(d: DiskFacts) -> str {
 }
 
 /// Why the disk under `target` may not be written on the strength of this
-/// review, "" when it is the reviewed disk and no other can be taken for it.
-fn review_refusal(disks: List[Disk], reviewed: str, target: str) -> str {
+/// review, as a code and in words: "" and "" when it is the reviewed disk and
+/// no other can be taken for it.
+fn review_refusal(disks: List[Disk], reviewed: str, target: str) -> (str, str) {
     var found = List[str]()
     for d in disks {
         if review_id(disk_facts(d.target)) == reviewed { (mut found).push(d.target.name) }
     }
-    if found.len > 1 { return "two disks have the same facts and cannot be told apart" }
-    if found.len == 0 { return "the disk /dev/{target} has changed since it was reviewed" }
-    if found[0] != target { return "the reviewed disk is now /dev/{found[0]}, not /dev/{target}" }
-    ""
+    if found.len > 1 { return ("twin", "two disks have the same facts and cannot be told apart") }
+    if found.len == 0 {
+        return ("changed", "the disk /dev/{target} has changed since it was reviewed")
+    }
+    if found[0] != target {
+        return ("moved", "the reviewed disk is now /dev/{found[0]}, not /dev/{target}")
+    }
+    ("", "")
 }
 
 fn kept_because(d: Disk) -> str {

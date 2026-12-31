@@ -1,7 +1,8 @@
 //! Observations of an apply, never approval or a recovery record. The
 //! caller owns a private regular-file sink; it can read the lines as they
-//! arrive. The legacy CLI passes no sink. No pipe, path or writer handle is
-//! accepted here, and losing this output does not change the disk result.
+//! arrive. pax-install passes one for `--progress FILE` and none without it. No
+//! pipe, path or writer handle is accepted here, and losing this output does
+//! not change the disk result. docs/INSTALL-REVIEW.md says what a reader sees.
 //! A failed event adds `reason`: the words the target's phase log records
 //! for that step, empty when it records none. Nothing is cut here: the log
 //! itself names the step's .err file in the work directory for a diagnostic
