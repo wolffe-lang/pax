@@ -287,7 +287,7 @@ pax_cpu_times:
         .zero 64 * 64
         .globl pax_load
 pax_load:
-        .zero 64
+        .zero 128
         /* Urgent and queued flags: two bitmaps covering all 1024 slots. */
         .p2align 6
         .globl pax_sched_bits

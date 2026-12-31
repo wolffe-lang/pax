@@ -1,0 +1,117 @@
+//! load — how many threads want a processor or wait where nothing can interrupt them, averaged over 1, 5 and 15
+//! minutes, for /proc/loadavg (proc_loadavg(5)), and the counts beside them.
+//!
+//! **What counts.** A thread that is running or queued (kernel/sched's RUNNING and READY; a disk wait keeps its
+//! thread RUNNING) and a parent suspended by its vfork child: states R and D of /proc/<pid>/stat. The kernel's own
+//! threads count as programs' do; the idle contexts never.
+//!
+//! **Nothing is sampled.** A look taken at the timer's tick falls just after the tick has woken the sleepers, and
+//! four workers that each run 2 ms in 20 read 4.00 for a true 0.44 (pax#459). So AREA is the count summed over time:
+//! each change of the count first adds the count that held to AREA for the cycles it held. Every five seconds
+//! CPU 0's tick (`tick`) takes the period's mean, AREA over its length, and moves each average towards it by
+//! 1 - exp(-5/60), 1 - exp(-5/300) and 1 - exp(-5/900), then starts AREA again from 0, so it cannot overflow.
+//!
+//! The words are boot/sched.S's `pax_load`, read and written holding the kernel lock. A change made on one processor
+//! may read a TSC a little behind the last change's; it then adds nothing, and time never runs back.
+//! No region, no heap. Written from the manual page named; no kernel's source.
+
+extern "c" let pax_load: *u64
+
+/// What a thread's state is to the load: `NONE` no thread at all.
+pub const NONE: u64 = 0
+pub const WAITS: u64 = 1
+pub const RUNS: u64 = 2
+pub const HELD: u64 = 3 // uninterruptible with no processor: a vfork parent
+
+const THREADS: u64 = 0
+const RUNNABLE: u64 = 1
+const SUSPENDED: u64 = 2
+const AREA: u64 = 3
+const LAST: u64 = 4 // the TSC AREA is summed to; 0 before the first period
+const NEXT: u64 = 5 // the tick the period ends at
+const FIRST: u64 = 6 // the TSC the period began at
+const MEANS: u64 = 7 // the three averages
+const PERIOD: u64 = 500 // ticks
+const ONE: u64 = 1048576 // 1.0 in an average
+
+fn word(i: u64) -> u64 {
+    // # Safety: i < 10: inside boot/sched.S's table; the caller holds the kernel lock.
+    unsafe { ((pax_load as u64 + i * 8) as *u64).read_volatile() }
+}
+
+fn put(i: u64, v: u64) {
+    // # Safety: as `word`.
+    unsafe { ((pax_load as u64 + i * 8) as *u64).write_volatile(v) }
+}
+
+/// AREA summed up to `now`.
+fn sum(now: u64) {
+    let last = word(LAST)
+    if last != 0 && now > last {
+        put(AREA, word(AREA) + (word(RUNNABLE) + word(SUSPENDED)) * (now - last))
+        put(LAST, now)
+    }
+}
+
+/// A thread goes from `old` to `new` (two different ones of the four above) at `now`.
+pub fn moves(old: u64, new: u64, now: u64) {
+    if (old >= RUNS) != (new >= RUNS) {
+        sum(now)
+    }
+    if old == NONE { put(THREADS, word(THREADS) + 1) }
+    if new == NONE { put(THREADS, word(THREADS) - 1) }
+    if old == RUNS { put(RUNNABLE, word(RUNNABLE) - 1) }
+    if new == RUNS { put(RUNNABLE, word(RUNNABLE) + 1) }
+    if old == HELD { put(SUSPENDED, word(SUSPENDED) - 1) }
+    if new == HELD { put(SUSPENDED, word(SUSPENDED) + 1) }
+}
+
+/// The threads that are running or queued, and the threads there are.
+pub fn counts() -> (u64, u64) {
+    (word(RUNNABLE), word(THREADS))
+}
+
+/// Average `i` (0, 1, 2: over 1, 5 and 15 minutes) in hundredths, rounded.
+pub fn hundredths(i: u64) -> u64 {
+    (mean(i) * 100 + ONE / 2) / ONE
+}
+
+fn mean(i: u64) -> u64 {
+    word(MEANS + i)
+}
+
+/// CPU 0's tick `t`, at TSC `now`: at a period's end, each average moved by the period's mean. A machine its host left
+/// alone for several periods folds the one mean in as often.
+pub fn tick(t: u64, now: u64) {
+    if word(LAST) == 0 {
+        put(LAST, now)
+        put(FIRST, now)
+        put(NEXT, t + PERIOD)
+        return
+    }
+    if t < word(NEXT) {
+        return
+    }
+    sum(now)
+    // the mean in ONEs: both sides made small enough that the product fits, whatever the period's length
+    var area = word(AREA)
+    var span = word(LAST) - word(FIRST)
+    while area >= 0x80000000000 {
+        area = area >> 1
+        span = span >> 1
+    }
+    let m = if span == 0 { 0 } else { area * ONE / span }
+    while word(NEXT) <= t {
+        fold(0, m, 964736)
+        fold(1, m, 1031245)
+        fold(2, m, 1042767)
+        put(NEXT, word(NEXT) + PERIOD)
+    }
+    put(AREA, 0)
+    put(FIRST, word(LAST))
+}
+
+/// Average `i` after one more period of mean `m`: `keep` is exp(-5 s / its span) in ONEs.
+fn fold(i: u64, m: u64, keep: u64) {
+    put(MEANS + i, (mean(i) * keep + m * (ONE - keep)) / ONE)
+}
