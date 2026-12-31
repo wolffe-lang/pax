@@ -298,6 +298,7 @@ use klock
 use testwords
 use tlb
 use trace_state
+use vterm
 use scratch
 
 extern "c" let pax_debugregs: *u64
@@ -5666,21 +5667,26 @@ pub const CONSOLE: u64 = 1
 const TTYS: u64 = 258
 
 fn tw(t: u64, w: u64) -> u64 {
+    if vterm.extra(t) { return vterm.session(t, w) }
     // # Safety: t < TTYS, w < 2: inside the table's TTYS * 2 words.
     unsafe { ((pax_tty_table as u64 + (t * 2 + w) * 8) as *u64).read_volatile() }
 }
 
 fn put_tw(t: u64, w: u64, v: u64) {
+    if vterm.extra(t) {
+        vterm.put_session(t, w, v)
+        return
+    }
     // # Safety: as `tw`.
     unsafe { ((pax_tty_table as u64 + (t * 2 + w) * 8) as *u64).write_volatile(v) }
 }
 
 fn tsid(t: u64) -> u64 {
-    if t == 0 || t >= TTYS { 0 } else { tw(t, 0) }
+    if t == 0 || (t >= TTYS && !vterm.extra(t)) { 0 } else { tw(t, 0) }
 }
 
 fn tpgrp(t: u64) -> u64 {
-    if t == 0 || t >= TTYS { 0 } else { tw(t, 1) }
+    if t == 0 || (t >= TTYS && !vterm.extra(t)) { 0 } else { tw(t, 1) }
 }
 
 fn set_tsid(t: u64, v: u64) {
@@ -5751,7 +5757,7 @@ pub fn tty_pgrp_of(t: u64) -> u64 {
 }
 
 pub fn set_tty_pgrp_of(t: u64, g: u64) {
-    if t != 0 && t < TTYS {
+    if t != 0 && (t < TTYS || vterm.extra(t)) {
         set_tpgrp(t, g)
     }
 }
@@ -5793,6 +5799,10 @@ fn tty_leaves(t: u64) {
         }
         l += 1
     }
+    if vterm.extra(t) {
+        vterm.retire(t)
+        wake_pipes()
+    }
 }
 
 /// TIOCSCTTY of the console by the running thread's process.
@@ -5821,7 +5831,9 @@ pub fn take_tty_of(t: u64, steal: bool) -> u64 {
         return 1
     }
     if tsid(t) != 0 {
-        if !steal {
+        // A numbered line has one session per lifetime. It cannot be
+        // reassigned through a descriptor of the previous generation.
+        if !steal || vterm.extra(t) {
             return 1
         }
         tty_leaves(t)
