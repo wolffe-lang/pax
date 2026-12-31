@@ -87,6 +87,7 @@ replaces the adapter's bodies only; no row, expectation or fixture changes.
 | WX-token | a finished operation's token, another volume's, and one from before a remount refused | FAIL: no tokens |
 | WX-incomplete-commit | a commit while an operation is open writes nothing; after its first change the journal aborts | FAIL: committed |
 | WX-unplanned | an unplanned block gets no address; after a change the journal aborts | FAIL: handed out |
+| WX-free-running (added later) | a tree block in the running transaction, which the freeing operation's own admission commits, is freed and revoked | not among them: red on the reservation itself, which counted only what was logged when the free was planned |
 
 Four precondition rows hold at both heads: WX-fixture (the four disks as made, each e2fsck -fn clean), WX-boot (the
 kernel ran every row and halted), WX-disks (A mounted as ext4 in 66 groups) and WX-R-setup (257 logged blocks for the

@@ -803,6 +803,55 @@ fn newfree(cx: u64) {
     log.end()
 }
 
+/// WX-free-running: a tree block one operation put in the running transaction, freed by the next one, whose
+/// admission commits that transaction first: what is logged by then is revoked, as planned before it was.
+fn free_running(cx: u64) {
+    let v = vol(cx, DA)
+    let d = dev(cx, DA)
+    let _c0 = commit(cx, DA)
+    let g: u64 = 13
+    let t = free_block(cx, DA, g, 0)
+    let bm = bitmap(cx, DA, g)
+    ad_reset(cx, v)
+    let at = table_keys(cx, DA, 10, 0, 99, 0)
+    put_key(cx, at, t)
+    let _t = ad_key(cx, v, t, CL_T, true)
+    let one = ad_admit(cx, v)
+    var put: u64 = 0
+    if !bad(one) {
+        put = modify_all(cx, DA, one, 100)
+        let _f1 = ad_finish(cx, v, one)
+    }
+    let run0 = journal.running(v)
+    let rv0 = journal.book(v, 2)
+    let cm0 = journal.book(v, 0)
+    ad_reset(cx, v)
+    let at2 = table_keys(cx, DA, 11, 0, 99, 0)
+    put_key(cx, at2, bm)
+    let _b = ad_key(cx, v, bm, CL_B, false)
+    let _p = ad_free(cx, v, t, 1)
+    let _q = ad_group(cx, v, g, bm)
+    let two = ad_admit(cx, v)
+    let cm1 = journal.book(v, 0)
+    var fr: u64 = NA
+    if !bad(two) {
+        let _m = modify_all(cx, DA, two, 100)
+        fr = ad_release(cx, v, d, two, t, g, bm)
+        let _f2 = ad_finish(cx, v, two)
+    }
+    let c = commit(cx, DA)
+    row("free-running")
+    kv("block", t)
+    kv("put", put)
+    kv("running_before", run0)
+    kv("admit", two)
+    kv("commits_in_admit", cm1 - cm0)
+    kv("free", fr)
+    kv("commit", c)
+    kv("revocations", journal.book(v, 2) - rv0)
+    log.end()
+}
+
 /// B's running transaction made to hold `n` buffers through the legacy path (blocks of its
 /// group 0's data, each written back as it was).
 fn fill_b(cx: u64, n: u64) -> u64 {
@@ -1962,6 +2011,7 @@ export fn kmain() {
     incomplete(cx)
     unplanned(cx)
     lend_rows(cx) // pax#913: before A is closed
+    free_running(cx) // last on A: a failure here aborts A's journal
     // A and B closed and let go, for wx.py's e2fsck; C and D stay as their rows left them.
     let ca = journal.close(vol(cx, DA), NOWNS)
     let ua = ext2.unmount(vol(cx, DA), NOW)

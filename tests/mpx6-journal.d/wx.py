@@ -322,6 +322,10 @@ class Rows:
                             ("takeable_after_admit", lambda x: x is not None and x >= 16),
                             ("modified", eq(112)), ("freed", one), ("commit", zero)],
                    "112 beside B's 384 and 16 spare: admitted, all 112 pinned, 16 still takeable")
+        self.judge("free-running", [("block", pos), ("put", eq(100)), ("running_before", eq(100)), ("admit", pos),
+                                    ("commits_in_admit", one), ("free", zero), ("commit", zero), ("revocations", one)],
+                   "a tree block of the running transaction, which the freeing operation's own admission commits, is "
+                   "freed and revoked")
         e = self.facts.get("end", {})
         fsck = {}
         for name, path in (("A", self.A), ("B", self.B)):
