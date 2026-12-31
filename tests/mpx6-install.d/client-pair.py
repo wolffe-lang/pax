@@ -175,6 +175,15 @@ def main():
         code, said = upgrade(d)
         say(f'unreadable-{what}', [] if code == 1 and f'/{path} cannot be read: ' in said and look(d / 'target') == before else ['refusal'],
             said)
+    # A file of the user's where the recovery copy's directory goes: named, and nothing is written.
+    d = machine('under-a-file', shipped)
+    folder = (d / 'target' / RECOVERY).parent
+    shutil.rmtree(folder)
+    folder.write_bytes(b'mine')
+    before = look(d / 'target')
+    code, said = upgrade(d)
+    say('under-a-file', [] if code == 1 and f'/{RECOVERY} has a file for a directory' in said and look(d / 'target') == before else ['refusal'],
+        said)
     # The switch cut after each of its steps, then done from the first: it ends the same.
     for cut in range(1, 4):
         d = machine(f'cut-{cut}', PAIR.CASES['ONE-hand-both'])
