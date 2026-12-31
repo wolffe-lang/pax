@@ -7714,7 +7714,7 @@ fn mount_root(n: u64) -> bool {
 
 /// Whether directories `x` and `y` are on two file systems, for a rename.
 fn apart(x: u64, y: u64) -> bool {
-    ty(x) != T_INO || ty(y) != T_INO || tree.store(rf(x)) != tree.store(rf(y))
+    ty(x) != T_INO || ty(y) != T_INO || !tree.same_fs(rf(x), rf(y))
 }
 
 /// `renameat2(olddirfd, old, newdirfd, new, flags)` (and `rename`,
@@ -7784,7 +7784,8 @@ pub fn renameat(a: u64, pml4: u64, odfd: u64, ova: u64, ndfd: u64, nva: u64, fla
         return 0 // px50: /proc renamed to itself, 0 to anyone (measured)
     }
     if (ty(on) != T_INO && !busy_o) || ty(op) != T_INO || ty(np) != T_INO {
-        return neg(EXDEV)
+        // two names in /dev, /dev/pts, /proc or /sys: a taken one is answered first, as on any one file system
+        return neg(if keep && !is_err(nn) && n_dev(op) == n_dev(np) { EEXIST } else { EXDEV })
     }
     if !tree.same_fs(rf(op), rf(np)) {
         return neg(EXDEV) // px63: between the tree and a volume, two volumes, or two mounts in memory
