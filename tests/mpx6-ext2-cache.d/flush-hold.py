@@ -6,7 +6,7 @@ hold itself on /proc/pax-io.
                                            copy; never the checkout's kernel/); N 1000 unless given
   flush-hold.py --runtime KERNEL_DIR       the same edits, each hold read from the kernel command line instead
                                            (the wait record's boots, tests/mpx6-ext2-cache.d/waitrec.py)
-  flush-hold.py --selftest
+  flush-hold.py --selftest                 the edits on a small kernel made up here, and on this checkout's, nothing written
 
 tests/mpx6-ext2-cache builds the klockhold boot's kernel (kmain_console) from that copy. Every edit is made at an
 anchor that must be found exactly once, inside the named function, or the script exits 1 and nothing is written:
@@ -245,8 +245,8 @@ EDITS = (
     ("reap", "if !force && !done {", "before",
      "    if done && fh_ahead(f) { done = false } // pax#957 witness: a held FLUSH is not over\n", "first"),
     ("gap", "let (h1, h2) = probe(disk)", "after", "    let fh_gap = fh_watch(disk) // pax#957 witness\n", "first"),
-    ("gap", "while !done_at(drv, h1, h2) {", "replace",
-     "    while !done_at(drv, h1, h2) || tsc() < fh_gap { // pax#957 witness: a held FLUSH is not over\n", "first"),
+    ("gap", "while what & SOON == 0 && !done_at(drv, h1, h2) {", "replace",
+     "    while what & SOON == 0 && (!done_at(drv, h1, h2) || tsc() < fh_gap) { // pax#957 witness: a held FLUSH is not over\n", "first"),
     ("gap", "let seen = if done_at(drv, h1, h2) { tsc() } else { 0 }", "replace",
      "    let seen = if done_at(drv, h1, h2) && tsc() >= fh_gap { tsc() } else { 0 } // pax#957 witness\n", "first"),
     ("count_under", "kbump(K_UNDER, 1)", "before", "    fh_under() // pax#957 witness\n", "first"),
@@ -341,7 +341,7 @@ SHAPE_BLOCK = (
     "fn reap(disk: u64, force: bool) -> bool {\n    var done = d\n    if !force && !done {\n        return false\n"
     "    }\n    true\n}\n"
     "fn settle_disks() {\n    var k: u64 = 0\n    while k < disks() {\n        k += 1\n    }\n}\n"
-    "pub fn gap(disk: u64) -> bool {\n    let (h1, h2) = probe(disk)\n    while !done_at(drv, h1, h2) {\n"
+    "pub fn gap(what: u64) -> bool {\n    let (h1, h2) = probe(disk)\n    while what & SOON == 0 && !done_at(drv, h1, h2) {\n"
     "        p\n    }\n    let seen = if done_at(drv, h1, h2) { tsc() } else { 0 }\n    true\n}\n")
 SHAPE_PROCFS = "fn pax_cpus() {\n    n = put_dec(base, n, block.lat(block.LAT_LONGEST_US))\n    n = put_b(base, n, 10)\n}\n"
 
@@ -358,7 +358,7 @@ def selftest():
     for want in ("    fh_hand(disk, r) // pax#957 witness\n", "fn waited_driver(disk: u64, r: u64) -> u64 {",
                  "fn waited(disk: u64, r: u64) -> u64 {\n    let s = waited_driver(disk, r)",
                  "    if done && fh_ahead(f) { done = false }", "    let fh_gap = fh_watch(disk)",
-                 "while !done_at(drv, h1, h2) || tsc() < fh_gap {", "if done_at(drv, h1, h2) && tsc() >= fh_gap",
+                 "while what & SOON == 0 && (!done_at(drv, h1, h2) || tsc() < fh_gap) {", "if done_at(drv, h1, h2) && tsc() >= fh_gap",
                  "    fh_under() // pax#957 witness\n    kbump(K_UNDER, 1)", "const FH_MS: u64 = 100\n",
                  "fn settle_disks_all() {", "fn settle_disks() {\n    fh_settle(1)\n    settle_disks_all()\n"):
         if want not in blk:
@@ -419,6 +419,15 @@ def selftest():
             bad.append(f"a missing {name} anchor {anchor!r} was not refused")
         except ValueError:
             pass
+    # the kernel as it is, not only its shape: the edits must find their places in this checkout too, in both forms
+    kernel = Path(__file__).resolve().parents[2] / "kernel"
+    for runtime in (False, True):
+        try:
+            real, _p = apply((kernel / "block/block.lu").read_text(), (kernel / "procfs/procfs.lu").read_text(), HOLD_MS, runtime)
+            if real.count("// pax#957 witness") < len(EDITS):
+                bad.append("this checkout's kernel/block lacks an edit")
+        except (ValueError, OSError) as e:
+            bad.append(f"this checkout's kernel, {'the runtime form' if runtime else 'the witness'}: {e}")
     for what, args in (("a second application", (blk, pfs, 100)),
                        ("procfs without the io-late pair", (SHAPE_BLOCK, SHAPE_PROCFS.replace("LAT_LONGEST_US", "X"), 100)),
                        ("a tree without the latency words", (SHAPE_BLOCK.replace("use identity\n", ""), SHAPE_PROCFS, 100)),
@@ -436,7 +445,7 @@ def main(argv):
         bad = selftest()
         for b in bad:
             print("flush-hold selftest: FAIL " + b)
-        print(f"flush-hold selftest: {'FAIL' if bad else 'ok'} ({len(EDITS)} anchors, each refused when missing)")
+        print(f"flush-hold selftest: {'FAIL' if bad else 'ok'} ({len(EDITS)} anchors, each refused when missing, tried on this checkout's kernel)")
         return 1 if bad else 0
     args = argv[1:]
     hold, runtime = HOLD_MS, False
