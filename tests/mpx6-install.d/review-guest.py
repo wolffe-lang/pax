@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""The review list against real disks (docs/INSTALL-REVIEW.md), in guests.
+
+review-guest.py REPO WORK INSTALLER TOOLS MOUNT KERNEL LIMINE WITNESS
+
+I-review-list     each disk with what is on it and what becomes of it.
+I-review-writes   the apply's writes, recorded under the disk, against the
+                  list: none without an entry, no entry without one.
+I-review-moved    the reviewed disk under another name is named, not used.
+I-review-changed  a new partition table refuses the old review.
+I-review-twin     two disks with the same facts are refused.
+"""
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import struct
+import subprocess
+import sys
+
+repo, work, installer, tools, mount, kernel, limine, witness = map(Path, sys.argv[1:])
+provenance = runpy.run_path(str(repo / 'tests/mpx6-install.d/provenance.py'))
+D = provenance['D']
+MIB = 1048576
+LOG_OFFSET, LOG_BYTES = 65536, 65536
+inputs = work / 'inputs'
+inputs.mkdir(parents=True)
+assets = {
+    '/boot/pax': kernel,
+    '/boot/limine/limine-bios.sys': limine / 'limine-bios.sys',
+    '/boot/EFI/BOOT/BOOTX64.EFI': limine / 'BOOTX64.EFI',
+}
+
+
+def data(name, text):
+    path = inputs / name
+    path.write_text(text, encoding='ascii')
+    return path
+
+
+source = dict(assets)
+source.update({
+    '/boot/limine/limine.conf': data('limine.conf', 'replaced by pax-install\n'),
+    '/etc/passwd': data('passwd', 'root:x:0:0:root:/:/bin/pelt\n'),
+    '/etc/group': data('group', 'root:x:0:\n'),
+    '/etc/pax-run': data('run', 'fixture, not for reboot\n'),
+})
+game = data('test-only', 'fixture: not a game binary\n')
+archive = data('test-only.source.tar.gz', 'fixture: not a source archive\n')
+engine = data('test-only.engine.source.tar.gz', 'fixture: not an engine archive\n')
+sha = D['sha']
+tracks = '0' * 40
+payload = {
+    '/games.txt': data('games.txt', f'test-only {tracks} {sha(archive)} test-only 0755 {tracks} {sha(engine)}\n'),
+    '/games.sha256': data('games.sha256', f'{sha(game)}  test-only\n'),
+    '/boot.sha256': data('boot.sha256', ''.join(f'{sha(p)}  {name}\n' for name, p in assets.items())),
+    f'/games/{game.name}': game,
+    f'/games/{archive.name}': archive,
+    f'/games/{engine.name}': engine,
+}
+packed = inputs / 'packed'
+packed.mkdir()
+programs = {'pax-install': installer / 'pax-install',
+            **{name: tools / name for name in ('paxfat', 'paxgpt', 'paxext2', 'paxpart', 'limine')}}
+for name, binary in programs.items():
+    D['run']('strip', '-o', packed / name, binary)
+extra = ['/tmp/:1777', '/source/home/:755', f'/bin/review-witness={witness}:755',
+         *(f'/bin/{name}={packed / name}:755' for name in ('limine', 'paxgpt', 'paxext2'))]
+for root, tree in (('source', source), ('payload', payload)):
+    dirs = {p.parent for name in tree for p in [Path(name)]}
+    dirs.update(p for d in tuple(dirs) for p in d.parents)
+    extra.extend(f'/{root}{directory}/:755'.replace('//', '/') for directory in sorted(dirs))
+    extra.extend(f'/{root}{name}={path}:644' for name, path in tree.items())
+
+
+def stick_for(label, commands):
+    """A live stick whose run list is COMMANDS, and the fixture's disks."""
+    here = work / label
+    disks = D['fixture'](repo, here, packed, packed, mount, kernel, limine, visits=0,
+                         paxpart=packed / 'paxpart',
+                         run_prefix='/bin/mount -t tmpfs tmpfs /tmp\n' + commands, extra_paths=extra)
+    return here, disks
+
+
+def boot(here, stick, drives, extra_qemu=()):
+    """Boot STICK with DRIVES [(image, serial)] as virtio disks vda, vdb, ..."""
+    log = here / 'session.log'
+    args = []
+    for image, serial in drives:
+        args += ['--drive', f'{image};serial={serial}']
+    with (here / 'halt.log').open('wb') as halt:
+        booted = subprocess.run([str(repo / 'tools/qemu-halt'), '--firmware', 'bios', '--elf', str(kernel),
+                                 '--accel', 'auto', '--serial', str(log), '--timeout', '1200', '--marker', 'halt',
+                                 '--no-screen', '--boot-ahci', '--qemu', '-m', '--qemu', '512M',
+                                 *args, *extra_qemu, str(stick)], stdout=halt, stderr=halt, timeout=1500)
+    text = log.read_text(errors='replace').replace('\r\n', '\n') if log.is_file() else ''
+    if 'PAX_SCREEN_RECORDS' in os.environ:
+        out = Path(os.environ['PAX_SCREEN_RECORDS']) / here.name
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'session.log').write_text(text)
+    if booted.returncode or 'qemu-halt: HALTED in pax_halt' not in (here / 'halt.log').read_text():
+        raise RuntimeError(f'no verified halt: {(here / "halt.log").read_text()[-600:]!r}')
+    return text
+
+
+def records(text):
+    return [json.loads(line) for line in text.split('\n') if line.startswith('{"v":1,"record":')]
+
+
+def said(text):
+    return [line for line in text.split('\n') if line.startswith('pax-install: ')]
+
+
+REVIEW = '/bin/pax-install --review --target {disk} --seed transcript --user pax --games no\n'
+INSTALL = ('/bin/pax-install --install --target {disk} --reviewed {id} --seed transcript --user pax --games no '
+           '--source /source --payload /payload\n')
+failures = []
+
+
+def row(name, body):
+    try:
+        print(f'PASS {name}: {body()}', flush=True)
+    except (AssertionError, OSError, RuntimeError, ValueError, KeyError, IndexError,
+            subprocess.TimeoutExpired) as error:
+        failures.append(name)
+        print(f'FAIL {name}: {str(error)[:700]}', flush=True)
+
+
+# The fixture's disks, the one with two named volumes first: it is the target.
+here, (stick, empty, two, mbr, damaged, mounted) = stick_for('list', REVIEW.format(disk='vda'))
+kept = {'data': two, 'empty': empty, 'mbr': mbr}
+pristine = work / 'pristine.img'
+shutil.copyfile(two, pristine)
+reviewed = {}
+
+
+def listed():
+    before = [D['sha'](p) for p in (two, empty, mbr)]
+    text = boot(here, stick, [(two, 'SCREEN-DATA'), (empty, 'SCREEN-EMPTY'), (mbr, 'SCREEN-MBR')])
+    assert [D['sha'](p) for p in (two, empty, mbr)] == before, 'a review wrote to a disk'
+    got = records(text)
+    assert got and got[0]['record'] == 'review' and len(got[0]['id']) == 64, f'no review: {said(text)}'
+    assert got[-1] == {'v': 1, 'record': 'end', 'writes': sum(r['record'] == 'write' for r in got)}, got[-1]
+    disks = {r['disk']: r for r in got if r['record'] == 'disk'}
+    assert got[1]['record'] == 'disk' and got[1]['disk'] == 'vda', 'the target is not first'
+    want = {'vda': ('SCREEN-DATA', 'erased'), 'vdb': ('SCREEN-EMPTY', 'kept'), 'vdc': ('SCREEN-MBR', 'kept'),
+            'sda': ('paxboot', 'kept')}
+    for name, (serial, fate) in want.items():
+        d = disks[name]
+        assert (d['serial'], d['fate']) == (serial, fate) and d['size'] and d['because'], d
+    assert disks['vda']['table'] == 'gpt' and disks['vda']['table_id'] and disks['vdc']['table'] == 'mbr', disks
+    volumes = [(r['disk'], r['slot'], r['system'], r['name'], r['fate']) for r in got if r['record'] == 'volume']
+    for wanted in (('vda', 1, 'ext2', 'Archive', 'lost'), ('vda', 2, 'ext2', 'Projects', 'lost'),
+                   ('vdc', 1, 'ext2', 'Work', 'kept')):
+        assert wanted in volumes, f'{wanted} not among {volumes}'
+    assert all(r.get('size') for r in got if r['record'] in ('volume', 'write')), 'a count with no size'
+    reviewed['id'] = got[0]['id']
+    reviewed['writes'] = [r for r in got if r['record'] == 'write']
+    return f'{len(disks)} disks, {len(volumes)} volumes, {len(reviewed["writes"])} writes; nothing written'
+
+
+def replay(path):
+    """The recorded writes, in order: (offset, data) from a blklogwrites log."""
+    with path.open('rb') as f:
+        magic, version, entries, sector = struct.unpack('<QQQI', f.read(28))
+        assert magic == 0x6a736677736872 and version == 1, (magic, version)
+        at = sector
+        for _ in range(entries):
+            f.seek(at)
+            where, count, flags, _length = struct.unpack('<QQQQ', f.read(32))
+            at += sector
+            if flags & 4:  # discard: no data follows
+                yield where * sector, None, count * sector
+                continue
+            if count:
+                f.seek(at)
+                yield where * sector, f.read(count * sector), count * sector
+                at += count * sector
+
+
+def phased(path):
+    """Each write with the phase the install record shows open at its time."""
+    log = bytearray(LOG_BYTES)
+    phase = None
+    for offset, payload_bytes, size in replay(path):
+        if LOG_OFFSET <= offset < LOG_OFFSET + LOG_BYTES:
+            assert offset + size <= LOG_OFFSET + LOG_BYTES, ('a write runs past the record', offset, size)
+            log[offset - LOG_OFFSET:offset - LOG_OFFSET + size] = payload_bytes
+            yield 'log', offset, size
+            lines = bytes(log).split(b'\0', 1)[0].split(b'\n')
+            if len(lines) > 1:
+                last = json.loads(lines[-2])
+                phase = last['phase'] if last['state'] == 'started' else None
+            continue
+        yield phase, offset, size
+
+
+def writes():
+    there, (stick2, *_rest) = stick_for('writes', '/bin/review-witness\n')
+    target = there / 'recorded.img'
+    shutil.copyfile(pristine, target)
+    log = there / 'writes.log'
+    log.touch()
+    qemu = []
+    for word in ('-blockdev', f'driver=blklogwrites,node-name=rec,file.driver=file,file.filename={target},'
+                              f'log.driver=file,log.filename={log}',
+                 '-device', 'virtio-blk-pci,drive=rec,serial=SCREEN-DATA'):
+        qemu += ['--qemu', word]
+    text = boot(there, stick2, [], qemu)
+    assert 'REVIEW-INSTALL-EXIT-0\n' in text, f'the install did not finish: {said(text)}'
+    seen = list(phased(log))
+    phases = {p for p, _, _ in seen}
+    listing = records(text)
+    entries = {r['phase']: [(int(a), int(a) + int(n)) for a, n in r['ranges']]
+               for r in listing if r['record'] == 'write'}
+    assert entries, f'no review list: {len(seen)} writes in {len(phases)} phases were recorded'
+    stray = [(p, o, n) for p, o, n in seen
+             if p not in entries or not any(a <= o and o + n <= b for a, b in entries[p])]
+    assert not stray, f'{len(stray)} writes without an entry, first {stray[:4]}'
+    silent = [p for p in entries if p not in phases]
+    assert not silent, f'entries with no write: {silent}'
+    return f'{len(seen)} writes, each inside an entry; {len(entries)} entries, each written'
+
+
+def refused(label, commands, drives, want, watched):
+    there, (stick2, *_rest) = stick_for(label, commands)
+    before = D['sha'](watched)
+    text = boot(there, stick2, drives)
+    assert D['sha'](watched) == before, 'the disk was written'
+    lines = said(text)
+    assert any(all(w in line for w in want) for line in lines), f'wanted {want}: {lines}'
+    return lines[0]
+
+
+def review_id():
+    # With no list there is no id: a stand-in still boots the case, so the
+    # guest itself is seen to refuse it for the wrong reason.
+    return reviewed.get('id', '0' * 64)
+
+
+def moved():
+    return refused('moved', INSTALL.format(disk='vda', id=review_id()),
+                   [(empty, 'SCREEN-EMPTY'), (two, 'SCREEN-DATA')], ['is now /dev/vdb'], two)
+
+
+def changed():
+    other = work / 'other-table.img'
+    with other.open('wb') as f:
+        f.truncate(pristine.stat().st_size)
+    D['run'](tools / 'paxgpt', '--seed', 'screen-another', other, '1:linux:2048:34815:data',
+             '2:linux:34816:67583:work')
+    return refused('changed', INSTALL.format(disk='vda', id=review_id()), [(other, 'SCREEN-DATA')],
+                   ['changed since it was reviewed'], other)
+
+
+def twin():
+    first, second = work / 'twin-a.img', work / 'twin-b.img'
+    shutil.copyfile(pristine, first)
+    shutil.copyfile(pristine, second)
+    return refused('twin', INSTALL.format(disk='vda', id=review_id()),
+                   [(first, 'SCREEN-DATA'), (second, 'SCREEN-DATA')], ['cannot be told apart'], first)
+
+
+row('I-review-list', listed)
+row('I-review-writes', writes)
+row('I-review-moved', moved)
+row('I-review-changed', changed)
+row('I-review-twin', twin)
+sys.exit(1 if failures else 0)
