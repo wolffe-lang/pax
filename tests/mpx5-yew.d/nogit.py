@@ -42,11 +42,12 @@ def main():
             ref=runpy.run_path(str(Path(__file__).resolve().parents[2]/'tools/screen-ref'))
             dumps=[x.split() for x in (out/'dumps.txt').read_text().splitlines()]
             assert [x[0] for x in dumps]==['state-before','state-after']
+            visible=ref['ConsoleLog'](data) # the session's screen: the kernel's lines go to COM1 alone
             for name,n in dumps:
                 w,h,pixels=ref['read_ppm'](str(out/(name+'.ppm')));assert (w,h)==(1280,800)
                 t=ref['Term'](160,50)
-                for b in data[data.index(b'PAX: the console'):int(n)]:t.feed(b)
-                assert bytes(ref['render'](t,ref['font_glyphs'](),w,h))==pixels
+                for b in visible.between(data.index(b'PAX: the console'),int(n)):t.feed(b)
+                assert bytes(ref['render'](t,ref['font_glyphs'](),w,h))==pixels,name+' is not the picture of what the session wrote'
                 footer='\n'.join(''.join(chr(c[0]) for c in row) for row in t.cells[-3:])
                 assert 'git: git unavailable;' in footer,'NoGit state absent from actual footer'
         else:
