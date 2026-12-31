@@ -6,6 +6,7 @@ With names it runs those rows, and I-review-list, whose id most of them use.
 
 I-review-choices  the disks to choose from, with the same facts, and why one
                   cannot be chosen.
+I-review-starts   where each partition begins, so that a disk can be drawn.
 I-review-list     each disk with what is on it and what becomes of it.
 I-review-names    a label of control bytes is written out, never passed on.
 I-review-writes   the apply's writes, recorded under the disk, against the
@@ -216,6 +217,18 @@ def listed():
     assert all(unit.fullmatch(r.get('size', '')) for r in sized), [r.get('size') for r in sized]
     reviewed['writes'] = [r for r in got if r['record'] == 'write']
     return f'{len(disks)} disks, {len(volumes)} volumes, {len(reviewed["writes"])} writes; nothing written'
+
+
+def starts():
+    volumes = {(r['disk'], r['slot']): r for r in records(reviewed.get('text', '')) if r['record'] == 'volume'}
+    assert volumes, 'there is no list to read'
+    got = {k: r.get('start') for k, r in volumes.items()}
+    # As the fixture made them: a mebibyte in, 17 mebibytes in, and the stick's first partition at two.
+    want = {('vda', 1): str(MIB), ('vda', 2): str(17 * MIB), ('vdc', 1): str(MIB), ('sda', 1): str(2 * MIB)}
+    assert {k: got.get(k) for k in want} == want, got
+    assert all(int(got[k]) + int(r['bytes']) <= int(d['bytes']) for k, r in volumes.items()
+               for d in records(reviewed['text']) if d['record'] == 'disk' and d['disk'] == k[0]), got
+    return f'{len(got)} partitions, each with its place on its disk'
 
 
 def names():
@@ -445,6 +458,7 @@ def progress_taken():
 
 row('I-review-choices', choices)
 row('I-review-list', listed)
+row('I-review-starts', starts)
 row('I-review-names', names)
 row('I-review-writes', writes)
 row('I-review-stick', stick_writes)
