@@ -2413,7 +2413,7 @@ fn go_to(n: u64) {
         screen.show_line(0)
         return
     }
-    let t = vterm.find(n)
+    let t = open_line(n, true)
     if t != 0 { screen.show_line(t + vterm.SCREEN) }
 }
 
