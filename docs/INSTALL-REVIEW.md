@@ -30,7 +30,7 @@ The records, in this order:
 ```
 {"v":1,"record":"review","id":"5f0c...e1","profile":"ext3","games":false}
 {"v":1,"record":"disk","disk":"vda","model":"","serial":"SCREEN-DATA","bytes":"268435456","size":"0.3 GB","table":"gpt","table_id":"0f3c...","fate":"erased","because":"the disk chosen"}
-{"v":1,"record":"volume","disk":"vda","slot":1,"bytes":"16777216","size":"less than 0.1 GB","system":"ext2","name":"Archive","fate":"lost"}
+{"v":1,"record":"volume","disk":"vda","slot":1,"start":"1048576","bytes":"16777216","size":"less than 0.1 GB","system":"ext2","name":"Archive","fate":"lost"}
 {"v":1,"record":"disk","disk":"sda","model":"QEMU HARDDISK","serial":"paxboot","bytes":"70254592","size":"less than 0.1 GB","table":"gpt","table_id":"8d73...","fate":"kept","because":"the boot stick"}
 {"v":1,"record":"write","entry":1,"phase":"stick-log","disk":"sda","what":"the install log, on the boot stick","ranges":[["2097152","67108864"]],"size":"less than 0.1 GB"}
 {"v":1,"record":"write","entry":2,"phase":"log","disk":"vda","what":"the install record","ranges":[["65536","65536"]],"size":"less than 0.1 GB"}
@@ -42,7 +42,8 @@ The records, in this order:
   them, `table` is `gpt`, `mbr`, `none` or `unreadable`, `fate` is `erased` or
   `kept`, and `because` says why in words. A table that is `none` or
   `unreadable` does not show that the disk is empty.
-- `volume`: `system` is what was recognized (`ext2`, `ext3`, `ext4`, `FAT32`,
+- `volume`: `start` is the first byte of the partition on its disk, `bytes` its
+  length; the extended partition of an `mbr` table holds others. `system` is what was recognized (`ext2`, `ext3`, `ext4`, `FAT32`,
   or `not recognized`), `name` is its label or empty, `fate` is `lost` or
   `kept`. A system that is not recognized is not shown to be unused.
 - `write`: `entry` counts from 1; `phase` is the name the apply's progress
@@ -66,7 +67,7 @@ short and must not be shown.
 ```
 {"v":1,"record":"choices"}
 {"v":1,"record":"disk","disk":"vda","model":"","serial":"SCREEN-DATA","bytes":"268435456","size":"0.3 GB","table":"gpt","table_id":"0f3c...","can":true,"because":"on the install allow-list"}
-{"v":1,"record":"volume","disk":"vda","slot":1,"bytes":"16777216","size":"less than 0.1 GB","system":"ext2","name":"Archive"}
+{"v":1,"record":"volume","disk":"vda","slot":1,"start":"1048576","bytes":"16777216","size":"less than 0.1 GB","system":"ext2","name":"Archive"}
 {"v":1,"record":"end","disks":1}
 ```
 
