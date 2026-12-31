@@ -215,7 +215,7 @@ case $only in
     disk-screen|layout-screen|confirm-screen|provenance)
         [ -f "$kernel" ] || die "$only needs --kernel ELF"
         if [ "$only" = provenance ]; then
-            case ${PAX_PROVENANCE_CASE:-} in bios|uefi|optical|cleared) ;; *) die 'missing or invalid provenance case' ;; esac
+            case ${PAX_PROVENANCE_CASE:-} in bios|uefi|optical|cleared|final-review|dry-run) ;; *) die 'missing or invalid provenance case' ;; esac
             case ${PAX_PROVENANCE_MODE:-} in before|fixed|plant) ;; *) die 'missing or invalid provenance mode' ;; esac
         fi
         export SOURCE_DATE_EPOCH=1700000000

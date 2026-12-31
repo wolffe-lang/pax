@@ -18,13 +18,14 @@ CASES = {
     'uefi': ('I-confirm-PROVENANCE-UEFI', 'uefi'),
     'optical': ('I-confirm-PROVENANCE', 'bios'),
     'cleared': ('I-confirm-PROVENANCE-MISSING', 'bios'),
+    'final-review': ('I-confirm-FINAL-UNAVAILABLE', 'uefi'),
+    'dry-run': ('I-dry-run-stick-log', 'bios'),
 }
 LAYOUT = 'PAX installer / Choose a layout (read-only)'
 CANCEL = 'PAX installer / Cancelled\nNo disks were written.\n'
 REFUSE = E['refusal']('boot medium provenance could not be verified')
 BOOT_RECORD = 'boot: /boot/initramfs.cpio from a disk: partition 1, GPT disk {}, partition {}'
 RULED_INPUT = 'n\n2\n'
-PROVE_LAYOUT = '^{Layout choice: }q\n'
 
 
 def guid_pair(image):
@@ -46,15 +47,18 @@ def guid_pair(image):
 def boot(repo, work, case, firmware, drive, stick, target, elf, expect_layout):
     log = work/'session.log'
     keys = work/'keys'
-    keys.write_text(RULED_INPUT + (PROVE_LAYOUT if expect_layout else ''))
+    layout_answer = '1' if case == 'final-review' else 'q'
+    if case != 'dry-run':
+        keys.write_text(RULED_INPUT + (f'^{{Layout choice: }}{layout_answer}\n' if expect_layout else ''))
+    typed_args = [] if case == 'dry-run' else ['--type', str(keys), '--prompt', E['PROMPT']]
     media = (['--ahci', f'{stick},serial=paxboot,model=QEMU HARDDISK'] if case == 'optical'
              else ['--boot-ahci'])
     with (work/'halt.log').open('wb') as halt:
         booted = subprocess.run([str(repo/'tools/qemu-halt'), '--firmware', firmware,
                                 '--elf', str(elf), '--accel', 'kvm', '--serial', str(log),
                                 '--timeout', '65', '--marker', 'halt', '--no-screen', *media,
-                                '--drive', f'{target};serial=SCREEN-DATA', '--type', str(keys),
-                                '--prompt', E['PROMPT'], str(drive)], stdout=halt, stderr=halt, timeout=210)
+                                '--drive', f'{target};serial=SCREEN-DATA', *typed_args,
+                                str(drive)], stdout=halt, stderr=halt, timeout=210)
     meta = log.with_suffix('.log.meta').read_text()
     receipt = (work/'halt.log').read_text()
     if (booted.returncode or 'accel: kvm' not in meta.splitlines()
@@ -64,8 +68,10 @@ def boot(repo, work, case, firmware, drive, stick, target, elf, expect_layout):
     if ('media=cdrom' in meta) != (case == 'optical'):
         raise RuntimeError('wrong optical boot fixture')
     text = log.read_text(errors='replace').replace('\r\n', '\n')
+    if case == 'dry-run':
+        return text
     typed = log.with_suffix('.log.typed').read_text()
-    answers = ['n', '2'] + (['q'] if expect_layout else [])
+    answers = ['n', '2'] + ([layout_answer] if expect_layout else [])
     if not E['input_receipt'](typed, answers, 'serial', expect_layout):
         raise RuntimeError('unexpected typed input receipt')
     return text
@@ -90,6 +96,15 @@ def proof(case, mode, text, ids, same):
             raise RuntimeError('no genuine boot record observed and cleared in this guest')
     elif text.count(current) != 1 or 'PROVENANCE current kernel disk records 1' not in text:
         raise RuntimeError('no unique current kernel boot record matching the fixture GPT GUIDs')
+    if case == 'final-review':
+        stop = (E['refusal']('final review is not available') +
+                'Start the installer again and review the disk.\n')
+        if (text.count(LAYOUT) != 1 or text.count(stop + 'INSTALLER-EXIT-1\n') != 1
+                or CANCEL in text or REFUSE in text):
+            print(f'FAIL {row}: expected the exact refusal after selecting the read-only layout', flush=True)
+            return False
+        print(f'PASS {row}: exact refusal after layout selection; both images unchanged', flush=True)
+        return True
     if case in ('bios', 'uefi'):
         if text.count(LAYOUT) != 1 or CANCEL not in text or REFUSE in text:
             raise RuntimeError('legitimate boot medium did not lead to the read-only layout and quit')
@@ -108,6 +123,21 @@ def proof(case, mode, text, ids, same):
     return False
 
 
+def dry_run_proof(text, dt, stick, here, before, after):
+    row = CASES['dry-run'][0]
+    log = D['run'](dt/'paxfat', '--offset', 2*D['MIB'], 'cat', stick, '/pax/logs/install-1.txt')
+    (here/'stick-transcript.txt').write_text(log)
+    token = [line for line in text.splitlines() if line.startswith('confirmation ERASE /dev/vda ')]
+    if (text.count('INSTALLER-EXIT-0\n') != 1 or 'PAX install plan v2\n' not in text
+            or len(token) != 1 or not token[0].endswith(' 268435456 transcript ext3')
+            or 'mode --dry-run\n' not in log or 'The root file system is ext3 (default), journalled (data=ordered).\n' not in log
+            or before['data.img'] != after['data.img'] or before['live.img'] == after['live.img']):
+        print(f'FAIL {row}: expected v2/token/exit 0, stick transcript and an unchanged target', flush=True)
+        return False
+    print(f'PASS {row}: ext3 v2 plan/token, exit 0, stick transcript written, target unchanged', flush=True)
+    return True
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('repo', 'work', 'installer', 'dt', 'mount', 'kernel', 'limine', 'witness'):
@@ -116,12 +146,15 @@ def main():
     p.add_argument('--mode', choices=('before', 'fixed', 'plant'), required=True)
     a = p.parse_args()
     firmware = CASES[a.case][1]
-    clear = 'clear' if a.case == 'cleared' else 'observe'
+    clear = {'cleared': 'clear', 'final-review': 'observe-review', 'dry-run': 'dry-run'}.get(a.case, 'observe')
+    witness = f'/bin/provenance-witness {clear}\n'
+    ram = '/bin/mount -t tmpfs tmpfs /tmp\n'
+    through_witness = a.case in ('final-review', 'dry-run')
     here = a.work/a.case
     stick, _, target, _, _, _ = D['fixture'](
         a.repo, here, a.installer, a.dt, a.mount, a.kernel, a.limine,
-        screen='guided-install', visits=1, paxpart=a.dt/'paxpart',
-        run_prefix=f'/bin/provenance-witness {clear}\n/bin/mount -t tmpfs tmpfs /tmp\n',
+        screen='guided-install', visits=int(not through_witness), paxpart=a.dt/'paxpart',
+        run_prefix=(ram + witness) if through_witness else (witness + ram),
         extra_paths=(f'/bin/provenance-witness={a.witness}:755', '/tmp/:1777'))
     drive = stick
     if a.case == 'optical':
@@ -132,15 +165,20 @@ def main():
     (here/'fixture-guid.txt').write_text(f'{ids[0]} {ids[1]}\n')
     disks = (stick, target, drive) if drive != stick else (stick, target)
     before = E['digests'](here, 'before.sha256', disks)
-    expect_layout = a.mode != 'fixed' or a.case in ('bios', 'uefi')
+    expect_layout = a.mode != 'fixed' or a.case in ('bios', 'uefi', 'final-review')
     try:
         text = boot(a.repo, here, a.case, firmware, drive, stick, target, a.kernel, expect_layout)
         after = E['digests'](here, 'after.sha256', disks)
+        if a.case == 'dry-run':
+            return not dry_run_proof(text, a.dt, stick, here, before, after)
     finally:
         D['publish_guest'](a.case, here)
         if 'PAX_SCREEN_RECORDS' in os.environ:
             out = Path(os.environ['PAX_SCREEN_RECORDS']) / a.case
             shutil.copyfile(here/'fixture-guid.txt', out/'fixture-guid.txt')
+            transcript = here/'stick-transcript.txt'
+            if transcript.is_file():
+                shutil.copyfile(transcript, out/transcript.name)
     return not proof(a.case, a.mode, text, ids, before == after)
 
 
