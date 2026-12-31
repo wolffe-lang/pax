@@ -36,8 +36,10 @@ on the volume's orphan list (LISTS): each step of a shrink stores the size it ha
 its sizes only going down. A deleted file's space stays in use after such a cut until e2fsck runs: those rows say KNOWN
 when that is all that is wrong.
 
-  never-lists  every cut disk PAX wrote, its journal replayed by `e2fsck -E journal_only`: none names an orphan
-               (s_last_orphan). The same count on disks whose writer does use the list must find one.
+  never-lists  every cut disk PAX wrote names no orphan (s_last_orphan) in the superblock a replay would leave: its
+               newest committed copy in the log, or the one in its place (`newest`). The same count on disks whose
+               writer does use the list must find one, and no `never-lists` passes before the reader has found the lists
+               known to be there: those made by hand (FC-reader) and, where they are run, Linux's (open-*), which go first.
   lister       PAX_FC_LISTER names a kernel that puts files on the list. It writes the `steps` cases too, and this
                kernel reads its cuts: old or new, e2fsck clean, `ended` counting the files the mount finished. The first
                of its cuts that reads as new is mounted by PAX on the recording disk again, and each durable point of
@@ -94,6 +96,8 @@ PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^e
            "^orphan_file")
 UUID = "6d5c4b3a-2918-4f7e-8d9c-0b1a2c3d4e5f"
 CLASSES = ("old", "tail", "short", "part", "new", "other", "refused")
+MAGIC = 0xC03B3998  # a journal block's first word
+WANTED, SEEN = {"hand"}, set()  # the lists known to be there: which the reader has to find before it may count none, and has
 LISTS = False  # whether this kernel puts a file on the orphan list
 PIECES_N, SPREAD_GROUPS, BUSY_GROUPS, BUSY_FILL = 256, 160, 8, 119
 PAIR_N = 90
@@ -582,22 +586,148 @@ def digest(image):
     return h.hexdigest()
 
 
-def names_orphan(at, image):
-    """Whether the volume names an orphan once its journal is replayed on the host, nothing else looked at or mended."""
+def newest(log, home, block=0):
+    """(bytes, where) of block `block` as a replay of the journal file `log` leaves it: its last copy in a committed
+    transaction that neither it nor a later one revokes, or `home`. The log is walked as the kernel's journal document lays it out:
+    from s_start and s_sequence, each header block's magic, type and sequence, up to the first that does not follow on.
+    Anything else than 32-bit tags with no checksum of their own is not read but refused."""
+    def be(b, at):
+        return int.from_bytes(b[at:at + 4], "big")
+
+    def at(j):
+        return log[j * BS:(j + 1) * BS]
+    head = at(0)
+    if be(head, 0) != MAGIC or be(head, 12) != BS or be(head, 40) & ~1:
+        raise ToolError(f"a journal of another kind: magic {be(head, 0):#x}, block {be(head, 12)}, features {be(head, 40):#x}")
+    maxlen, first, seq, pos = be(head, 16), be(head, 20), be(head, 24), be(head, 28)
+    found, mine, gone = None, None, False
+    if pos == 0:
+        return home, "home"
+
+    def after(j, n=1):
+        return first + (j - first + n) % (maxlen - first)
+    for _k in range(maxlen):
+        b = at(pos)
+        if be(b, 0) != MAGIC or be(b, 8) != seq:
+            break
+        kind, pos = be(b, 4), after(pos)
+        if kind == 1:
+            o = 12
+            while o + 8 <= BS:
+                number, flags = be(b, o), int.from_bytes(b[o + 6:o + 8], "big")
+                if number == block:
+                    mine = (b"\xc0\x3b\x39\x98" if flags & 1 else at(pos)[:4]) + at(pos)[4:]
+                pos = after(pos)
+                o += 8 if flags & 2 else 24
+                if flags & 8:
+                    break
+        elif kind == 5:
+            gone |= any(be(b, o) == block for o in range(16, be(b, 12), 4))
+        elif kind == 2:
+            found = None if gone else mine or found
+            mine, gone, seq = None, False, seq + 1
+        else:
+            break
+    return (found, "log") if found else (home, "home")
+
+
+def list_head(at, image):
+    """(inode, where): the first inode on the volume's orphan list once its journal is replayed, or 0; and whether the
+    superblock that says so is the log's or the one in its place. Nothing is replayed: e2fsck ends a list as it goes."""
     at.mkdir()
     try:
-        tool(at, "e2fsck", "-y", "-E", "journal_only", image, ok=None)
+        debugfs(at, image, [f"dump <8> {at / 'log'}"])
         with image.open("rb") as f:
-            f.seek(1024 + 0x60)
-            recovering = int.from_bytes(f.read(4), "little") & 4
-            f.seek(1024 + 0xE8)
-            head = int.from_bytes(f.read(4), "little")
-        if recovering:
-            raise ToolError(f"{at.name}: the host did not replay the journal")
-        return head != 0
+            home = f.read(BS)
+        sb, where = newest((at / "log").read_bytes(), home)
+        if sb[1024 + 0x38:1024 + 0x3A] != b"\x53\xef":
+            raise ToolError(f"{at.name}: the {where}'s block 0 holds no superblock")
+        return int.from_bytes(sb[1024 + 0xE8:1024 + 0xEC], "little"), where
     finally:
         shutil.rmtree(at, ignore_errors=True)
+
+
+def names_orphan(at, image):
+    try:
+        return list_head(at, image)
+    finally:
         image.unlink(missing_ok=True)
+
+
+def hand_log(home, *transactions):
+    """The first blocks of a journal that holds `transactions`, each ([(block, bytes)], [revoked blocks], committed)."""
+    out, seq = [], 7
+
+    def be(*words):
+        return b"".join(w.to_bytes(4, "big") for w in words)
+
+    def put(b):
+        out.append(b + bytes(BS - len(b)))
+    for blocks, revoked, whole in transactions:
+        if blocks:
+            tags = b"".join(be(n, (0 if k == 0 else 2) | (8 if k == len(blocks) - 1 else 0)) + (bytes(16) if k == 0 else b"")
+                            for k, (n, _b) in enumerate(blocks))
+            put(be(MAGIC, 1, seq) + tags)
+            for _n, b in blocks:
+                put(b)
+        if revoked:
+            put(be(MAGIC, 5, seq, 16 + 4 * len(revoked)) + be(*revoked))
+        if whole:
+            put(be(MAGIC, 2, seq))
+        seq += 1
+    head = bytearray(home)
+    head[24:32] = be(7, 1)
+    head[36:44] = be(0, 1)
+    return [bytes(head)] + out
+
+
+def reader_row(rig, rows):
+    """FC-reader: the reader of lists on volumes whose list is known, before any row that counts none may pass."""
+    out = rig.work / "cut" / "reader"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    base = rig.work / "fix" / "plain-ext4.img"
+    f = int(re.search(r"Inode: (\d+)", debugfs(out, base, ["stat /f"]))[1])
+    jb = journal_block(out, base)
+    with base.open("rb") as disk:
+        none = disk.read(BS)
+        disk.seek(jb * BS)
+        journal = disk.read(BS)
+    one = none[:1024 + 0xE8] + f.to_bytes(4, "little") + none[1024 + 0xEC:]
+    last = (9, bytes(BS))
+    wrong, old = [], []
+    for what, home, log, want in (
+            ("no list", none, (), (0, "home")),
+            ("a list in its place", one, (), (f, "home")),
+            ("a list in the log", none, (([last, (0, one)], [], True),), (f, "log")),
+            ("a list in the log's second transaction", none, (([(0, none)], [], True), ([(0, one), last], [], True)), (f, "log")),
+            ("a list the log ends", one, (([(0, one)], [], True), ([(0, none)], [], True)), (0, "log")),
+            ("a list in a transaction with no end", none, (([(0, one)], [], False),), (0, "home")),
+            ("a list in the log, revoked", none, (([(0, one)], [], True), ([last], [0], True)), (0, "home"))):
+        image = copy(base, out / "disk.img")
+        with image.open("r+b") as disk:
+            disk.write(home)
+            for k, b in enumerate(hand_log(journal, *log) if log else []):
+                disk.seek((jb + k) * BS)
+                disk.write(b)
+            if log:
+                disk.seek(1024 + 0x60)
+                disk.write((int.from_bytes(home[1024 + 0x60:1024 + 0x64], "little") | 4).to_bytes(4, "little"))
+        got = list_head(out / "r", image)
+        if got != want:
+            wrong.append(f"{what}: {got}, not {want}")
+        if want[0]:
+            tool(out, "e2fsck", "-y", "-E", "journal_only", image, ok=None)
+            with image.open("rb") as disk:
+                old.append(f"{what}: {int.from_bytes(disk.read(BS)[1024 + 0xE8:1024 + 0xEC], 'little')}")
+        image.unlink()
+    shutil.rmtree(out)
+    word = "FAIL" if wrong else "PASS"
+    rows.append((word, "reader", "hand", "lists", []))
+    print(f"{word} FC-reader: seven volumes with and without a list made by hand" + "".join("; " + w for w in wrong), flush=True)
+    print(f"NOTE FC-reader: s_last_orphan after e2fsck -E journal_only, where the list named {f}: " + "; ".join(old), flush=True)
+    if not wrong:
+        SEEN.add("hand")
 
 
 def run_case(rig, cname, case, writer, pool, rows, table, tails):
@@ -701,12 +831,18 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
         if uses_list and writer != "linux" and r == "pax":
             first = next((k for k, c in enumerate(cuts) if c[0] == "new"), None)
     now.unlink()
-    found = sum(j.result() for j in listed)
+    heads = [j.result() for j in listed]
+    found, logs_say = sum(h != 0 for h, _w in heads), sum(h != 0 and w == "log" for h, w in heads)
     if writer != "linux" or case.get("stay"):
-        ok = found > 0 if uses_list else found == 0
+        if case.get("stay") and found:
+            SEEN.add("linux")
+        ok = found > 0 if uses_list else found == 0 and WANTED <= SEEN
         word = "lists" if uses_list else "never-lists"
         rows.append(("PASS" if ok else "FAIL", cname, writer, word, []))
-        print(f"{'PASS' if ok else 'FAIL'} FC-{cname} written-by={writer} {word}: {found} of {len(listed)} cuts name an orphan",
+        more = f", {logs_say} in the log" if found else ""
+        if not uses_list and not WANTED <= SEEN:
+            more += ", by a reader that has not been seen to find one"
+        print(f"{'PASS' if ok else 'FAIL'} FC-{cname} written-by={writer} {word}: {found} of {len(listed)} cuts name an orphan{more}",
               flush=True)
     if uses_list and writer != "linux":
         if first is None:
@@ -825,11 +961,19 @@ def run(repo, work, named):
     shutil.rmtree(results, ignore_errors=True)
     (results / "logs").mkdir(parents=True)
     print("NOTE FC-tools " + tool(rig.work, "mke2fs", "-V")[1].splitlines()[0], flush=True)
-    made = make_volumes(rig, list(dict.fromkeys(c["base"] for c in pick.values())))
+    pick = dict(sorted(pick.items(), key=lambda c: not c[1].get("stay")))  # Linux's own lists first
+    if any(c.get("stay") for c in pick.values()):
+        WANTED.add("linux")
+    made = make_volumes(rig, list(dict.fromkeys(["plain-ext4"] + [c["base"] for c in pick.values()])))
     broken = [c for c in pick if pick[c]["base"] not in made]
     tails = set()
     rows, table = [], ["case\twriter\treader\tcut\tclass\te2fsck\tdetail"]
     threads = max(2, min(8, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else 2))
+    try:
+        reader_row(rig, rows)
+    except (ToolError, TypeError) as e:
+        broken.append("reader")
+        print(f"FC-ERROR reader: {e}", flush=True)
     try:
         with ThreadPoolExecutor(threads) as pool:
             for cname, case in pick.items():
@@ -917,6 +1061,24 @@ def selftest():
     assert judge([], down, short=True)[0] and not judge([], down)[0] and not judge([], down)[1]
     assert not judge([], [down[2], down[1], down[3]], short=True)[0] and not judge([], [down[1], down[0], down[3]], short=True)[0]
     assert not judge([], [("part", "", 0), ("new", "", 0)], short=True)[0]
+    head = b"".join(w.to_bytes(4, "big") for w in (MAGIC, 4, 0, BS, 16, 1, 1, 0, 0, 0, 0)) + bytes(BS - 44)
+    a, b, z = b"a" * BS, b"b" * BS, bytes(BS)
+
+    def says(*log, start=1):
+        blocks = hand_log(head, *log)
+        ring = [blocks[0][:28] + start.to_bytes(4, "big") + blocks[0][32:]] + [z] * 15
+        for k, x in enumerate(blocks[1:]):
+            ring[1 + (start - 1 + k) % 15] = x
+        return newest(b"".join(ring), z)
+    for start in (1, 14, 15):
+        assert says(([(5, a), (0, b)], [], True), start=start) == (b, "log")
+        assert says(([(0, a)], [], True), ([(0, b)], [], True), start=start) == (b, "log")
+        assert says(([(0, a)], [], True), ([(0, b)], [], False), start=start) == (a, "log")
+        assert says(([(0, a)], [], True), ([(5, b)], [0], True), start=start) == (z, "home")
+        assert says(([(0, a)], [], True), ([(0, b)], [0], True), start=start) == (z, "home")
+        assert says(([(0, a)], [0], True), ([(0, b)], [], True), start=start) == (b, "log")
+        assert says(([(5, a)], [], True), start=start) == (z, "home")
+    assert newest(head + z * 15, a) == (a, "home")
     print("PASS FC-selftest: the classes, the judge and twenty-three cases")
 
 
