@@ -1501,6 +1501,11 @@ fn unmap_records(a: u64, lo: u64, hi: u64) {
     }
 }
 
+/// The first page after `pg` that mapping `r`, `map_at`'s answer for `pg`, says nothing about.
+fn map_past(a: u64, r: u64, pg: u64) -> u64 {
+    if r == MAPS { pg + PAGE } else { mw(a, r, M_HI) }
+}
+
 /// Whether user page `pg` belongs to a mapping: mapped, reserved, or in a
 /// record.
 fn covered(a: u64, pml4: u64, pg: u64) -> bool {
@@ -2182,10 +2187,12 @@ pub fn msync(a: u64, pml4: u64, addr: u64, len: u64, flags: u64) -> u64 {
     let end = page_up(addr + len)
     var pg = addr
     while pg < end {
-        if !covered(a, pml4, pg) {
+        // a mapping of a file at a time: a sync comes here again at each of its turns (kernel/tree's WB_TURN)
+        let r = map_at(a, pg)
+        if r == MAPS && !covered(a, pml4, pg) {
             return NEG_ENOMEM
         }
-        pg += PAGE
+        pg = map_past(a, r, pg)
     }
     if fl & MS_SYNC != 0 {
         // px63: a shared mapping of a volume's file: its pages written to
@@ -2204,7 +2211,7 @@ pub fn msync(a: u64, pml4: u64, addr: u64, len: u64, flags: u64) -> u64 {
                 }
                 last = ino
             }
-            p += PAGE
+            p = map_past(a, r, p)
         }
         p = addr
         last = tree.NONE
@@ -2220,7 +2227,7 @@ pub fn msync(a: u64, pml4: u64, addr: u64, len: u64, flags: u64) -> u64 {
                     last = ino
                 }
             }
-            p += PAGE
+            p = map_past(a, r, p)
         }
         if last == tree.NONE && tree.sync_elsewhere(tree.NONE) {
             return tree.sync_other() // the file's mapping went while the call waited
