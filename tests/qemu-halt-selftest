@@ -24,6 +24,9 @@
 #   H7  H2's HALTED line still holds the three substrings
 #       tests/mpx5-den.d/pin-scope.py reads (`HALTED in pax_halt`,
 #       `accel tcg;`, `quit -> 0`).
+#   H8  --no-serial with BIOS starts the guest with `-machine smm=off`, once
+#       (pax#1054); with UEFI, and with a serial port, it does not. The
+#       caller's own `--qemu` arguments still come last.
 # Exit 0 when every case held; each failing case is named.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,14 +41,16 @@ mkdir -p "$w/tree/tools" "$w/bin" "$w/build"
 cp "$root/tools/qemu-halt" "$root/tools/lib.sh" "$w/tree/tools/"
 cat > "$w/bin/nm" <<'EOF'
 #!/bin/sh
-# a stand-in nm: the one sized symbol qemu-halt asks for
+# a stand-in nm: the one sized symbol qemu-halt asks for, and --no-serial's two
 echo "ffffffff80000210 0000000000000010 T pax_halt"
+echo "ffffffff80400000 D pax_serial_log_count"
+echo "ffffffff80401000 D pax_serial_log"
 EOF
 cat > "$w/tree/tools/qemu-run" <<'EOF'
 #!/usr/bin/env bash
 # a stand-in qemu-run: the serial log, then the monitor's answers from FAKE_DUMPS ("RIP:RFL:HLT" each, in order;
 # the last repeats), FAKE_GROW_AT=K: K bytes more on the serial as probe K is answered
-serial= mon=
+serial= mon= args=$*
 while [ $# -gt 0 ]; do
     case $1 in
         --serial) serial=$2; shift 2 ;;
@@ -54,6 +59,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 printf 'accel: tcg\n' > "$serial.meta"
+printf '%s\n' "$args" > "$serial.args"
 printf 'PAX selftest boot\nkernel: done\nhalt\n' >> "$serial"
 read -r -a dumps <<< "$FAKE_DUMPS"
 n=0
@@ -81,11 +87,11 @@ EARLY=ffffffff80000208:00000002:0  # the instruction after the `halt` line's pri
 IFSET=ffffffff80000214:00000202:0  # in pax_halt, IF set
 OUT=ffffffff80001000:00000002:0    # elsewhere
 SERIAL_BYTES=$(printf 'PAX selftest boot\nkernel: done\nhalt\n' | wc -c | tr -d ' ')  # the stand-in's serial log at the marker
-run() { # NAME DUMPS [GROW_AT]: out in $w/NAME.out, exit in $rc
+run() { # NAME DUMPS [GROW_AT [QEMU-HALT-ARG...]]: out in $w/NAME.out, exit in $rc
     rc=0
     PATH=$w/bin:$PATH PAX_BUILD=$w/build FAKE_DUMPS=$2 FAKE_GROW_AT=${3:-0} \
         bash "$w/tree/tools/qemu-halt" --serial "$w/$1/serial.log" --timeout 20 --elf "$w/kernel.elf" \
-        --marker halt "$w/image.iso" > "$w/$1.out" 2>&1 || rc=$?
+        --marker halt "${@:4}" "$w/image.iso" > "$w/$1.out" 2>&1 || rc=$?
     sed "s/^/  $1: /" "$w/$1.out"
 }
 quoted() { grep -m1 'NOT HALTED\|qemu-halt:' "$w/$1.out"; }
@@ -129,6 +135,14 @@ else bad "H6: exit $rc; the quoted line was '$q'"; fi
 if printf '%s' "$h2" | grep -q 'HALTED in pax_halt' && printf '%s' "$h2" | grep -q 'accel tcg;' && printf '%s' "$h2" | grep -q 'quit -> 0'; then
     ok "H7: the settled HALTED line holds pin-scope's three substrings"
 else bad "H7: the settled HALTED line '$h2' lacks one of pin-scope's substrings"; fi
+
+smm() { grep -o -- '-machine smm=off' "$w/$1/serial.log.args" | wc -l | tr -d ' '; }
+run H8-bios "$IN $IN" 0 --no-serial --qemu -last; h8=$rc
+run H8-uefi "$IN $IN" 0 --no-serial --firmware uefi; h8+=$rc
+run H8-serial "$IN $IN"; h8+=$rc
+if [ "$h8" = 000 ] && [ "$(smm H8-bios) $(smm H8-uefi) $(smm H8-serial)" = "1 0 0" ] && grep -q -- '-machine smm=off -last$' "$w/H8-bios/serial.log.args"; then
+    ok "H8: a BIOS guest read through the monitor has no system management mode; the others keep it"
+else bad "H8: exits $h8; smm=off $(smm H8-bios) times with --no-serial and BIOS (wanted 1), $(smm H8-uefi) with UEFI, $(smm H8-serial) with a serial port (wanted 0)"; fi
 
 [ "$fail" = 0 ] && echo "PASS qemu-halt-selftest"
 exit $fail
