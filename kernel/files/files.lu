@@ -2099,7 +2099,7 @@ fn sendfile_run(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
         done = n
         waits = e == block.AGAIN
         if waits {
-            copy_waits(i, o, n, off + n, q + n)
+            copy_waits(i, o, k, n, off + n, q + n)
         }
     } else if t == 9 || t == 10 {
         // px79: onto a block device's node at its offset (a disk image
@@ -2206,10 +2206,11 @@ fn copied(r: u64) -> u64 {
     if r >= 0x8000000000000000 { before } else { before + r }
 }
 
-/// How much of the `n` bytes a copy was asked for is left to its next run.
+/// How much of the `n` bytes a copy was asked for this run of it may copy: all, and after a wait what is left of what the
+/// first run set out to do. The source may end a copy early, never lengthen it: a file copied onto its own end grows by
+/// what is copied, and another program may write to the source.
 fn copy_left(n: u64) -> u64 {
-    let most = if n < 0x7ffff000 { n } else { 0x7ffff000 }
-    most - block.copy_word(block.CP_DONE)
+    if block.copy_word(block.CP_DONE) == 0 { n } else { block.copy_word(block.CP_ALL) - block.copy_word(block.CP_DONE) }
 }
 
 /// Where a copy whose offset is in the caller's memory at `at` goes on: read there once, at the call's start, as on Linux.
@@ -2223,8 +2224,12 @@ fn copy_same(i: u64, o: u64) -> bool {
     block.copy_word(block.CP_DONE) == 0 || block.copy_word(block.CP_FILES) == (i << 32 | o)
 }
 
-/// A copy of file `i` to file `o` that must wait for the disk after `n` bytes more: what its next run needs to know.
-fn copy_waits(i: u64, o: u64, n: u64, off: u64, q: u64) {
+/// A copy of file `i` to file `o` that must wait for the disk after `n` of the `k` bytes of this run: what its next run
+/// needs to know.
+fn copy_waits(i: u64, o: u64, k: u64, n: u64, off: u64, q: u64) {
+    if block.copy_word(block.CP_DONE) == 0 {
+        block.put_copy_word(block.CP_ALL, k)
+    }
     block.put_copy_word(block.CP_DONE, block.copy_word(block.CP_DONE) + n)
     block.put_copy_word(block.CP_IN, off)
     block.put_copy_word(block.CP_OUT, q)
@@ -2527,7 +2532,7 @@ fn copy_file_range_run(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout
         return if e == 1 { 0 } else { e }
     }
     if e == block.AGAIN {
-        copy_waits(i, j, r, off + r, q + r)
+        copy_waits(i, j, k, r, off + r, q + r)
     }
     wrote(a, j) // px44
     tree.touch_read(i)
