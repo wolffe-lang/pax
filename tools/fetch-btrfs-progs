@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# fetch-btrfs-progs — btrfs-progs' static program, by digest.
+#
+#   tools/fetch-btrfs-progs OUTDIR
+#
+# Fetches the file tests/mpx6-disktools.d/btrfs-progs.pin names once into $PAX_CACHE, refuses it on a
+# sha256 mismatch, and leaves OUTDIR/btrfs and the link OUTDIR/mkfs.btrfs
+# (one program that acts by its name). It is run by tests only.
+# Prints `btrfs-progs <version> <sha256>`. Exit 0, or 2 on a tool error.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -eq 1 ] || die "usage: fetch-btrfs-progs OUTDIR"
+. "$PAX_ROOT/tests/mpx6-disktools.d/btrfs-progs.pin"
+mkdir -p "$1" "$PAX_CACHE"
+out=$(cd "$1" && pwd)
+kept=$PAX_CACHE/btrfs-progs-$BTRFS_PROGS_SHA256
+if [ ! -f "$kept" ]; then
+    need curl
+    "$PAX_ROOT/tools/fetch-retry" --url "$BTRFS_PROGS_URL" "$kept" "$BTRFS_PROGS_SHA256" || die "fetching $BTRFS_PROGS_URL"
+fi
+[ "$(sha256_of "$kept")" = "$BTRFS_PROGS_SHA256" ] || die "$kept: not the pin's file"
+cp "$kept" "$out/btrfs"
+chmod 755 "$out/btrfs"
+ln -sf btrfs "$out/mkfs.btrfs"
+printf 'btrfs-progs %s %s\n' "$BTRFS_PROGS_VERSION" "$BTRFS_PROGS_SHA256"

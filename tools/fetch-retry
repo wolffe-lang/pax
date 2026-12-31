@@ -65,9 +65,9 @@
 # its sha256 must be SHA256 (`refused: its sha256 is …`, exit 5, nothing
 # left), and only then is it moved to FILE. Every download of the harness
 # goes through it (tools/fetch-wolf, fetch-lupin, fetch-limine,
-# fetch-arch, disktools, mkroots, mkbeep, mkgames, every tools/mk* that
-# stages a toolchain archive, and the census's stage.sh;
-# tests/fetch-retry-selftest checks all 29) but tools/fetch-busybox's.
+# fetch-arch, fetch-btrfs-progs, disktools, mkroots, mkbeep, mkgames, every
+# tools/mk* that stages a toolchain archive, and the census's stage.sh;
+# tests/fetch-retry-selftest checks all 30) but tools/fetch-busybox's.
 # Its three attempts of at most 25 s, in a 90 s envelope, fit the USB
 # suite's 120 s fetch phase (pax#445), where this helper's waits (10 and
 # 30 s) and 60 s floor would not; tests/mpx5-jobs and tests/mpx5-pelt run
