@@ -291,6 +291,7 @@ def leg(out, iso, probe, name):
             seen = lines(serial)
             if name == 'lost' and 'STAND hold' in seen:
                 disks[1].hold = holds[1] / 1000
+                host['on'] = True
             if 'STAND type' in seen and typist is None:
                 host['on'] = True
                 typist = Typist(qmp)
@@ -408,7 +409,7 @@ def rows(legs):
             out['FLUSHER-LOST'] = (False, True, '; '.join(facts['bad']) or 'a line is missing')
         else:
             out['FLUSHER-LOST'] = (g['next'] == 1 and g['errno'] != 0 and said == 1, False,
-                                   f"next {g['next']} errno {g['errno']} given-up {said} longest-us {g['longest-us']}")
+                                   f"next {g['next']} errno {g['errno']} given-up {said} longest-us {g['longest-us']} host-wait-us {facts['host-wait-us']}")
     return out
 
 
@@ -484,7 +485,7 @@ def fixture(**change):
     legs['mapped'][1]['kept'] += 1
     legs['ticket'] = [[f'STAND ticket {i} budget 0 unmount-us 900000 next 1 next-us 3000 lent 65' for i in range(ROUNDS)], {'bad': []}]
     legs['skip'] = [['STAND skip early 0 during 1 unmount-us 1900000'], {'bad': [], 'kept': 1, 'clean': True}]
-    legs['lost'] = [['ahci1: port 0: FLUSH CACHE EXT failed: command timeout; -EIO', 'STAND lost next 1 errno 5 longest-us 900 calls 9'], {'bad': []}]
+    legs['lost'] = [['ahci1: port 0: FLUSH CACHE EXT failed: command timeout; -EIO', 'STAND lost next 1 errno 5 longest-us 900 calls 9'], {'bad': [], 'host-wait-us': 9}]
     for name, edit in change.items():
         edit(legs[name.replace('_', '-')])
     return legs

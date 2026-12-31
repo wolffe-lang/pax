@@ -270,7 +270,11 @@ static void gone(void) {
     if (waitpid(a, 0, 0) != a) die("wait");
     int fd = open("/b/late", O_WRONLY | O_CREAT, 0644), e = fd < 0 ? errno : 0;
     if (fd >= 0) { if (write(fd, "x", 1) != 1 || fsync(fd)) e = errno; close(fd); }
-    printf("STAND lost next %d errno %d longest-us %llu calls %llu\nSTAND cut\n", next, e, us(s->top[0]), s->calls);
+    printf("STAND lost-longest-us");
+    for (int i = 0; i < TOP; i++) printf(" %llu", us(s->top[i]));
+    printf("\nSTAND lost-at-ms");
+    for (int i = 0; i < TOP; i++) printf(" %llu", us(s->at[i]) / 1000);
+    printf("\nSTAND lost next %d errno %d longest-us %llu calls %llu\nSTAND cut\n", next, e, us(s->top[0]), s->calls);
 }
 
 int main(int argc, char **argv) {
