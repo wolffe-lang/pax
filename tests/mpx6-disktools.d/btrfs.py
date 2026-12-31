@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from btrfs_image import (CHUNK_TREE, FS_TREE, HEAD, ITEM, PTR, SUPER, SUPER_SIZE, Image, change_node, change_super)
+from btrfs_image import (CHUNK_TREE, FS_TREE, HEAD, ITEM, PTR, SUPER, SUPER_SIZE, Image, change_node, change_super, make_large)
 
 U64 = lambda v: struct.pack('<Q', v)
 U32 = lambda v: struct.pack('<I', v)
@@ -100,6 +100,16 @@ class Rows:
             self._subvols = self.new('--subvol', 'rw:sub1', '--subvol', 'ro:sub1/inner/sub2', '--subvol', 'default:sub3', '--subvol',
                                      'rw:plain dir/caf\u00e9', root=self.seed())
         return self._subvols
+
+    def deep(self, n):
+        """The subvolume /z/dir/sub beside `n` files, in one file tree."""
+        d = self.work / f'deep{n}'
+        if not d.exists():
+            (d / 'z/dir/sub').mkdir(parents=True)
+            (d / 'files').mkdir()
+            for i in range(n):
+                (d / f'files/{i:06d}').touch()
+        return self.new('--subvol', 'rw:z/dir/sub', root=d)
 
     def many(self):
         """A root tree of three levels: 4 KiB nodes and 1,000 subvolumes."""
@@ -301,6 +311,62 @@ def b_list(r):
         raise RuntimeError(f'the image does not hold the subvolumes it was made with: {rows}')
 
 
+def b_large(r):
+    """A device of 995,907,784,704 bytes, full to its last byte; the chunk tree has two levels and is older than the superblock."""
+    size = 995907784704
+    p = r.new('--subvol', 'rw:sub1', '--subvol', 'ro:sub3', root=r.seed())
+    want = Image(p).subvolumes()
+    leaves = make_large(p, size)
+    im = Image(p)
+    if im.chunk_level != 1 or len(leaves) < 5 or min(im.places(im.root)) < 2 ** 39 or struct.unpack_from('<Q', im.sb, 0xA4)[0] == im.generation:
+        raise RuntimeError('the image does not have the shape it is for')
+    r.listed(p, want=want)
+    p.unlink()
+    p = r.new(root=r.seed())
+    leaves = make_large(p, size, end=4096)
+    r.refused(p, f'damaged chunk tree at {leaves[-1]}')
+    p.unlink()
+
+
+def b_shared(r):
+    """A subvolume below a directory of a large file tree. A node that a snapshot shares names the tree it was made for."""
+    p = r.deep(3000)
+    im = Image(p)
+    at, level = struct.unpack_from('<Q', im.roots[FS_TREE], 176)[0], im.roots[FS_TREE][238]
+    below = [a for a, lv, _b in im.nodes(at, level) if lv == 0]
+    if level < 1:
+        raise RuntimeError('the file tree has one level: no node below its root')
+    want = im.subvolumes()
+    r.listed(p)
+    for owner, good in ((700, True), (CHUNK_TREE, False)):
+        q = r.copy(p)
+        for a in below:
+            change_node(Image(q), a, [(0x58, U64(owner))])
+        if good:
+            r.listed(q, want=want)
+        elif r.run('list', q).returncode != 1:
+            raise Wrong('a file tree with a node of the chunk tree was read')
+
+
+def b_reach(r):
+    """The path of a subvolume is looked up: 30 files or 30,000 beside it, the reads grow only with the depth of the tree."""
+    if shutil.which('strace') is None:
+        raise RuntimeError('strace is needed to count reads')
+    reads = {}
+    for n in (30, 30000):
+        p = r.deep(n)
+        r.listed(p)
+        log = r.work / f'reads-{n}'
+        subprocess.run(['strace', '-f', '-e', 'trace=read,pread64,readv,preadv', '-o', str(log), r.program, 'list', str(p)],
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+        sizes = [int(m) for m in re.findall(r'= (\d+)$', log.read_text(errors='replace'), re.M)]
+        reads[n] = (sum(sizes), Image(p).roots[FS_TREE][238])
+    node = 16384
+    more, deeper = reads[30000][0] - reads[30][0], reads[30000][1] - reads[30][1]
+    if more > (2 * deeper + 2) * node:
+        raise Wrong(f'{more} bytes more are read beside 30,000 files, for {deeper} more levels')
+
+
 def b_source(r):
     good = r.subvols()
     if r.run('list', good, digest=True).returncode:
@@ -332,7 +398,7 @@ def b_usage(r):
 
 
 ROWS = {'B-USAGE': b_usage, 'B-SUPER': b_super, 'B-FEATURE': b_feature, 'B-SHAPE': b_shape, 'B-LOG': b_log, 'B-DUP': b_dup, 'B-NODES': b_nodes,
-        'B-BOUNDS': b_bounds, 'B-KEYS': b_keys, 'B-LOOP': b_loop, 'B-LIST': b_list, 'B-SOURCE': b_source}
+        'B-BOUNDS': b_bounds, 'B-KEYS': b_keys, 'B-LOOP': b_loop, 'B-LIST': b_list, 'B-LARGE': b_large, 'B-SHARED': b_shared, 'B-REACH': b_reach, 'B-SOURCE': b_source}
 
 
 def main():
