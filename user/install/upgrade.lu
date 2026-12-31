@@ -1284,7 +1284,7 @@ fn upgrade_main(o: Options, work: str) -> int {
         note(mut lg, "prepared {a.op} {a.path}")
         if done % 100 == 0 {
             upgrade_progress(mut lg, armed, "upgrade: {done} of {p.acts.len} prepared",
-                             "Preparing installed files: {done} of {p.acts.len} steps complete.")
+                             "Updating installed files: {done} of {p.acts.len} steps complete.")
             flush_up(mut lg, tlog)
         }
     }
