@@ -3,6 +3,8 @@
               ends; another stamps each byte typed on the console; a file is made every second, so that the flusher has a
               commit to write at each of its turns. Then five files are written and synced one after another, and the
               host cuts the disk off
+     standstill busy SECONDS     the same, and every six seconds 400 separate blocks of a file are changed: each is a request
+              of its own, so the flusher has hundreds to wait for, one short one after another
      standstill mapped SECONDS   the same, and every ten seconds each page of an 8 MiB file is changed through a shared
               mapping: four times what the block cache holds
      standstill ticket ROUNDS    /b and /c are two more volumes. Both get files; as soon as the flusher begins /b's
@@ -105,10 +107,25 @@ static void typed(void) {
     _exit(0);
 }
 
-enum { MAPPED = 8 << 20 };
-static void window(int seconds, int mapped) {
+enum { MAPPED = 8 << 20, SPOTS = 400 };
+/* SPOTS blocks of a whole file on the disk, every second one, so that no two make one request */
+static void spots(int fd, int value) {
+    memset(page, value, SMALL);
+    for (int k = 0; k < SPOTS; k++) {
+        if (pwrite(fd, page, SMALL, (off_t)k * 2 * SMALL) != SMALL) die("/spots");
+        if (k % 20 == 19) usleep(1000);
+    }
+}
+static void window(int seconds, int mapped, int busy) {
     unsigned char *m = 0;
-    int big = -1;
+    int big = -1, wide = -1;
+    if (busy) {
+        wide = open("/spots", O_RDWR | O_CREAT | O_TRUNC, 0644);
+        if (wide < 0) die("/spots");
+        memset(page, 1, sizeof page);
+        for (int k = 0; k < SPOTS * 2 * SMALL; k += KEPT_BYTES) if (write(wide, page, KEPT_BYTES) != KEPT_BYTES) die("/spots");
+        if (fsync(wide)) die("fsync /spots");
+    }
     struct termios t;
     char name[64];
     if (tcgetattr(0, &t)) die("tcgetattr");
@@ -133,6 +150,7 @@ static void window(int seconds, int mapped) {
     for (int i = 0; i < seconds; i++) {
         snprintf(name, sizeof name, "/f%d", i);
         make(name, SMALL, i, 0);
+        if (busy && i % 6 == 0) spots(wide, i + 2);
         if (m && i % 10 == 0) for (int o = 0; o < MAPPED; o += SMALL) memset(m + o, i + 1, SMALL);
         usleep(1000000);
     }
@@ -262,8 +280,9 @@ int main(int argc, char **argv) {
     hz = number(slurp("/proc/pax-held"), "klock-held every ", " hz ");
     if (hz < 1000000) die("no TSC rate");
     printf("STAND begin hz %llu\n", hz);
-    if (argc == 3 && !strcmp(argv[1], "window")) window(atoi(argv[2]), 0);
-    else if (argc == 3 && !strcmp(argv[1], "mapped")) window(atoi(argv[2]), 1);
+    if (argc == 3 && !strcmp(argv[1], "window")) window(atoi(argv[2]), 0, 0);
+    else if (argc == 3 && !strcmp(argv[1], "busy")) window(atoi(argv[2]), 0, 1);
+    else if (argc == 3 && !strcmp(argv[1], "mapped")) window(atoi(argv[2]), 1, 0);
     else if (argc == 3 && !strcmp(argv[1], "ticket")) ticket(atoi(argv[2]));
     else if (argc == 2 && !strcmp(argv[1], "skip")) skip();
     else if (argc == 2 && !strcmp(argv[1], "lost")) gone();

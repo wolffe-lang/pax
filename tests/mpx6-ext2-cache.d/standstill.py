@@ -9,11 +9,15 @@ Legs (processors, FLUSH held for):
   free-4, free-1   4 and 1, 0 ms: the rig's own floor
   held-4, held-1   4 and 1, 900 ms: a commit's two FLUSHes outlast the 1,000 rounds the flusher waited off the lock
   mapped           4, 900 ms: held-4 with a file changed through a shared mapping, larger than the block cache
+  busy-1           1; no FLUSH held, each write takes 0.5 ms, and the flusher has 400 of them at a turn: a disk of 2,000
+                   writes a second
   ticket, skip     4; /b's disk 400 ms, the others 0: a commit stays inside those rounds
   lost             4; /b's disk 125 s, from the guest's word on (a mount has FLUSHes of its own): past the 120 s the AHCI
                    driver gives a FLUSH
 Rows:
   FLUSHER-STANDSTILL-<leg>  the longest time between two ends of a small locked call made in a loop: under 10 ms
+  FLUSHER-PROCESSOR-busy-1  the same longest time there: nothing waits for the lock, so what is longer than 10 ms is the flusher
+                            keeping the one processor to itself while it waits
   FLUSHER-UNDER-<leg>       the flusher's budgets spent, and the FLUSHes and journal writes awaited under the kernel
                             lock, over the window: none. A count: the host cannot decide it
   FLUSHER-TYPING-<leg>      a USB key down or up every 25 ms, each press stamped by a program: the longest time between two
@@ -46,7 +50,8 @@ from pathlib import Path
 LIMIT_US = 10000
 SECONDS, ROUNDS, KEPT, KEPT_BYTES = 60, 4, 5, 65536
 KEY_S = 0.025
-LEGS = {'free-4': (4, (0,)), 'held-4': (4, (900,)), 'free-1': (1, (0,)), 'held-1': (1, (900,)), 'mapped': (4, (900,)), 'ticket': (4, (0, 400, 0)),
+WRITE_MS = {'busy-1': 0.5}
+LEGS = {'free-4': (4, (0,)), 'held-4': (4, (900,)), 'free-1': (1, (0,)), 'held-1': (1, (900,)), 'mapped': (4, (900,)), 'busy-1': (1, (0,)), 'ticket': (4, (0, 400, 0)),
         'skip': (4, (0, 400, 0)), 'lost': (4, (0, 125000, 0))}
 PROFILE = '^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,^orphan_file'
 PAGE = 4096
@@ -59,9 +64,10 @@ HAS_FLAGS, SEND_FLUSH = 1, 4
 class Disk:
     """One client, one request at a time. `log`: (start, end) of each FLUSH that had something to write."""
 
-    def __init__(self, image, path, hold_ms):
+    def __init__(self, image, path, hold_ms, write_ms=0):
         self.f = open(image, 'r+b', buffering=0)
         self.size = os.fstat(self.f.fileno()).st_size
+        self.write_s = write_ms / 1000
         self.hold, self.pages, self.log, self.writes, self.error = hold_ms / 1000, {}, [], 0, None
         self.s = socket.socket(socket.AF_UNIX)
         self.s.bind(path)
@@ -122,6 +128,7 @@ class Disk:
         return b''.join(self.page(k) for k in range(first, last + 1))[at - first * PAGE:][:n]
 
     def write(self, at, data):
+        end = time.monotonic() + self.write_s
         done = 0
         while done < len(data):
             k, o = divmod(at + done, PAGE)
@@ -130,6 +137,8 @@ class Disk:
             self.pages[k] = piece if len(piece) == PAGE else old[:o] + piece + old[o + len(piece):]
             done += len(piece)
         self.writes += 1
+        while time.monotonic() < end: # a sleep this short is longer than asked
+            pass
 
     def flush(self):
         t = time.monotonic()
@@ -258,12 +267,12 @@ def leg(out, iso, probe, name):
         (root / x).mkdir(parents=True)
     (root / 'standstill').write_bytes(Path(probe).read_bytes())
     (root / 'standstill').chmod(0o755)
-    (root / 'etc/pax-run').write_text('/standstill ' + {'ticket': f'ticket {ROUNDS}', 'skip': 'skip', 'lost': 'lost', 'mapped': f'mapped {SECONDS}'}.get(name, f'window {SECONDS}') + '\n')
+    (root / 'etc/pax-run').write_text('/standstill ' + {'ticket': f'ticket {ROUNDS}', 'skip': 'skip', 'lost': 'lost', 'mapped': f'mapped {SECONDS}', 'busy-1': f'busy {SECONDS}'}.get(name, f'window {SECONDS}') + '\n')
     disks, args = [], []
     for k, hold in enumerate(holds):
         image = d / f'disk{k}.img'
         volume(image, 256 if k == 0 else 64, root if k == 0 else None)
-        disks.append(Disk(image, str(d / f'nbd{k}'), 0 if name == 'lost' else hold))
+        disks.append(Disk(image, str(d / f'nbd{k}'), 0 if name == 'lost' else hold, WRITE_MS.get(name, 0)))
         args += ['-drive', f'file=nbd:unix:{d}/nbd{k},if=none,id=d{k},format=raw', '-device', f'ahci,id=c{k}', '-device', f'ide-hd,bus=c{k}.0,drive=d{k}']
     serial = d / 'serial'
     cmd = ['qemu-system-x86_64', '-name', 'pax,debug-threads=on', '-machine', 'q35', '-cpu', 'max', '-accel', 'kvm', '-m', '2G', '-smp', str(smp),
@@ -305,6 +314,7 @@ def leg(out, iso, probe, name):
         facts |= {'sent': typist.sent, 'host-press-us': int(typist.late * 1e6)}
     facts['host-wait-us'] = host['us']
     facts['flushes'] = [len(x.log) for x in disks]
+    facts['writes'] = [x.writes for x in disks]
     facts['bad'] += [f'disk: {x.error}' for x in disks if x.error] + ([f'typist: {typist.error}'] if typist and typist.error else [])
     if not facts['bad'] and len(holds) == 1:
         facts['kept'], facts['clean'] = after(d / 'disk0.img', FILES | ({'/mapped': b'M' * MAPPED} if name == 'mapped' else {}))
@@ -345,7 +355,7 @@ def rows(legs):
     """legs: name -> (serial's lines, facts). row -> (green, void, what it saw)"""
     out = {}
     floor = {}
-    for name in ('free-4', 'free-1', 'held-4', 'held-1', 'mapped'):
+    for name in ('free-4', 'free-1', 'held-4', 'held-1', 'mapped', 'busy-1'):
         if name not in legs:
             continue
         seen, facts = legs[name]
@@ -353,7 +363,7 @@ def rows(legs):
         a, b = numbers(seen, 'STAND before'), numbers(seen, 'STAND after')
         if facts['bad'] or not (calls and keys and a and b):
             why = '; '.join(facts['bad']) or 'a line is missing'
-            for r in ('STANDSTILL', 'UNDER', 'TYPING', 'KEPT'):
+            for r in ('PROCESSOR' if name == 'busy-1' else 'STANDSTILL', 'UNDER', 'TYPING', 'KEPT'):
                 out[f'FLUSHER-{r}-{name}'] = (False, True, why)
             continue
         host = f"host-wait-us {facts['host-wait-us']}"
@@ -362,8 +372,10 @@ def rows(legs):
         if name.startswith('free'):
             floor['still' + name[-1]], floor['typed' + name[-1]] = still, extra
         void = lambda what: floor.get(what + str(facts['smp']), LIMIT_US) >= LIMIT_US
-        out[f'FLUSHER-STANDSTILL-{name}'] = (still < LIMIT_US and calls['calls'] > 0, void('still'),
-                                            f"longest-us {still} over-10ms {calls['over-10ms']} calls {calls['calls']} {host}")
+        kind = 'PROCESSOR' if name == 'busy-1' else 'STANDSTILL'
+        few = name == 'busy-1' and facts['writes'][0] < 3000  # the flusher had its hundreds of requests
+        out[f'FLUSHER-{kind}-{name}'] = (still < LIMIT_US and calls['calls'] > 0, few or void('still'),
+                                            f"longest-us {still} over-10ms {calls['over-10ms']} calls {calls['calls']} writes {facts['writes'][0]} {host}")
         out[f'FLUSHER-TYPING-{name}'] = (extra < LIMIT_US and keys['keys'] > 100, void('typed'),
                                         f"extra-us {extra} keys {keys['keys']} sent {facts['sent']} host-press-us {facts['host-press-us']} {host}")
         moved = {k: b[k] - a[k] for k in ('budget', 'flush', 'journal', 'data', 'meta-read', 'meta-write', 'under-us')}
@@ -464,10 +476,10 @@ def client(path):
 def fixture(**change):
     """Legs as a kernel without the wait would leave them."""
     legs = {}
-    for name in ('free-4', 'free-1', 'held-4', 'held-1', 'mapped'):
+    for name in ('free-4', 'free-1', 'held-4', 'held-1', 'mapped', 'busy-1'):
         seen = ['STAND before budget 0 flush 2 journal 1 data 5 meta-read 7 meta-write 1 under-us 100', 'STAND after budget 0 flush 2 journal 1 data 6 meta-read 7 meta-write 1 under-us 150',
                 'STAND calls 900000 over-10ms 0 longest-us 800 700 1 1 1 1 1 1', 'STAND keys 1200 longest-gap-us 51000'] + [f'STAND kept {i}' for i in range(KEPT)]
-        legs[name] = [seen, {'bad': [], 'host-wait-us': 90, 'host-press-us': 50400, 'sent': 1200, 'flushes': [24], 'kept': KEPT, 'clean': True, 'smp': 1 if name[-1] == '1' else 4}]
+        legs[name] = [seen, {'bad': [], 'host-wait-us': 90, 'host-press-us': 50400, 'sent': 1200, 'flushes': [24], 'writes': [4400], 'kept': KEPT, 'clean': True, 'smp': 1 if name[-1] == '1' else 4}]
     legs['mapped'][0].append('STAND kept mapped')
     legs['mapped'][1]['kept'] += 1
     legs['ticket'] = [[f'STAND ticket {i} budget 0 unmount-us 900000 next 1 next-us 3000 lent 65' for i in range(ROUNDS)], {'bad': []}]
@@ -488,6 +500,7 @@ def selftest(tmp):
     fact = lambda **kw: lambda l: l[1].update({k.replace('_', '-'): v for k, v in kw.items()})
     assert judge(fixture(), ())
     for change, row in ((dict(held_4=sub('longest-us 800', 'longest-us 10000')), 'FLUSHER-STANDSTILL-held-4'),
+                        (dict(busy_1=sub('longest-us 800', 'longest-us 260000')), 'FLUSHER-PROCESSOR-busy-1'),
                         (dict(held_1=sub('after budget 0', 'after budget 1')), 'FLUSHER-UNDER-held-1'),
                         (dict(held_4=sub('after budget 0 flush 2', 'after budget 0 flush 3')), 'FLUSHER-UNDER-held-4'),
                         (dict(held_4=sub('gap-us 51000', 'gap-us 70000')), 'FLUSHER-TYPING-held-4'),
@@ -498,7 +511,8 @@ def selftest(tmp):
         legs = fixture(**change)
         assert judge(legs, [row]) and not judge(legs, ()), row
     for change in (dict(free_4=sub('longest-us 800', 'longest-us 12000')), dict(held_4=fact(flushes=[3])), dict(held_4=fact(bad=['PANIC x'])),
-                   dict(skip=sub('early 0', 'early 1'))):
+                   dict(skip=sub('early 0', 'early 1')),
+                   dict(busy_1=fact(writes=[100]))):
         legs = fixture(**change)
         assert not judge(legs, ()) and any(v for _, v, _ in rows(legs).values())
     image, path = tmp / 'image', tmp / 'n'
@@ -512,7 +526,7 @@ def selftest(tmp):
     assert ask(3) == (0, b'') and time.monotonic() - t >= 0.12
     assert image.read_bytes()[4000:4200] == b'x' * 200 and len(disk.log) == 1
     assert ask(3) == (0, b'') and len(disk.log) == 1 and ask(0, 3 * PAGE - 1, 2)[0] == 22 and disk.error is None
-    print('PASS FLUSHER judge controls=11 voids=4, disk held, lost before a FLUSH and kept after one')
+    print('PASS FLUSHER judge controls=12 voids=5, disk held, lost before a FLUSH and kept after one')
 
 
 def main(a):
