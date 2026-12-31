@@ -849,11 +849,16 @@ fn finish_archive(out: str, tools: str, bios: bool, config: str, work: str) -> (
     cpio_entry(fd, 0, "TRAILER!!!", 0, "")?
 }
 
-/// The boot files of the plan: the configuration is written last, on its own.
+/// The boot files of the plan: the configuration is written last, on its own. The BIOS loader's file comes
+/// after the others, next to its boot sectors: from its write until theirs the old sectors cannot load it, so
+/// a BIOS machine cut there needs the stick, and nothing else is written in between.
 fn boot_files(esp: List[List[str]]) -> List[List[str]] {
     var out = List[List[str]]()
     for e in esp {
-        if e[1] != ESP_CONFIG { (mut out).push(copy e) }
+        if e[1] != ESP_CONFIG && e[1] != BIOS_LOADER_FILE { (mut out).push(copy e) }
+    }
+    for e in esp {
+        if e[1] == BIOS_LOADER_FILE { (mut out).push(copy e) }
     }
     out
 }
