@@ -46,6 +46,7 @@ struct Volume {
     used: List[byte], state: List[byte], slot: List[int],
     dirs: List[Dir], dups: List[Claim], patches: List[Patch], sectors: int, leaves: int,
     problems: int, fixed: int, left: int, soft: int, epoch: int, plan: Plan,
+    dead: int, held: int, // deleted files that kept their blocks, and those blocks in 512-byte units
 }
 
 // An inode's state byte: its directory-entry type (dtype, 0 when the
@@ -278,7 +279,7 @@ fn open_volume(fd: int, mode: int, epoch: int) -> Volume ! {io, invalid, unsuppo
         gdtblocks: gdtblocks, reserve: reserve, tables: tables,
         used: List[byte](), state: List[byte](), slot: List[int](),
         dirs: List[Dir](), dups: List[Claim](), patches: List[Patch](), sectors: 0, leaves: 0,
-        problems: 0, fixed: 0, left: 0, soft: 0, epoch: epoch, plan: no_plan() }
+        problems: 0, fixed: 0, left: 0, soft: 0, epoch: epoch, plan: no_plan(), dead: 0, held: 0 }
 }
 // The passes' state, allocated once, after any journal replay.
 fn prepare(mut v: Volume) {
@@ -465,16 +466,27 @@ fn pass1(mut v: Volume) -> () ! {io, full} {
                 let ino = g * v.ipg + i + 1
                 let at = i * v.isize
                 let kind = u(bytes, at, 2) & 61440
-                let in_use = kind != 0 && u(bytes, at + 20, 4) == 0
+                // An inode with links is in use whatever its deletion time says: on an orphan list the field held the
+                // next inode's number, and a list that broke off leaves that behind in a living file.
+                let links = u(bytes, at + 26, 2), dtime = u(bytes, at + 20, 4)
+                let in_use = kind != 0 && (links != 0 || dtime == 0)
                 set_st(mut v, ino, dtype(kind) | (if in_use then LIVE else 0))
-                if in_use && ino >= v.firstino && u(bytes, at + 26, 2) == 0 {
-                    if report(mut v, "Deleted inode {ino} has zero dtime", true) {
-                        inode_put(mut v, ino, 20, v.epoch, 4)
-                        set_st(mut v, ino, dtype(kind))
-                    }
+                if in_use && ino >= v.firstino && links == 0 {
+                    if report(mut v, "Deleted inode {ino} has zero dtime", true) { inode_put(mut v, ino, 20, v.epoch, 4) }
+                    // not in use, repaired or only reported: it is no lost file, and its blocks are free
+                    set_st(mut v, ino, dtype(kind))
+                    v.dead += 1
+                    v.held += u(bytes, at + 28, 4)
+                } else if in_use && dtime != 0 {
+                    if report(mut v, "Inode {ino} is in use, but has a deletion time", true) { inode_put(mut v, ino, 20, 0, 4) }
                 }
             }
         }
+    }
+    if v.dead != 0 {
+        let n = v.dead, kib = v.held / 2
+        let files = if n == 1 then "deleted file still holds" else "deleted files still hold"
+        print("{n} {files} {kib} KiB")
     }
     // Read again only where an inode has a mode: a group without a block
     // has no live inode (and inode 1, whose type is not checked, is group 0's).
@@ -906,6 +918,47 @@ fn commit(mut v: Volume) -> () ! {io} {
         }
     }
 }
+/// The orphan list (super.rst's s_last_orphan, then each inode's i_dtime: the next one's number), read whole before the
+/// passes, which take any deletion time for one. A deleted file on it gets a real time, so that the passes free it; the list
+/// is then empty. One that names what cannot be on it, or turns back, is followed as far as it goes. A file that waits to be
+/// cut to its size is not repaired here: its tree would have to be written, and a mount does that. False: refused.
+fn end_list(mut v: Volume) -> bool ! {io} {
+    var ino = u(v.sb, 232, 4)
+    if ino == 0 { return true }
+    var names = List[int]()
+    var why = "", kept = 0, turn = 1 // a list that turns back meets the inode kept at the last power of two
+    while ino != 0 {
+        if ino < v.firstino || ino > v.ninodes { why = "names inode {ino}, which no file can have"; break }
+        if ino == kept { why = "turns back to inode {ino}"; break }
+        let raw = read_at(v, inode_at(v, ino), 128)?
+        if u(raw, 0, 2) & 61440 == 0 { why = "names inode {ino}, which is free"; break }
+        (mut names).push(ino)
+        if names.len == turn { kept = ino; turn = turn * 2 }
+        ino = u(raw, 20, 4)
+    }
+    for n in names {
+        let raw = read_at(v, inode_at(v, n), 128)?
+        if u(raw, 26, 2) == 0 || u(raw, 0, 2) & 61440 != 32768 { continue }
+        if why.len == 0 {
+            print("unsupported: inode {n} waits to be cut to its size: mount the volume once, which finishes it (in rescue: pax-rescue mount, then pax-rescue umount), and check again; no repair committed")
+        } else {
+            print("unsupported: the orphan list {why}, and inode {n} waits to be cut to its size: repair the volume with e2fsck -f from Linux; no repair committed")
+        }
+        return false
+    }
+    if why.len != 0 { let _yes = report(mut v, "Orphan list {why}", true) }
+    for n in names {
+        let raw = read_at(v, inode_at(v, n), 128)?
+        let dtime = u(raw, 20, 4)
+        if u(raw, 26, 2) != 0 {
+            if dtime != 0 && report(mut v, "Inode {n} on the orphan list is in use", true) { inode_put(mut v, n, 20, 0, 4) }
+        } else if dtime != v.epoch { // a list that turns back names an inode twice: repaired the first time
+            if report(mut v, "Orphaned inode {n}: deleted, its blocks not yet freed", true) { inode_put(mut v, n, 20, v.epoch, 4) }
+        }
+    }
+    if v.mode != 0 { diskio.put(mut v.sb, 232, 0, 4) }
+    true
+}
 fn check(fd: int, mode: int, epoch: int) -> int ! {io, invalid, unsupported, full} {
     var v = open_volume(fd, mode, epoch)?
     // Decide first: the whole log is checked, nothing written, and everything below reads through its plan.
@@ -914,7 +967,7 @@ fn check(fd: int, mode: int, epoch: int) -> int ! {io, invalid, unsupported, ful
         io => { return io },
     }
     if planned { refresh(mut v)? }
-    if u(v.sb, 232, 4) != 0 { print("unsupported: nonempty on-disk orphan chain; no repair committed"); return 4 }
+    if !end_list(mut v)? { return 4 }
     prepare(mut v)
     pass1(mut v)?
     pass2(mut v)?
