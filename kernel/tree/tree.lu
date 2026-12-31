@@ -3281,8 +3281,8 @@ pub fn writeback(i: u64) -> u64 {
 const WB_ROOM: u64 = P1_MARGIN + 3
 /// The pages a sync writes back before it lets the other processors have the kernel lock. A page took 0.13 ms of work in a
 /// kernel built with its checks, and a waiter is sometimes passed over for a turn (kernel/klock: a turn nobody claims), so
-/// two turns must stay under 10 ms on a machine half as fast too. With 64 pages two took 16 to 17 ms, with 32 8 to 9; a turn
-/// itself costs the sync under a tenth of a millisecond.
+/// two turns must stay under 10 ms on a machine half as fast too. With 64 pages two took 16 to 17 ms, with 32 8 to 9. A turn waits
+/// for nothing (kernel/block's `again_soon`): one that waited for the disk's request gave a slow disk half of what it can write.
 const WB_TURN: u64 = 16
 
 /// `writeback`; at a sync's start (`place`, kernel/block's P1) from the page the call has come to (SY_N). When the
@@ -3317,9 +3317,13 @@ fn writeback_pages(i: u64, place: bool) -> u64 {
             continue
         }
         if rd(at) & SHARED_DIRTY != 0 {
-            if place && (n == WB_TURN || block.chain_long(block.disk_of(volume.dev_of(vol(i))))) {
+            if place && block.chain_long(block.disk_of(volume.dev_of(vol(i)))) {
                 block.put_p1_word(SY_N, pg)
                 return block.again(block.disk_of(volume.dev_of(vol(i))))
+            }
+            if place && n == WB_TURN {
+                block.put_p1_word(SY_N, pg)
+                return block.again_soon(block.disk_of(volume.dev_of(vol(i))))
             }
             n += 1
             if place && !block.room(WB_ROOM) && block.make_room(WB_ROOM + P1_BATCH) {
