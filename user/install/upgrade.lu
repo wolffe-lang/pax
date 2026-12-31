@@ -745,7 +745,7 @@ fn prepare_act(mut pr: Prepared, image: str, a: Act) -> () ! {io, source_changed
         return
     }
     let path = written_to(a)
-    let from = if a.op == "old" then "{TARGET_ROOT}{a.path}" else "{image}{a.path}"
+    let from = if a.op == "none" then "{TARGET_ROOT}{a.path}" else "{image}{a.path}"
     let (host, within) = staged(pr.dirs, path)
     if !within { (mut pr.made).push(host) }
     var kind = r.kind
