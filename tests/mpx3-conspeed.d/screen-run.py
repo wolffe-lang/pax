@@ -14,6 +14,8 @@ monitor's `screendump` is taken and read back into text by matching each 8x16 ce
 of one colour is a space, a cell that matches nothing `?`). When the text says `nothing left to run`
 (init ended), `PANIC` or `NOT HALTED`, or at --timeout, the last picture and its text are kept as
 PREFIX.ppm and PREFIX.txt, QEMU is told `quit`, and the exit is 0 (init ended) or 1.
+--count (with --accel tcg) runs one processor whose clock counts the instructions it runs, so a time read in the guest is a
+count of them: 1 ms is a million, on every host.
 --serial FILE boots with COM1 to FILE instead (the harness's usual machine); --serial-chardev SPEC with COM1 on
 QEMU's character device SPEC (px129: tests/mpx3-conspeed.d/uart.py's slow UART).
 """
@@ -141,6 +143,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--serial")
     ap.add_argument("--serial-chardev")  # px129: COM1 on a character device (tools/qemu-run's option)
+    ap.add_argument("--count", action="store_true")  # one processor whose clock counts the instructions it runs
     ap.add_argument("--timeout", type=float, default=1500)
     ap.add_argument("--every", type=float, default=3)
     a = ap.parse_args()
@@ -153,6 +156,8 @@ def main():
     argv = [a.qemu_run, "--firmware", a.firmware, "--accel", a.accel, *ser, "--timeout", str(int(a.timeout) + 60), a.iso,
             "--", "-m", "512M", "-vga", "none", "-device", f"VGA,vgamem_mb=64,xres={w},yres={h}",
             "-monitor", f"unix:{sock},server=on,wait=off"]
+    if a.count:
+        argv += ["-smp", "1", "-icount", "shift=0,sleep=off"]
     log = open(a.out + ".qemu.log", "wb")
     t0 = time.monotonic()
     p = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT)
