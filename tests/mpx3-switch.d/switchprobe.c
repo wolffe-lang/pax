@@ -76,6 +76,26 @@ static long pages(void) {
     return at ? strtol(at + 8, 0, 10) / 4 : -1;
 }
 
+/* What a program of terminal 2's session meets that wants the display: its controlling terminal's number, the open's
+ * answer to an ordinary user, and the hold's to root. */
+static void from_two(void) {
+    static char b[1024];
+    uint32_t r[8] = {0x31595044, 1};
+    int st = 0, nr = -1, fd = open("/proc/self/stat", O_RDONLY);
+    ssize_t n = read(fd, b, sizeof b - 1);
+    close(fd);
+    b[n > 0 ? n : 0] = 0;
+    char *at = strrchr(b, ')');
+    if (at) sscanf(at + 1, " %*c %*d %*d %*d %d", &nr);
+    pid_t p = fork();
+    if (!p) _exit(setresgid(1000, 1000, 1000) || setresuid(1000, 1000, 1000) ? 99 : open("/dev/display0", O_RDWR) < 0 ? errno : 0);
+    if (p < 0 || waitpid(p, &st, 0) != p) st = -1;
+    fd = open("/dev/display0", O_RDWR);
+    int e = fd < 0 ? -errno : write(fd, r, sizeof r) < 0 ? errno : 0;
+    close(fd);
+    note("<6>VTFROM2 nr=%d user=%d root=%d\n", nr, WIFEXITED(st) ? WEXITSTATUS(st) : -1, e);
+}
+
 /* A session of its own on tty2, holding it until told to leave. */
 static int told_by_two;
 static void session(void) {
@@ -91,8 +111,9 @@ static void session(void) {
         int fd = open("/dev/tty2", O_RDWR);
         c = fd >= 0 && tcgetsid(fd) == getpid() ? 'y' : 'n';
         if (write(told[1], &c, 1) != 1) _exit(91);
-        while (read(leave[0], &c, 1) == 1) { /* its own mouse modes: a report goes to the group that asked */
-            say(fd, "\033[?1000h\033[?1006h");
+        while (read(leave[0], &c, 1) == 1) { /* `m`: its own mouse modes, for a report goes to the group that asked */
+            if (c == 'd') from_two();
+            else say(fd, "\033[?1000h\033[?1006h");
             if (write(told[1], &c, 1) != 1) _exit(92);
         }
         _exit(0);
@@ -105,9 +126,8 @@ static void session(void) {
     modes(two, 0);
     draw(two, 2);
 }
-static void session_mouse(void) {
-    char c = 'm';
-    if (write(leave[1], &c, 1) != 1 || read(told_by_two, &c, 1) != 1) stop("terminal 2's mouse modes");
+static void session_does(char c) {
+    if (write(leave[1], &c, 1) != 1 || read(told_by_two, &c, 1) != 1) stop("terminal 2's session");
 }
 static void session_ends(void) {
     int st;
@@ -235,7 +255,7 @@ int main(int argc, char **argv) {
     away = 0;
     draw(one, 1);
     say(one, "\033[?1000h\033[?1006h");
-    session_mouse(); /* both listen, so a release told to the wrong side is seen */
+    session_does('m'); /* both listen, so a release told to the wrong side is seen */
     step("switch-mouse", 0, 0);
     step("switch-mouse", 1, 0);
     draw(one, 1);
@@ -249,6 +269,7 @@ int main(int argc, char **argv) {
     step("switch-message", 0, 0);
     note("<4>VTWARNING over terminal 2\n");
     desk_away();
+    session_does('d');
     step("switch-message", 1, 0);
     desk();
     busy();
