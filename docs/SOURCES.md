@@ -162,6 +162,7 @@
 - PAX at `327f7081a`: `kernel/sched`'s `process_ends`, `departure`, `reap` and `wait_find`, `kernel/process`'s `wait4`,
   `kernel/interrupts`' `pax.slowleave` hold, and `tests/mpx6-smp.d`'s own leave kind. wait(2) and signal(7) for what Linux
   answers. No other kernel's source was consulted.
+
 ## An empty futex wake answered before the kernel lock
 
 - PAX's own dispatch and return permit (`kernel/fastcall`, `kernel/sched`), the waiter count above and `kernel/futex`.
