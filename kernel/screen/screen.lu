@@ -289,34 +289,59 @@ const UL_ROW: u64 = 15 // the underline row: below Spleen's descenders (rows to 
 const UL_ROW_BITS: u64 = 0xff00000000000000 // row 15 of a glyph's 16 bytes, in its second 64-bit word
 const UL_ROW_BYTE: u64 = 0xff // the row itself, all eight pixels
 
-// One parser handles both visible and hidden writes. Only the kernel lock
-// holder selects a private state, with interrupts off, around a byte run.
-// It cannot sleep or call back into a file operation until the run ends.
-// Word 95 belongs to the boot record alone and is never part of a swap.
+// One parser handles both visible and hidden writes, always in the record
+// below, so a visible byte pays nothing for the other lines. Around a hidden
+// write its words are exchanged with the line's own: the console's wait in
+// the line's record meanwhile. Only the kernel lock's holder does this, with
+// interrupts off, and it neither sleeps nor calls a file operation until it
+// has put them back. The framebuffer, the geometry, the holds and the early
+// bytes are the console's alone and never leave this record; so what a fault
+// on another processor can find half exchanged is what `emergency` sets anew.
+
+/// The line whose words are in the record (its own record's address), or 0.
 fn selected() -> u64 {
-    // # Safety: a reserved word in boot/screen.S's 96-word state.
+    // # Safety: the last word of boot/screen.S's 96, never exchanged.
     unsafe { ((pax_screen_state as u64 + 95 * 8) as *u64).read_volatile() }
 }
 
+fn exchange_words(state: u64, first: u64, end: u64) {
+    var i = first
+    while i < end {
+        // # Safety: i < 95, inside a live line's 768-byte record.
+        let at = unsafe { (state + i * 8) as *u64 }
+        let mine = sv(i)
+        put_sv(i, unsafe { at.read_volatile() })
+        unsafe { at.write_volatile(mine) }
+        i += 1
+    }
+}
+
+fn exchange(state: u64) {
+    exchange_words(state, S_CX, S_BUSY) // the cursor, the rendition, the sequence being read
+    exchange_words(state, S_SCROLLS, S_REPLAYED) // counts, the palette, the drawn cursor
+    exchange_words(state, S_VISIBLE, S_FORMAT) // saved cursors, answers, the grid shown, the region
+    exchange_words(state, S_MPROTO, S_PMOVES) // the mouse modes and the pointer
+    exchange_words(state, S_COLON, S_HELD)
+}
+
+/// From here bytes go to the line whose record is at `state`; 0: the console.
 pub fn select_line(state: u64) {
-    // # Safety: as selected; state is 0 or a live line's parser record.
+    let now = selected()
+    if now == state { return }
+    if now != 0 { exchange(now) }
+    if state != 0 { exchange(state) }
+    // # Safety: as selected.
     unsafe { ((pax_screen_state as u64 + 95 * 8) as *u64).write_volatile(state) }
 }
 
-fn parser() -> u64 {
-    let addr = selected()
-    // # Safety: address only; boot/screen.S retains the physical console.
-    if addr == 0 { unsafe { pax_screen_state as u64 } } else { addr }
-}
-
 fn sv(i: u64) -> u64 {
-    // # Safety: i < 95, inside either 768-byte state record.
-    unsafe { ((parser() + i * 8) as *u64).read_volatile() }
+    // # Safety: i < 96, inside boot/screen.S's 768-byte pax_screen_state.
+    unsafe { ((pax_screen_state as u64 + i * 8) as *u64).read_volatile() }
 }
 
 fn put_sv(i: u64, v: u64) {
     // # Safety: as `sv`.
-    unsafe { ((parser() + i * 8) as *u64).write_volatile(v) }
+    unsafe { ((pax_screen_state as u64 + i * 8) as *u64).write_volatile(v) }
 }
 
 fn bump(i: u64) {
@@ -2312,6 +2337,7 @@ pub fn emergency(first: u64) {
     put_sv(S_ALT, 0)
     put_sv(S_CX, 0)
     put_sv(S_CY, 0)
+    put_sv(S_WRAP, 0)
     put_sv(S_VISIBLE, 1)
     put_sv(S_ESC, 0)
     put_sv(S_UN, 0)
@@ -2345,22 +2371,17 @@ pub fn emergency(first: u64) {
     give_back()
 }
 
-// A hidden parser is initialized only once, after the two vectors exist.
-const S_GRID_PAGES: u64 = 85
+const S_GRID_PAGES: u64 = 85 // of one grid of a numbered line: the same for each
 
+/// A new line's record, all zero, and its two grids: a terminal at rest.
 pub fn start_line(state: u64) {
     let w = sv(S_COLS)
     let h = sv(S_ROWS)
-    let format = sv(S_FORMAT)
-    select_line(state)
     put_sv(S_GRID_PAGES, (w * h + 511) / 512)
-    put_sv(S_COLS, w)
-    put_sv(S_ROWS, h)
+    select_line(state)
     put_sv(S_END, h)
-    put_sv(S_FORMAT, format)
     put_sv(S_FG, 7)
     put_sv(S_VISIBLE, 1)
-    put_sv(S_ON, 1)
     reset_palette()
     save_cursor()
     var grid: u64 = 0
