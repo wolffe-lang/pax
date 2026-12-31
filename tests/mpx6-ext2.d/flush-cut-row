@@ -6,7 +6,8 @@
 # expectation.
 #
 #   flush-cut-row build WORK [KERNEL.elf]   the static probe and the kernel
-#   flush-cut-row run WORK [CASE...]        every case, or those named
+#   flush-cut-row plain WORK                ordinary calls and no cut (plain-calls.py), in a minute
+#   flush-cut-row run WORK [CASE...]        those named, or the ordinary calls and then every case
 #
 # The Linux guest boots PAX_LINUX_KERNEL (its virtio block driver and ext4
 # built in); without one the rows fail: Linux is half of what they compare.
@@ -14,7 +15,7 @@
 # directory); the run prints their version.
 set -euo pipefail
 . "$(dirname "$0")/../../tools/lib.sh"
-[ "$#" -ge 2 ] || die 'flush-cut-row build|run WORK [KERNEL.elf|CASE...]'
+[ "$#" -ge 2 ] || die 'flush-cut-row build|plain|run WORK [KERNEL.elf|CASE...]'
 mode=$1 work=$2
 shift 2
 mkdir -p "$work"
@@ -25,6 +26,10 @@ build)
     need cc readelf
     cc -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
         "$D/xr-probe.c" -o "$work/xr-probe"
+    cc -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
+        "$D/plain-calls.c" -o "$work/plain-calls"
+    readelf -lW "$work/plain-calls" > "$work/plain-calls.segments"
+    if grep -q INTERP "$work/plain-calls.segments"; then die 'the program of plain calls is not static'; fi
     readelf -lW "$work/xr-probe" > "$work/xr-probe.segments"
     if grep -q INTERP "$work/xr-probe.segments"; then die 'the probe is not static'; fi
     "$PAX_ROOT/tools/fetch-limine"
@@ -36,10 +41,17 @@ build)
     fi
     cp "$kernel" "$work/kernel.elf"
     ;;
+plain)
+    need python3 nm qemu-system-x86_64
+    python3 -I -B "$D/plain-calls.py" selftest
+    python3 -I -B "$D/plain-calls.py" run "$PAX_ROOT" "$work"
+    ;;
 run)
+    # a call refused for the kernel's own limits shows here, before hours of cuts
+    if [ "$#" = 0 ]; then "$0" plain "$work"; fi
     need python3 nm qemu-system-x86_64
     python3 -I -B "$D/flush-cut.py" selftest
     python3 -I -B "$D/flush-cut.py" run "$PAX_ROOT" "$work" "$@"
     ;;
-*) die 'flush-cut-row takes build or run' ;;
+*) die 'flush-cut-row takes build, plain or run' ;;
 esac
