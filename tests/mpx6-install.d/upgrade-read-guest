@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# upgrade-read-guest WORK [KERNEL.elf]: the upgrade's reads of a damaged ext2 disk inside PAX.
+# The disk holds /etc/notes, /etc/shadow and the directory /srv/data with their inodes zeroed
+# (debugfs clri), their directory entries left; the witness (upgrade-read-guest.lu) runs from an
+# initramfs with that disk at /mnt/target. Needs /dev/kvm or patience, qemu, xorriso and e2fsprogs.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ $# -ge 1 ] && [ $# -le 2 ] || die 'usage: upgrade-read-guest WORK [KERNEL.elf]'
+need python3 mke2fs debugfs qemu-system-x86_64 xorriso
+work=$1
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+export PAX_WOLF
+PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
+"$PAX_ROOT/tools/fetch-limine"
+"$PAX_ROOT/tools/mkinstall" "$work/bin" upgrade-read-guest
+rm -rf "$work/tree"
+mkdir -p "$work/tree/etc" "$work/tree/srv/data"
+echo 'the user wrote this' > "$work/tree/etc/notes"
+echo 'root:x:1:0:99999:7:::' > "$work/tree/etc/shadow"
+echo x > "$work/tree/srv/data/x"
+rm -f "$work/disk.img"
+truncate -s 64M "$work/disk.img"
+mke2fs -q -t ext2 -d "$work/tree" "$work/disk.img"
+for path in /etc/notes /etc/shadow /srv/data; do
+    debugfs -w -R "clri $path" "$work/disk.img" >> "$work/debugfs.log" 2>&1
+done
+printf '/dev/vda /mnt/target ext2 defaults 0 0\n' > "$work/fstab"
+printf '/bin/upgrade-read\n' > "$work/pax-run"
+"$PAX_ROOT/tools/mkinitramfs" "$work/witness.cpio" /mnt/:755 /mnt/target/:755 \
+    "/bin/upgrade-read=$work/bin/pax-upgrade-read-guest:755" \
+    "/etc/fstab=$work/fstab:644" "/etc/pax-run=$work/pax-run:644" > "$work/cpio.log"
+kernel=${2:-}
+if [ -z "$kernel" ]; then
+    kernel=$("$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/kernel" | tail -n 1)
+fi
+cp "$kernel" "$work/kernel.elf"
+"$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
+    --add "$work/witness.cpio" initramfs.cpio "$work/kernel.elf" "$work/witness.iso"
+halted=0
+"$PAX_ROOT/tools/qemu-halt" --firmware bios --serial "$work/serial.log" --timeout 240 \
+    --elf "$work/kernel.elf" --marker 'halt|PANIC .*' \
+    --qemu -m --qemu 1G --qemu -drive --qemu "file=$work/disk.img,if=none,id=d0,format=raw" \
+    --qemu -device --qemu virtio-blk-pci,drive=d0 "$work/witness.iso" || halted=$?
+tr -d '\r' < "$work/serial.log" | grep -aE '^(PASS|FAIL) ' || true
+[ "$halted" = 0 ] || die "the guest did not halt cleanly (qemu-halt $halted; $work/serial.log)"
+grep -q 'PASS upgrade-read-guest: 5 rows' "$work/serial.log"

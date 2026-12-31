@@ -1,0 +1,78 @@
+//! The upgrade's reads of a damaged disk inside PAX (upgrade.lu). The disk
+//! mounted at /mnt/target holds directory entries whose inodes are zero
+//! (tests/mpx6-install.d/upgrade-read-guest), which PAX answers EIO for:
+//! each must stop the plan, never be planned as a path the new image may
+//! fill. Every row prints PASS or FAIL by name; the run exits 1 when any
+//! row failed.
+
+fn row(kind: str, path: str) -> Row {
+    Row { kind: kind, mode: 420, uid: 0, gid: 0, size: 4096, digest: "ab", path: path }
+}
+
+fn manifest_of(rows: List[Row]) -> Manifest {
+    var at = Map[str, int]()
+    for i in 0..rows.len { at[rows[i].path] = i }
+    Manifest {
+        commit: "c",
+        kernel: "k",
+        release: "r",
+        files: "f",
+        source: "s",
+        rows: copy rows,
+        at: at,
+    }
+}
+
+fn one(kind: str, path: str) -> Manifest {
+    var rows = List[Row]()
+    (mut rows).push(row(kind, path))
+    manifest_of(rows)
+}
+
+fn check(name: str, ok: bool, words: str) -> int {
+    if ok {
+        print("PASS {name}: {words}")
+        return 0
+    }
+    print("FAIL {name}: {words}")
+    1
+}
+
+/// A damaged path the new image ships: no step is planned, and the plan says why.
+fn refused(name: str, kind: str, path: str, words: str) -> int {
+    let new = one(kind, path)
+    let p = plan_paths(new, new) else |_| {
+        return check(name, false, "the plan itself failed: {words}")
+    }
+    check(
+        name,
+        p.acts.len == 0 && p.unread.len != 0,
+        "{words} (steps planned: {p.acts.len}; unread: {p.unread})",
+    )
+}
+
+fn main() -> int {
+    var bad = 0
+    bad += refused("G1-user-file-damaged", "f", "/etc/notes", "a file the user changed")
+    let (missing, cause) = shadow_state()
+    bad += check(
+        "G2-shadow-damaged",
+        !missing && cause.len != 0,
+        "/etc/shadow is damaged: no shadow file is planned",
+    )
+    bad += refused("G3-directory-damaged", "d", "/srv/data", "a directory the new image ships")
+    bad += refused("G4-below-a-damaged-directory", "f", "/srv/data/x", "a path below it")
+    let new = one("f", "/etc/absent")
+    let p = plan_paths(one("f", "/etc/absent"), new) else |_| { return 1 }
+    bad += check(
+        "GC1-absent",
+        p.acts.len == 1 && p.unread.len == 0,
+        "nothing there is still planned",
+    )
+    if bad != 0 {
+        print("FAIL upgrade-read-guest: {bad} row(s)")
+        return 1
+    }
+    print("PASS upgrade-read-guest: 5 rows")
+    0
+}
