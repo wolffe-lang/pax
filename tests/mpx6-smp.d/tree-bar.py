@@ -98,7 +98,7 @@ SITES = {
     'back': {'wr': [H, B], 'give': [B]},
     'vfill': {'bytes': [V]},
     'shared_write': {'side': [H]},
-    'writeback': {'bytes': [V], 'wr': [H], 'side': [H]},
+    'writeback_pages': {'bytes': [V], 'wr': [H], 'side': [H]},
     'vwrite': {'bytes': [W] * 3},
     'vroot_new': {'side': [D], 'wr': [H]},
     'attach': {'side': [D]},
