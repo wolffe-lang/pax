@@ -49,8 +49,9 @@ PINS = 'tests/mpx6-cpus.d/room.json'
 # of them; else a constant of procfs) and the word its line starts with
 FILES = (('PAXCPUS-ROOM', '/proc/pax-cpus', 'paxcpus', 'PAXCPUS_FRAMES', ('total', 'cpu ')),
          ('PAXHELD-ROOM', '/proc/pax-held', 'paxheld', 'PAXHELD_FRAMES', ('total', 'cpu ')),
-         ('PAXIO-ROOM', '/proc/pax-io', 'paxio', 'PAXIO_FRAMES', ('GIVEN_LINES', 'io-given-up ')))
-MULTI = {'G_PAXCPUS': 'PAXCPUS_FRAMES', 'G_PAXHELD': 'PAXHELD_FRAMES', 'G_PAXIO': 'PAXIO_FRAMES'}  # more than one frame
+         ('PAXIO-ROOM', '/proc/pax-io', 'paxio', 'PAXIO_FRAMES', ('GIVEN_LINES', 'io-given-up ')),
+         ('STAT-ROOM', '/proc/stat', 'system_stat', 'STAT_FRAMES', ('total', 'cpu')))
+MULTI = {'G_PAXCPUS': 'PAXCPUS_FRAMES', 'G_PAXHELD': 'PAXHELD_FRAMES', 'G_PAXIO': 'PAXIO_FRAMES', 'G_SYSTEM': 'STAT_FRAMES'}  # more than one frame
 KNOBS = ('pax.textpad', 'pax.textfail', 'pax.givenfake')
 WRITERS = ('put_s', 'put_dec', 'put_b', 'put_hex16')
 
@@ -469,6 +470,7 @@ def selftest():
                   '        n = put_b(base, n, 10)\n    }\n') if more else ''
         fo = frames_of or ('fn frames_of(g: u64) -> u64 {\n    if g == G_PAXCPUS { return PAXCPUS_FRAMES }\n'
                            '    if g == G_PAXHELD { return PAXHELD_FRAMES }\n    if g == G_PAXIO { return PAXIO_FRAMES }\n'
+                           '    if g == G_SYSTEM { return STAT_FRAMES }\n'
                            '    1\n}\n')
         io = ('fn put_dev_name(base: u64, at: u64, d: u64) -> u64 {\n    var n = at\n    if d >= block.count() {\n'
               '        n = put_s(base, n, "fake")\n        n = put_dec(base, n, d - block.count())\n    } else {\n'
@@ -488,8 +490,13 @@ def selftest():
               '    n\n}\n')
         nm = 'fn held_name(c: u64) -> str {\n    if c == klock.C_FILE { return " file " }\n    " other "\n}\n'
         return (f'const PAGE: u64 = 4096\nconst TEXT_FRAMES: u64 = {cap}\nconst PAXCPUS_FRAMES: u64 = {cframes}\n'
-                f'const PAXHELD_FRAMES: u64 = {hframes}\nconst PAXIO_FRAMES: u64 = 2\nconst GIVEN_LINES: u64 = {given}\n'
+                f'const PAXHELD_FRAMES: u64 = {hframes}\nconst PAXIO_FRAMES: u64 = 2\nconst STAT_FRAMES: u64 = 2\nconst GIVEN_LINES: u64 = {given}\n'
                 'const DEV_NAME_MAX: u64 = 136\n' + (nm if name else '') + fo + io +
+                'fn put_times(base: u64, at: u64, i: u64) -> u64 {\n    var n = at\n    n = put_dec(base, n, time_of(i))\n'
+                '    n = put_b(base, n, 10)\n    n\n}\n'
+                'fn system_stat(base: u64) -> u64 {\n    var n = put_s(base, 0, "cpu ")\n    n = put_times(base, n, smp.MAX)\n'
+                '    let total = smp.bound()\n    var i: u64 = 0\n    while i < total {\n        n = put_s(base, n, "cpu")\n'
+                '        n = put_dec(base, n, i)\n        n = put_times(base, n, i)\n        i += 1\n    }\n    n\n}\n'
                 'fn paxcpus(base: u64) -> u64 {\n    var n: u64 = 0\n    n = put_s(base, n, "available ")\n'
                 f'    n = put_dec(base, n, smp.total())\n    n = put_b(base, n, 10)\n{head}'
                 '    let total = smp.total()\n    var i: u64 = 0\n'
@@ -511,14 +518,14 @@ def selftest():
     # paxio: header 8 + 26 + 26 + 1 (io_line) + 8 + 2 x (1 + 10 + 1 + 20) + 1 + 18 + 20 + 1 = 173; the given-up line
     # 12 + 136 (DEV_NAME_MAX) + 1 + 20 + 1 = 170
     pins = {'paxcpus': {'header': 31, 'line': 30}, 'paxheld': {'header': 118, 'line': 7},
-            'paxio': {'header': 173, 'line': 170, 'stem': 128}}
+            'paxio': {'header': 173, 'line': 170, 'stem': 128}, 'system_stat': {'header': 25, 'line': 26}}
     field = '        n = put_s(base, n, " x ")\n        n = put_dec(base, n, x)\n'
     fields14 = ''.join(field.replace(' x ', f' x{k:02d} ') for k in range(14))   # 14 x (5 + 20) = 350
     ok_ship = {'kernel/a.lu': 'x', 'boot/b.S': 'y'}
     cases = {  # name: (procfs, pins, shipped, {row: '' green, else a word of its failure})
         'block\'s name stem changed': (procfs(), {**pins, 'paxio': {'header': 173, 'line': 170, 'stem': 160}}, ok_ship,
                                        {'PAXIO-ROOM': 'NAME_MAX (a device name\'s stem) is 128, pinned 160'}),
-        'green': (procfs(), pins, ok_ship, {'PAXCPUS-ROOM': '', 'PAXHELD-ROOM': '', 'PAXIO-ROOM': '', 'TEXT-FRAMES': '',
+        'green': (procfs(), pins, ok_ship, {'PAXCPUS-ROOM': '', 'PAXHELD-ROOM': '', 'PAXIO-ROOM': '', 'STAT-ROOM': '', 'TEXT-FRAMES': '',
                                            'TEXT-KNOBS-SHIPPED': ''}),
         'a device name past any bound': (procfs(devname='        n = block.name_into(best, base, n, 4096)\n'), pins, ok_ship,
                                          {'PAXIO-ROOM': 'by a call this row cannot bound', 'PAXCPUS-ROOM': ''}),
@@ -531,6 +538,8 @@ def selftest():
         'one field added': (procfs(cpus_line=field), pins, ok_ship,
                             {'PAXCPUS-ROOM': 'longest `cpu` line is 53 bytes at strict widths, pinned 30',
                              'PAXHELD-ROOM': ''}),
+        'a processor column pinned short': (procfs(), {**pins, 'system_stat': {'header': 25, 'line': 5}}, ok_ship,
+                                            {'STAT-ROOM': 'line is 26 bytes at strict widths, pinned 5'}),
         'a held field added': (procfs(held_line='    ' + field.replace('\n        ', '\n            ')), pins, ok_ship,
                                {'PAXHELD-ROOM': 'is 30 bytes at strict widths, pinned 7', 'PAXCPUS-ROOM': ''}),
         'a header field removed': (procfs(), {**pins, 'paxcpus': {'header': 40, 'line': 30}}, ok_ship,
@@ -549,7 +558,7 @@ def selftest():
         'another kind opted in': (procfs(frames_of='fn frames_of(g: u64) -> u64 {\n    if g == G_PAXCPUS { return PAXCPUS_FRAMES }\n'
                                          '    if g == G_PAXHELD { return PAXHELD_FRAMES }\n'
                                          '    if g == G_MOUNTS { return PAXCPUS_FRAMES }\n    1\n}\n'),
-                                  pins, ok_ship, {'TEXT-FRAMES': "this row lists ['G_PAXCPUS', 'G_PAXHELD', 'G_PAXIO']"}),
+                                  pins, ok_ship, {'TEXT-FRAMES': "this row lists ['G_PAXCPUS', 'G_PAXHELD', 'G_PAXIO', 'G_SYSTEM']"}),
         'no frames_of': (procfs(frames_of='fn other() {}\n'), pins, ok_ship, {'TEXT-FRAMES': 'no `frames_of`'}),
         'a knob in the shipped kernel': (procfs(), pins, {'kernel/testwords/testwords.lu': 'word("pax.textpad=")'},
                                          {'TEXT-KNOBS-SHIPPED': 'names pax.textpad'}),
