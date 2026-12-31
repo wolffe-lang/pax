@@ -40,7 +40,7 @@ in use, and takes nothing else.
 
   never-lists  every cut disk PAX wrote names no orphan (s_last_orphan) in the superblock a replay would leave: its
                newest committed copy in the log, or the one in its place (`newest`). The same count on disks whose
-               writer does use the list must find one, and no `never-lists` passes before the reader has found the lists
+               writer does use the list must find one in the log, and no `never-lists` passes before the reader has found the lists
                known to be there: those made by hand (FC-reader) and, where they are run, Linux's (open-*), which go first.
   lister       PAX_FC_LISTER names a kernel that puts files on the list. It writes the `steps` cases too, and this
                kernel reads its cuts: old or new, e2fsck clean, `ended` counting the files the mount finished. The first
@@ -677,6 +677,12 @@ def list_head(at, image):
         shutil.rmtree(at, ignore_errors=True)
 
 
+def lists_well(uses, found, in_log, reader_seen):
+    """Whether a case's count of cuts that name an orphan is as it should be. A writer that uses the list must have one found
+    in the log, not only in the superblock in its place: a reader that never looks into the log finds the second kind."""
+    return in_log > 0 if uses else found == 0 and reader_seen
+
+
 def names_orphan(at, image):
     try:
         return list_head(at, image)
@@ -868,9 +874,9 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
     heads = [j.result() for j in listed]
     found, logs_say = sum(h != 0 for h, _w in heads), sum(h != 0 and w == "log" for h, w in heads)
     if writer != "linux" or case.get("stay"):
-        if case.get("stay") and found:
+        if case.get("stay") and lists_well(True, found, logs_say, True):
             SEEN.add("linux")
-        ok = found > 0 if uses_list else found == 0 and WANTED <= SEEN
+        ok = lists_well(uses_list, found, logs_say, WANTED <= SEEN)
         word = "lists" if uses_list else "never-lists"
         rows.append(("PASS" if ok else "FAIL", cname, writer, word, []))
         more = f", {logs_say} in the log" if found else ""
@@ -1123,6 +1129,9 @@ def selftest():
                  ("Pass 5", "Free blocks count wrong (1, counted=2).\nPass 5"), ("Deleted inode 12 has zero dtime.  Fix? no\n", ""),
                  ("Pass 5", "Inode 12, i_size is 0, should be 4096.  Fix? no\nPass 5")):
         assert a in leak and not nameless(leak.replace(a, b)), b
+    assert lists_well(True, 2, 2, True) and lists_well(False, 0, 0, True)
+    assert not lists_well(True, 1, 0, True)  # what a reader blind to the log counted on Linux's cuts of open-one
+    assert not lists_well(True, 0, 0, True) and not lists_well(False, 1, 1, True) and not lists_well(False, 0, 0, False)
     print("PASS FC-selftest: the classes, the judge and twenty-four cases")
 
 
