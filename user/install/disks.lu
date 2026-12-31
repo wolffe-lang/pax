@@ -239,6 +239,7 @@ fn preview_allow(disks: List[DiskPreview]) -> AllowList {
                 source: ALLOW_FILE,
                 entries: List[Allowed](),
                 refusal: "multiple install media",
+                empty: false,
             }
         }
         at = d.medium_at
@@ -249,6 +250,7 @@ fn preview_allow(disks: List[DiskPreview]) -> AllowList {
             source: ALLOW_FILE,
             entries: List[Allowed](),
             refusal: "no install medium found",
+            empty: false,
         }
     }
     let text = fat_text(node, at, "cat", ALLOW_FILE) else |_| {
@@ -256,6 +258,7 @@ fn preview_allow(disks: List[DiskPreview]) -> AllowList {
             source: ALLOW_FILE,
             entries: List[Allowed](),
             refusal: "install allow-list could not be read",
+            empty: false,
         }
     }
     parse_allow_list(text, ALLOW_FILE)
@@ -274,7 +277,7 @@ fn verified_medium(disks: List[DiskPreview]) -> bool {
 
 fn confirmed_allow(disks: List[DiskPreview]) -> AllowList {
     if !verified_medium(disks) {
-        return AllowList { source: ALLOW_FILE, entries: List[Allowed](), refusal: PROVENANCE_REFUSAL }
+        return AllowList { source: ALLOW_FILE, entries: List[Allowed](), refusal: PROVENANCE_REFUSAL, empty: false }
     }
     // Only this flow needs proof of the boot source before consulting the
     // medium's list. Legacy and stand-alone previews keep their own policy.
