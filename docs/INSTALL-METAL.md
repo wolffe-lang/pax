@@ -188,8 +188,7 @@ pax-install
    fine: with no password for root or your user, root logs in at the console with no password until one is set.
 
 **If power fails during installation, start again from the install medium.** None of these formats can
-resume a partial install. On an ext4 preview install, PAX can grow the directories it creates. It may return
-`ENOSPC` for a directory Linux created with extents when a new entry needs another directory block.
+resume a partial install.
 
 The installer stages the live system, then writes the partition table, zeroes the old disk's bytes where PAX's
 partitions go (`zero-bios`, `zero-esp`, `zero-root`, `zero-gap`: about 6 MiB in all), then writes the EFI
