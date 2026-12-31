@@ -5,8 +5,8 @@
                                            a tool or a guest did not run
     full-cache.py selftest                 the judges on lines made up here, each planted fault seen
 
-Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a virtio disk that QEMU holds to RATE
-bytes a second written. The block cache has 512 buffers, so a copy of SRC bytes in one call fills it many times over.
+Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a virtio disk that QEMU holds to a limit
+(LIMITS). The block cache has 512 buffers, so a copy of SRC bytes in one call fills it many times over.
 
   CF-copy-FS    N copies by copy_file_range and N by sendfile, then one more and at once the deletes. Wanted: every
                 call without an error, every copy equal to its source, no `kept, not freed` line, the free blocks as
@@ -14,6 +14,10 @@ bytes a second written. The block cache has 512 buffers, so a copy of SRC bytes 
                 while the copies ran (/proc/pax-io's `full-wait`; the count after the deletes is printed): the copies
                 wait off the lock.
   CF-delete-FS  the deletes alone, on a quiet disk after write(2) and sync(2): wanted the same.
+  CF-again-*    ROUNDS copies of one name, each made anew and unlinked, on ext4: on a volume whose free space is in
+                pieces of 1 or 8 blocks (`one`, `eight`) or whole (`whole`), and a disk with no limit (`free`), with
+                `iops` or with `bps`. A finished request gives back as many buffers as its blocks lie in a row, so
+                the pieces decide how full the cache stays. Wanted: every copy whole in one call.
   CF-map-FS     a file of holes written through a shared mapping, msync and fsync; the machine is ended when both have
                 answered. Wanted: either an error from one of them, or, after the journal's replay on the host, every
                 page as it was written: a file reported as on the disk is whole.
@@ -32,12 +36,19 @@ import subprocess
 import sys
 import time
 
-SRC, N, MAP_MIB, RATE = 55066386, 4, 24, 40 << 20
-ROWS = [(f"CF-{kind}-{fs}", "pax", fs, kind) for fs in ("ext4", "ext3") for kind in ("copy", "delete", "map", "nospace")]
-ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind) for kind in ("copy", "delete", "map")]
+SRC, N, MAP_MIB = 55066386, 4, 24
+LIMITS = {"free": "", "bps": f",throttling.bps-write={40 << 20}", "iops": ",throttling.iops-write=2000"}
+PIECES = {"whole": 0, "one": 1, "eight": 8}
+ROUNDS = {"free": 200, "bps": 20, "iops": 20}
+# name, who, file system, what the program does, the volume's free space, the disk's limit
+ROWS = [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "bps") for fs in ("ext4", "ext3") for kind in ("copy", "delete", "map", "nospace")]
+ROWS += [(f"CF-again-{p}-{limit}", "pax", "ext4", "again", p, limit) for p, limit in
+         (("whole", "free"), ("one", "free"), ("eight", "free"), ("whole", "iops"), ("one", "iops"), ("eight", "bps"))]
+ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map")]
+ROWS += [("CF-again-one-free-linux", "linux", "ext4", "again", "one", "free")]
 PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,"
            "^orphan_file")
-UNTIL = {"copy": r"^CF end$", "delete": r"^CF end$", "map": r"^CF (synced .*|map-failed .*|end)$",
+UNTIL = {"copy": r"^CF end$", "delete": r"^CF end$", "again": r"^CF end$", "map": r"^CF (synced .*|map-failed .*|end)$",
          "nospace": r"^CF (synced .*|map-failed .*|end)$"}
 
 
@@ -54,7 +65,7 @@ def judge_copy(text, fsck, copies_want=2 * N, last=True):
     """What is wrong with a copy or a delete row, or []."""
     text = text.replace("\r", "")
     out = []
-    copies = re.findall(r"^CF copy (\d+) by=(\S+) errno=(\d+) bytes=(\d+) of=(\d+)", text, re.M)
+    copies = re.findall(r"^CF copy (\d+) by=(\S+) errno=(\d+) bytes=(\d+) of=(\d+) calls=(\d+)", text, re.M)
     if len(copies) != copies_want:
         out.append(f"{len(copies)} of {copies_want} copies answered")
     for call in ("copy_file_range", "sendfile", "write"):
@@ -62,6 +73,9 @@ def judge_copy(text, fsck, copies_want=2 * N, last=True):
         if bad:
             out.append(f"{call}: {len(bad)} of {sum(c[1] == call for c in copies)} failed (the first: errno "
                        f"{bad[0][2]} after {bad[0][3]} bytes)")
+    cut = [c for c in copies if c[1] != "write" and c[2] == "0" and c[3] == c[4] and c[5] != "1"]
+    if cut:  # legal, but nothing was in the way: the kernel gave up before the end, and a caller may not ask again
+        out.append(f"{len(cut)} copies stopped short and went on when asked again (calls {' '.join(c[5] for c in copies)})")
     differ = len(re.findall(r"^CF compare \d+ DIFFERENT", text, re.M))
     if differ:
         out.append(f"{differ} copies reported whole are not")
@@ -80,6 +94,31 @@ def judge_copy(text, fsck, copies_want=2 * N, last=True):
     m = re.search(r"^CF full-waits copies=(-?\d+)$", text, re.M)
     if m and int(m[1]) > 0:
         out.append(f"{m[1]} reservations waited under the kernel lock during the copies")
+    if fsck:
+        out.append(f"e2fsck -fn exit {fsck}")
+    return out
+
+
+def judge_again(text, rounds, fsck):
+    """What is wrong with an `again` row, or []."""
+    out = []
+    m = re.search(r"^CF again rounds=(\d+) errors=(\d+) short=(\d+) calls=(\d+)$", text, re.M)
+    if not m or int(m[1]) != rounds:
+        return ["the rounds did not end"]
+    if m[2] != "0":
+        first = re.search(r"^CF round \d+ (errno=.*)$", text, re.M)
+        out.append(f"{m[2]} of {rounds} copies failed (the first: {first[1] if first else '?'})")
+    if m[3] != "0":
+        out.append(f"{m[3]} of {rounds} copies stopped short and went on when asked again ({m[4]} calls)")
+    kept = len(re.findall(r"kept, not freed", text))
+    if kept:
+        out.append(f"{kept} deleted files kept, not freed")
+    f = re.search(r"^CF free before=(-?\d+) after=(-?\d+)", text, re.M)
+    if not f or f[1] == "-1" or f[1] != f[2]:
+        out.append(f"free blocks {f[1]} before, {f[2]} after" if f else "no free counts")
+    w = re.search(r"^CF full-waits copies=(-?\d+)$", text, re.M)
+    if w and int(w[1]) > 0:
+        out.append(f"{w[1]} reservations waited under the kernel lock")
     if fsck:
         out.append(f"e2fsck -fn exit {fsck}")
     return out
@@ -122,11 +161,34 @@ def tool(work, *args, ok=(0,)):
     return p.returncode, text
 
 
-def boot(repo, work, out, who, image, args, until):
-    """One guest with its disk held to RATE, ended by us when `until` is in its serial."""
+def in_pieces(out, image, run):
+    """The volume's free space cut into pieces of `run` blocks, one used block between two: a file over nearly all of
+    it, with holes punched."""
+    free = int(re.search(r"^Free blocks:\s+(\d+)", tool(out, "dumpe2fs", "-h", image)[1], re.M)[1])
+    n = free - 2048  # room for the pad's own tree and a few whole pieces
+    pad = out / "pad"
+    pad.write_bytes(b"\x5a" * (n * 4096))
+    tool(out, "debugfs", "-w", "-R", f"write {pad} pad", image)
+    pad.unlink()
+    cmds = out / "punch"
+    cmds.write_text("".join(f"punch pad {k} {k + run - 1}\n" for k in range(0, n - run, run + 1)))
+    tool(out, "debugfs", "-w", "-f", cmds, image)
+    tool(out, "e2fsck", "-fn", image)
+    pieces = [0, 0]
+    for m in re.finditer(r"^\s+Free blocks: (.*)$", tool(out, "dumpe2fs", image)[1], re.M):
+        for part in filter(None, m[1].replace(" ", "").split(",")):
+            lo, _, hi = part.partition("-")
+            size = int(hi or lo) - int(lo) + 1
+            pieces[size > run] += size
+    if pieces[0] * 4096 < SRC + (4 << 20) or pieces[1] > 4096:
+        raise ToolError(f"free space not in pieces of {run}: {pieces[0]} blocks in them, {pieces[1]} in longer ones")
+
+
+def boot(repo, work, out, who, image, args, until, limit):
+    """One guest with its disk held to `limit`, ended by us when `until` is in its serial."""
     out.mkdir(parents=True)
     serial = out / "serial"
-    drive = ["-drive", f"file={image},if=none,id=d0,format=raw,cache=writeback,throttling.bps-write={RATE}",
+    drive = ["-drive", f"file={image},if=none,id=d0,format=raw,cache=writeback{LIMITS[limit]}",
              "-device", "virtio-blk-pci,drive=d0,write-cache=on"]
     (out / "run").write_text("/bin/full-cache " + " ".join(args) + "\n")
     cpio = out / "cf.cpio"
@@ -163,19 +225,22 @@ def boot(repo, work, out, who, image, args, until):
     return text
 
 
-def run_row(repo, work, name, who, fs, kind):
+def run_row(repo, work, name, who, fs, kind, pieces, limit):
     out = work / "cf" / name
     shutil.rmtree(out, ignore_errors=True)
     tree = out / "tree"
     tree.mkdir(parents=True)
-    if kind in ("copy", "delete"):
+    if kind in ("copy", "delete", "again"):
         (tree / "src").write_bytes(source(SRC))
     image = out / "disk.img"
     tool(out, "mke2fs", "-q", "-F", "-t", "ext4", "-b", 4096, "-I", 256, "-O",
          PROFILE + ("" if fs == "ext4" else ",^extent"), "-J", "size=16", "-E", "lazy_itable_init=0,lazy_journal_init=0",
-         "-d", tree, image, "768M" if kind in ("copy", "delete") else "128M")
+         "-d", tree, image, {"copy": "768M", "delete": "768M", "again": "384M"}.get(kind, "128M"))
     tool(out, "e2fsck", "-fn", image)
-    text = boot(repo, work, out / "guest", who, image, [fs, kind, str(N if kind in ("copy", "delete") else MAP_MIB)], UNTIL[kind])
+    if PIECES[pieces]:
+        in_pieces(out, image, PIECES[pieces])
+    n = MAP_MIB if kind in ("map", "nospace") else ROUNDS[limit] if kind == "again" else N
+    text = boot(repo, work, out / "guest", who, image, [fs, kind, str(n)], UNTIL[kind], limit)
     (work / "results" / f"{name}.serial.txt").write_text(text)
     if kind in ("map", "nospace"):
         tool(out, "e2fsck", "-fy", image, ok=None)  # the replay, on the host
@@ -192,6 +257,8 @@ def run_row(repo, work, name, who, fs, kind):
         print(f"NOTE {name} {said[1] if said else 'no answer'}, {wrong} of {MAP_MIB * 256} pages not on the disk", flush=True)
     elif kind == "nospace":
         why = judge_nospace(text, rc)
+    elif kind == "again":
+        why = judge_again(text, ROUNDS[limit], rc)
     else:
         why = judge_copy(text, rc, 2 * N if kind == "copy" else N, kind == "copy")
     shutil.rmtree(out)
@@ -223,11 +290,18 @@ def run(repo, work, named):
 
 
 def selftest():
+    fine = "CF again rounds=20 errors=0 short=0 calls=20\nCF full-waits copies=0\nCF free before=7 after=7\nCF end\n"
+    assert judge_again(fine, 20, 0) == []
+    for old, new in (("errors=0", "errors=2"), ("short=0", "short=1"), ("after=7", "after=6"), ("copies=0", "copies=1"),
+                     ("rounds=20", "rounds=19"), ("CF end", "inode 9 kept, not freed: x\nCF end")):
+        assert len(judge_again(fine.replace(old, new), 20, 0)) == 1, old
+    assert judge_again(fine, 20, 4)
     good = "".join(f"CF copy {k} by={'copy_file_range' if k < N else 'sendfile'} errno=0 bytes=9 of=9 calls=1\n"
                    f"CF compare {k} equal\n" for k in range(2 * N))
     good += "CF last errno=0 bytes=9 of=9\nCF full-waits copies=0\nCF unlinked refused=0\nCF free before=7 after=7\nCF umount errno=0\nCF end\n"
     assert judge_copy(good, 0) == [] and judge_copy(good.replace("\n", "\r\n"), 0) == []
-    for old, new in (("CF copy 1 by=copy_file_range errno=0 bytes=9", "CF copy 1 by=copy_file_range errno=5 bytes=0"),
+    for old, new in (("CF copy 1 by=copy_file_range errno=0 bytes=9 of=9 calls=1", "CF copy 1 by=copy_file_range errno=0 bytes=9 of=9 calls=5"),
+                     ("CF copy 1 by=copy_file_range errno=0 bytes=9", "CF copy 1 by=copy_file_range errno=5 bytes=0"),
                      (f"CF copy {N} by=sendfile errno=0 bytes=9", f"CF copy {N} by=sendfile errno=0 bytes=8"),
                      ("compare 2 equal", "compare 2 DIFFERENT"), ("after=7", "after=6"),
                      ("last errno=0 bytes=9", "last errno=0 bytes=8"), ("last errno=0", "last errno=5"),
@@ -241,8 +315,8 @@ def selftest():
     full = "CF filled errno=28 bytes=9\nCF synced msync=28 fsync=0\n"
     assert judge_nospace(full, 0) == [] and judge_nospace(full, 4) and judge_nospace(full.replace("=28 f", "=0 f"), 0)
     assert judge_nospace(full.replace("errno=28", "errno=5"), 0) and judge_nospace("", 0)
-    assert len(source(SRC)) == SRC and len(ROWS) == 11
-    print("PASS CF-selftest: the judges and eleven rows")
+    assert len(source(SRC)) == SRC and len(ROWS) == 18
+    print("PASS CF-selftest: the judges and eighteen rows")
 
 
 if __name__ == "__main__":
