@@ -34,11 +34,11 @@ def selftest():
         return b''.join(b'linestate: %s\r\nuser: frames free 9 before, 5 with 1 processes, %d after\r\n' % (s, after) for s in lines)
     red = lambda log, asked: [row for row, why, _ in check(log, asked) if why]
     two = ['stale', 'frames']
-    good = boot(b'stale ok', b'frames ok, 34 pages at 160x50')
+    good = boot(b'stale ok', b'frames ok, 35 pages at 160x50')
     assert red(good, two) == []
-    assert red(boot(b'stale FAIL line 1: old read (errno 5)', b'frames ok, 34 pages at 160x50'), two) == ['vt.generation']
+    assert red(boot(b'stale FAIL line 1: old read (errno 5)', b'frames ok, 35 pages at 160x50'), two) == ['vt.generation']
     assert red(boot(b'stale ok'), two) == ['vt.grid']
-    assert red(boot(b'stale ok', b'frames ok, 34 pages at 160x50', after=8), two) == ['vt.generation', 'vt.grid']
+    assert red(boot(b'stale ok', b'frames ok, 35 pages at 160x50', after=8), two) == ['vt.generation', 'vt.grid']
     assert red(boot(b'count 6 ok'), ['count 12']) == ['vt.count']
     assert red(good + b'linestate: refuse ok\r\n', two) == ['vt.state']
     print('PASS linestate judge: 6 logs')
