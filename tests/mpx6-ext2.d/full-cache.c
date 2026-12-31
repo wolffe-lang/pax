@@ -13,12 +13,21 @@
  *                            mapping, msync(2), fsync(2), and what they answered; then it waits for the power cut
  *
  *   full-cache FS nospace M  the same after /fill has taken every block of the volume
+ *   full-cache FS shrink M   M MiB of a file in memory, no byte of them 0, copied by sendfile(2) while another process
+ *                            cuts it to 1 MiB: what the call answered, the copy's length and its first wrong byte
+ *   full-cache FS offsets M  the same by copy_file_range(2) with both offsets in memory, which a sibling thread changes
+ *   full-cache FS position M the same by sendfile(2), while another process writes a page through the same open file
+ *   full-cache FS sibling S  for S seconds one thread copies by copy_file_range(2) with its offsets in memory, its
+ *                            sibling maps and unmaps 256 MiB filled at once, and another process times getppid(2):
+ *                            how many answers came later than 30 ms, with and without the copies
  *
  * It mounts /dev/vda at /mnt as FS itself, so the same program is Linux's first process. Lines begin with `CF `.
  */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +36,10 @@
 #include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 static char a[1 << 16], b[1 << 16];
@@ -186,6 +198,168 @@ static void mapped(size_t len) {
     for (;;) pause();
 }
 
+/* The source's byte at `at`: never 0 and never 0xee, and another one a page or a block further on. */
+static char at_of(long long at) { return (char)((at * 7 + at / 4096 * 13 + at / 1000003) % 237 + 1); }
+
+static int in_memory(size_t len) {
+    int fd = open("/s", O_RDWR | O_CREAT | O_TRUNC, 0644);
+    for (size_t n = 0; fd >= 0 && n < len; n += sizeof a) {
+        for (size_t k = 0; k < sizeof a; k++) a[k] = at_of((long long)(n + k));
+        if (write(fd, a, sizeof a) != (ssize_t)sizeof a) { close(fd); return -1; }
+    }
+    return fd;
+}
+
+/* The first byte of `fd` that is not the source's, one page of 0xee anywhere left out when `page` says where it was; -1. */
+static long long wrong(int fd, long long *page) {
+    long long at = 0, gone = 0;
+    ssize_t n;
+    lseek(fd, 0, SEEK_SET);
+    while ((n = read(fd, a, sizeof a)) > 0)
+        for (ssize_t k = 0; k < n; k++, at++) {
+            if (page && *page < 0 && a[k] == (char)0xee) *page = at;
+            if (page && *page >= 0 && at >= *page && at < *page + 4096) {
+                if (a[k] != (char)0xee) return at;
+                gone++;
+            } else if (a[k] != at_of(at - gone)) return at;
+        }
+    return -1;
+}
+
+static void after_a_while(void) {
+    struct timespec t = {0, 300000000};
+    nanosleep(&t, NULL);
+}
+
+static void shrink(size_t len) {
+    int in = in_memory(len), out = open("/mnt/t", O_RDWR | O_CREAT | O_EXCL, 0644);
+    if (in < 0 || out < 0 || lseek(in, 0, SEEK_SET) != 0) { printf("CF shrink-failed errno=%d\n", errno); return; }
+    fflush(stdout);
+    pid_t p = fork();
+    if (p == 0) {
+        after_a_while();
+        _exit(truncate("/s", 1 << 20) != 0);
+    }
+    errno = 0;
+    ssize_t r = sendfile(out, in, NULL, len);
+    int e = r < 0 ? errno : 0, st = 1;
+    waitpid(p, &st, 0);
+    ssize_t next = sendfile(out, in, NULL, len);
+    printf("CF shrink errno=%d bytes=%zd of=%zu cut=%d next=%zd length=%lld wrong=%lld\n", e, r, len, st == 0, next,
+           (long long)lseek(out, 0, SEEK_END), wrong(out, NULL));
+}
+
+static volatile off_t from_at, to_at;
+static volatile int moved;
+
+static void *moves(void *unused) {
+    after_a_while();
+    from_at = 1 << 20;
+    to_at = 40 << 20;
+    moved = 1;
+    return unused;
+}
+
+static void offsets(size_t len) {
+    int in = in_memory(len), out = open("/mnt/t", O_RDWR | O_CREAT | O_EXCL, 0644);
+    pthread_t t;
+    if (in < 0 || out < 0 || pthread_create(&t, NULL, moves, NULL) != 0) { printf("CF offsets-failed errno=%d\n", errno); return; }
+    errno = 0;
+    ssize_t r = copy_file_range(in, (off_t *)&from_at, out, (off_t *)&to_at, len, 0);
+    int e = r < 0 ? errno : 0, during = moved;
+    long long from = from_at, to = to_at;
+    pthread_join(t, NULL);
+    printf("CF offsets errno=%d bytes=%zd of=%zu moved=%d from=%lld to=%lld length=%lld wrong=%lld\n", e, r, len, during, from, to,
+           (long long)lseek(out, 0, SEEK_END), wrong(out, NULL));
+}
+
+static void position(size_t len) {
+    int in = in_memory(len), out = open("/mnt/t", O_RDWR | O_CREAT | O_EXCL, 0644);
+    if (in < 0 || out < 0) { printf("CF position-failed errno=%d\n", errno); return; }
+    fflush(stdout);
+    pid_t p = fork(); /* it shares the open file, and so its position */
+    if (p == 0) {
+        after_a_while();
+        memset(a, 0xee, 4096);
+        _exit(write(out, a, 4096) != 4096);
+    }
+    off_t from = 0;
+    errno = 0;
+    ssize_t r = sendfile(out, in, &from, len);
+    int e = r < 0 ? errno : 0, st = 1;
+    waitpid(p, &st, 0);
+    long long page = -1, size = lseek(out, 0, SEEK_END), bad = wrong(out, &page);
+    printf("CF position errno=%d bytes=%zd of=%zu written=%d page=%lld length=%lld wrong=%lld\n", e, r, len, st == 0, page, size, bad);
+}
+
+static struct { volatile int stop, late, asked; volatile long long most; } *seen;
+static volatile int over;
+
+static long long now_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+
+static void *maps(void *unused) {
+    while (!over) {
+        void *p = mmap(NULL, 256 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0);
+        if (p != MAP_FAILED) munmap(p, 256 << 20);
+    }
+    return unused;
+}
+
+/* One stretch: the copies when asked for, the sibling's maps, and the other process's timing. */
+static void stretch(int seconds, int copying, int in, size_t len) {
+    long long end, bytes = 0;
+    int calls = 0, e = 0;
+    pthread_t t;
+    memset((void *)seen, 0, sizeof *seen);
+    over = 0;
+    pid_t p = fork();
+    if (p == 0) {
+        while (!seen->stop) {
+            long long from = now_ns();
+            syscall(SYS_getppid);
+            long long took = now_ns() - from;
+            seen->asked++;
+            if (took > seen->most) seen->most = took;
+            if (took > 30000000) seen->late++;
+        }
+        _exit(0);
+    }
+    if (pthread_create(&t, NULL, maps, NULL) != 0) { printf("CF sibling-failed\n"); kill(p, SIGKILL); return; }
+    end = now_ns() + seconds * 1000000000LL;
+    while (now_ns() < end) {
+        if (!copying) { usleep(10000); continue; }
+        int out = open("/mnt/t", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        off_t from = 0, to = 0;
+        ssize_t r = copy_file_range(in, &from, out, &to, len, 0);
+        if (r < 0) e = errno;
+        else if (from != r || to != r) e = -1;
+        else bytes += r;
+        calls++;
+        close(out);
+    }
+    over = 1;
+    pthread_join(t, NULL);
+    seen->stop = 1;
+    waitpid(p, NULL, 0);
+    printf("CF sibling copying=%d errno=%d calls=%d bytes=%lld asked=%d late=%d most_us=%lld\n", copying, e, calls, bytes,
+           seen->asked, seen->late, seen->most / 1000);
+    fflush(stdout);
+}
+
+static void sibling(int seconds) {
+    size_t len = 24 << 20;
+    int in = in_memory(len);
+    seen = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (in < 0 || seen == MAP_FAILED) { printf("CF sibling-failed errno=%d\n", errno); return; }
+    stretch(seconds, 0, in, len);
+    stretch(seconds, 1, in, len);
+    unlink("/mnt/t");
+}
+
 int main(int argc, char **argv) {
     if (argc != 4) { printf("CF usage\nCF end\n"); return 2; }
     if (access("/dev/vda", F_OK) != 0) mount("dev", "/dev", "devtmpfs", 0, NULL);
@@ -196,6 +370,10 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[2], "nospace")) fill();
         if (!strcmp(argv[2], "map") || !strcmp(argv[2], "nospace")) mapped((size_t)n << 20);
         else if (!strcmp(argv[2], "again")) again(n);
+        else if (!strcmp(argv[2], "shrink")) shrink((size_t)n << 20);
+        else if (!strcmp(argv[2], "offsets")) offsets((size_t)n << 20);
+        else if (!strcmp(argv[2], "position")) position((size_t)n << 20);
+        else if (!strcmp(argv[2], "sibling")) sibling(n);
         else copies(n, !strcmp(argv[2], "delete"));
         int u = umount("/mnt");
         printf("CF umount errno=%d\nCF end\n", u ? errno : 0);
