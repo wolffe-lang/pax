@@ -235,6 +235,8 @@
 # command line, the first read of inode N to reach its copy with the page resident fails the inode's table block just
 # after that call's size check (its buffer given back, every read of it from the disk failing from then on). One
 # boot on the main disk, on the test tier only:
+#   standstill  standstill.py's guests on a disk that holds each FLUSH: what the flusher waits for off the kernel lock.
+#               Its rows that are counts or files (SLOW_ROWS); its times are for a quiet host, by hand. One leg.
 #   gives       user/elf/gives.c on a disk of files read only: whether the disk's cache gives way to a program that
 #               needs memory. A boot a scene (GIVES) and eight of the rescue's race; gives.py says each row and judges.
 #               One leg only. CACHE-OPEN waits on its issue in tests/expected-red.py.
@@ -319,6 +321,7 @@ import hashlib
 import io
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -333,11 +336,11 @@ EPOCH = 1700000000
 DIRS, FILES = 120, 100
 ROWS = ("scene", "pressure", "modes", "copy", "tar", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
         "waitrec", "waitread", "fetch", "fetchread", "readcoh", "readro", "fetchfault", "fetchstat", "iocount",
-        "iocountoff", "gives")
+        "iocountoff", "gives", "standstill")
 # tar runs only when asked for: it needs BusyBox (tools/fetch-busybox), which this suite's CI job does not provide
 DEFAULT_ROWS = ("scene", "pressure", "modes", "copy", "copy3", "klock3", "klock2", "klockwt", "klockusb", "klockhold",
                 "waitrec", "waitread", "fetch", "fetchread", "readcoh", "readro", "fetchfault", "fetchstat",
-                "iocount", "iocountoff", "gives")
+                "iocount", "iocountoff", "gives", "standstill")
 # The counting boots make 10,000 calls. A count is the books' hits of a pair of boots apart, over N. Both boots make the
 # same lookups of their own outside the calls (57 to 78 a boot in the hosted runs, the same in both), so a drift of d
 # of them moves a count by d / N: at N = 10,000 even 100 moves it 0.01, while each band sits 0.5 from the count it
@@ -482,6 +485,18 @@ WAIT_ROWS = ("waitrec", "waitread")
 GIVES = (("fits", 256, 1), ("large", 256, 1), ("user", 256, 1), ("user", 512, 1), ("mapped", 256, 1), ("root", 256, 1),
          ("reserve", 256, 1), ("inside", 256, 1), ("exec", 256, 1), ("exec96", 512, 1), ("kept", 256, 6), ("turn", 256, 4),
          ("books", 256, 4), ("open", 256, 1), ("both", 256, 1), ("rootbig", 512, 1), ("lines", 256, 1))
+# The slow-disk rows: the legs each script boots and the rows judged (a row not named here is a time)
+SLOW_ROWS = {
+    "standstill": (("held-4", "ticket", "skip", "lost"),
+                   ("FLUSHER-UNDER-held-4", "FLUSHER-KEPT-held-4", "FLUSHER-TICKET", "SYNC-VOLUMES", "FLUSHER-LOST")),
+}
+SLOW_CONF = """timeout: 0
+quiet: yes
+/PAX
+    protocol: limine
+    path: boot():/boot/pax
+    cmdline: quiet nonet pax.nobeep root=/dev/sda rootfstype=ext4 rw
+"""
 GIVES_RESCUES = 8  # boots of `rescue`, a race
 GIVES_FILES, GIVES_FILE = 48, 4 << 20  # more than half of 512 MiB: what is read until the cache takes no more
 GIVES_DISK = 256 << 20
@@ -930,6 +945,30 @@ class Suite:
         if r.returncode:
             die("mke2fs (gives):\n" + r.stdout + r.stderr)
         shutil.rmtree(seed)
+
+    def slow(self, row):
+        """A slow disk's guests (standstill.py and its like): the script boots its legs, its own judge says each row. A row that
+        says nothing is red."""
+        t0, out = time.monotonic(), self.out / f"{self.tier}-{self.fw}-{row}"
+        out.mkdir()
+        script, probe = ROOT / f"tests/mpx6-ext2-cache.d/{row}.py", out / row
+        run(["cc", "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-static", "-no-pie", "-o", probe, script.with_suffix(".c")])
+        (out / "boot.conf").write_text(SLOW_CONF)
+        iso = out / "boot.iso"
+        run([ROOT / "tools/mkimage", "--conf", out / "boot.conf", self.kernels[self.tier], iso])
+        legs, want = SLOW_ROWS[row]
+        r = subprocess.run([sys.executable, "-I", "-B", script, "run", out, iso, probe, *legs], capture_output=True, text=True)
+        (out / "app.log").write_text(r.stdout + r.stderr)
+        iso.unlink()
+        if r.returncode:
+            self.row(row, False, f"{script.name} exit {r.returncode}: {(r.stdout + r.stderr)[-600:]}")
+            return
+        judge = runpy.run_path(str(script))
+        got = judge["rows"](judge["load"](out))
+        for name in want:
+            ok, void, saw = got.get(name, (False, True, "no such row"))
+            self.row(name, ok and not void, ("says nothing: " if void else "") + saw)
+        say(f"{row}: {len(legs)} guests under {judge['accel']()} in {time.monotonic() - t0:.0f} s")
 
     def gives(self, row):
         """The rows of a cache that gives way: a boot a scene, RESCUE-KEPT over several. A row that says nothing is red."""
@@ -2049,6 +2088,11 @@ def main():
                             "kernel is a test build)")
                 elif r in IOCOUNT_ROWS:
                     s.iocount(r)
+                elif r in SLOW_ROWS:
+                    if tier == test_tier(a.tiers) and fw == legs[0]:
+                        s.slow(r)
+                    else:
+                        say(f"SKIP {r} ({tier} {fw}): the slow disk's guests run on one leg only ({test_tier(a.tiers)} {legs[0]})")
                 elif r == "gives":
                     if tier == test_tier(a.tiers) and fw == legs[0]:
                         s.gives(r)

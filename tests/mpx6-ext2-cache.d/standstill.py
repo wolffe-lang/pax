@@ -32,6 +32,8 @@ Rows:
                             and an fsync on the lost one fails
   FLUSHER-RATE              the 24 MiB are on their way in under 2.5 s from the first write to the last: a turn of the
                             sync that finds the disk idle is not followed by a sleep. A time
+tests/mpx6-ext2-cache's row `standstill` runs held-4, ticket, skip and lost and judges the counts; the times want a host
+with nothing else on it.
 A time is void, not red, when the same row of the free leg with as many processors is not under 10 ms.
 
   standstill.py run OUT ISO PROBE [LEG...]   boot the legs, OUT/<leg>/ each; then judge
@@ -247,8 +249,23 @@ def waits(pid, into):
         time.sleep(0.05)
 
 
+def argv(*cmd):
+    """The command; e2fsprogs from the image tools/e2fs pins, as the suite's other rows, unless PAX_E2FS_NATIVE=1. Its last word is
+    the volume's file, in whose directory everything it names is."""
+    cmd = [str(c) for c in cmd]
+    if cmd[0] in ('mke2fs', 'debugfs', 'e2fsck') and os.environ.get('PAX_E2FS_NATIVE') != '1':
+        return [str(Path(__file__).resolve().parents[2] / 'tools/e2fs'), str(Path(cmd[-1]).resolve().parent), *cmd]
+    return cmd
+
+
+def accel():
+    """KVM where the host has it, else QEMU's own emulation: the counts are the same, the times are not judged there.
+    PAX_SLOWDISK_ACCEL names one."""
+    return os.environ.get('PAX_SLOWDISK_ACCEL') or ('kvm' if os.access('/dev/kvm', os.R_OK | os.W_OK) else 'tcg')
+
+
 def sh(*cmd, ok=(0,)):
-    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
+    r = subprocess.run(argv(*cmd), capture_output=True, text=True)
     if r.returncode not in ok:
         raise RuntimeError(f'{cmd[0]} exit {r.returncode}: {(r.stdout + r.stderr)[-600:]}')
     return r.stdout
@@ -281,7 +298,7 @@ def leg(out, iso, probe, name):
         disks.append(Disk(image, str(d / f'nbd{k}'), 0 if name == 'lost' else hold, WRITE_MS.get(name, 0)))
         args += ['-drive', f'file=nbd:unix:{d}/nbd{k},if=none,id=d{k},format=raw', '-device', f'ahci,id=c{k}', '-device', f'ide-hd,bus=c{k}.0,drive=d{k}']
     serial = d / 'serial'
-    cmd = ['qemu-system-x86_64', '-name', 'pax,debug-threads=on', '-machine', 'q35', '-cpu', 'max', '-accel', 'kvm', '-m', '2G', '-smp', str(smp),
+    cmd = ['qemu-system-x86_64', '-name', 'pax,debug-threads=on', '-machine', 'q35', '-cpu', 'max', '-accel', accel(), '-m', '2G', '-smp', str(smp),
            '-display', 'none', '-monitor', 'none', '-parallel', 'none', '-nic', 'none', '-no-reboot', '-serial', f'file:{serial}',
            '-qmp', f'unix:{d}/qmp,server=on,wait=off', '-drive', f'file={iso},format=raw,media=cdrom,readonly=on', '-boot', 'd',
            '-device', 'qemu-xhci,id=x', '-device', 'usb-kbd,bus=x.0', *args]
@@ -352,11 +369,11 @@ FILES, MAPPED = {f'/kept{i}': bytes([65 + i]) * KEPT_BYTES for i in range(KEPT)}
 
 def after(image, files):
     """The disk as the cut left it: its log replayed by e2fsprogs, then (files kept whole, clean)."""
-    first = subprocess.run(['e2fsck', '-p', str(image)], capture_output=True, text=True).returncode
-    clean = first in (0, 1) and subprocess.run(['e2fsck', '-fn', str(image)], capture_output=True).returncode == 0
+    first = subprocess.run(argv('e2fsck', '-p', image), capture_output=True, text=True).returncode
+    clean = first in (0, 1) and subprocess.run(argv('e2fsck', '-fn', image), capture_output=True).returncode == 0
     kept = 0
     for path, data in files.items():
-        r = subprocess.run(['debugfs', '-R', f'cat {path}', str(image)], capture_output=True)
+        r = subprocess.run(argv('debugfs', '-R', f'cat {path}', image), capture_output=True)
         kept += r.stdout == data
     return kept, clean
 
