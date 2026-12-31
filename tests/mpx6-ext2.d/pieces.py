@@ -25,6 +25,8 @@ nothing about an installed system. The kernel's last line must say write-back.
                      then ENOSPC; the copy the source's first bytes, no block free, e2fsck -fn clean. Also with 1 MiB a call.
   FP-last-64-384-write-4096  the same with 4 pieces and the 100 blocks, in one call. The file's fifth piece needs a block for its tree, and the
                      call wants all that is left: one of those blocks must go to the tree, and the rest to the file. Wanted: as above.
+  FP-over-64-384     a file of 4 MiB in pieces of 64, every byte another than the source's, written over by calls of 1,047,576 bytes, which
+                     begin and end inside blocks. Wanted: the source's bytes everywhere, e2fsck -fn clean.
   FP-badw-64-384     the disk refuses the 11th block of every free piece, always. Wanted: fsync answers EIO, and what the
                      volume holds of the copy once its journal is replayed is the source's, byte for byte.
   FP-cost-P-V-ahci   the same on an AHCI disk, whose driver takes many blocks in one request.
@@ -62,6 +64,7 @@ ROWS += [("FP-cost-64-384-q64", "pax", 64, 384, 4, "vda:64")]
 ROWS += [(f"FP-bad-64-384{t}", w, 64, 384, 4, d) for w, d, t in (("pax", "vda", ""), ("pax", "sda", "-ahci"), ("linux", "vda", "-linux"))]
 ROWS += [("FP-cost-0-384", "pax", 0, 384, 4, "vda")] + [(f"FP-cost-{p}-384-write-{k}", "pax", p, 384, 4, "vda") for p in (0, 64) for k in (1024, 4)]
 ROWS += [(f"FP-{what}-64-384{k}{t}", w, 64, 384, 4, "vda") for what in ("full", "badw") for k in ("", "-write-1024") for w, t in (("pax", ""), ("linux", "-linux"))]
+ROWS += [(f"FP-over-64-384{t}", w, 64, 384, 4, "vda") for w, t in (("pax", ""), ("linux", "-linux"))]
 ROWS += [(f"FP-last-64-384-write-4096{t}", w, 64, 384, 4, "vda") for w, t in (("pax", ""), ("linux", "-linux"))]
 ROWS += [(f"FP-time-{p}-55{k}{t}", w, p, 384, 55, "vda") for p in (0, 64) for k in ("", "-write-1024", "-write-4") for w, t in (("pax", ""), ("linux", "-linux")) if p == 0 or k]
 ROWS += [(f"FP-time-{p}-{m}{t}", w, p, 384, m, "vda") for m in (22, 55) for p in PIECES for w, t in (("pax", ""), ("linux", "-linux"))]
@@ -306,7 +309,7 @@ def run_row(repo, work, name, who, piece, mib, size, on):
     on, _, queue = on.partition(":")
     full, badw, bad = (name.startswith(w) for w in (("FP-full", "FP-last"), "FP-badw", "FP-bad-"))
     call = re.search(r"-write-(\d+)", name)
-    each = str(int(call[1]) * 1024) if call else ""
+    each = str(int(call[1]) * 1024) if call else "1047576 over" if name.startswith("FP-over") else ""
     out, image, free, runs, tenth = make_image(work, name, piece, mib, size)
     text = boot(repo, work, out / "guest", who, image, on, failing(out, image, BAD) if bad else refusing(out, image, tenth) if badw else None, queue, each)
     (work / "results" / f"{name}.serial.txt").write_text(text)
@@ -337,7 +340,7 @@ def run_row(repo, work, name, who, piece, mib, size, on):
     disk = re.search(rf"^block: {on}: .*?, (\d+) writes .*?, (\d+) flushes", text, re.M)
     print(f"NOTE {name} {free} blocks free in {runs} pieces; {said[1] if said else 'no end'}; lookups={lookups(text)} pieces-of-the-copy={parts} "
           f"commits={commits[1] if commits else '-'} writes={disk[1] if disk else '-'} flushes={disk[2] if disk else '-'}", flush=True)
-    word = "FAIL" if why else "CONTROL" if who == "linux" else "PASS" if cost or bad or full or badw else "MEASURED"
+    word = "FAIL" if why else "CONTROL" if who == "linux" else "PASS" if cost or bad or full or badw or name.startswith("FP-over") else "MEASURED"
     print(f"{word} {name}: {'; '.join(why) or ('told in the note above' if who == 'linux' and (bad or full or badw) else 'every block before the bad one, then EIO, and clean' if bad else 'as many bytes as there was room for, and clean' if full else 'the caller told, and only bytes of the source' if badw else 'whole, equal and clean')}", flush=True)
     shutil.rmtree(out)
     return not why
@@ -391,11 +394,11 @@ def selftest():
         assert len(judge_bad(bad.replace(old, new), 0, src[:BAD * 4096], src)) == 1, old
     assert len(judge_bad(bad.replace("queue 26", "queue 49"), 0, src[:BAD * 4096], src)) == 1
     assert len(judge_bad(bad, 4, src[:BAD * 4096], src)) == 1 and len(judge_bad(bad, 0, src[:BAD * 4096 + 4096], src)) == 1
-    assert len(ROWS) == 53 and len({r[0] for r in ROWS}) == 53
+    assert len(ROWS) == 55 and len({r[0] for r in ROWS}) == 55
     was = [100, 64, 64, 64, 64, 63]  # what the full rows' disk has: 419 blocks in 6 runs, and a check that wanted all 320 refused it, twice
     assert laid(was, 64, 5) and laid([99, 64, 64, 64, 30, 33, 64], 64, 5) and not laid(was, 64) and not laid([164] + was[1:], 64, 5) and not laid([100, 64, 64, 64], 64, 5)
     assert laid([64] * 1339 + [100], 64) and not laid([64] * 1339 + [130], 64)
-    print("PASS FP-selftest: the judges, and fifty-three rows")
+    print("PASS FP-selftest: the judges, and fifty-five rows")
 
 
 if __name__ == "__main__":
