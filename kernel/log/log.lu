@@ -99,7 +99,7 @@ pub fn console_owned(on: bool) {
 }
 
 fn visible(priority: u64) -> bool {
-    lw(OWNED) == 0 && priority < kmsg.console_level()
+    priority < kmsg.console_level()
 }
 
 /// Mark the first fatal record before its line is written. Neither a
