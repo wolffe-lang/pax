@@ -176,6 +176,7 @@ static void again(int n) {
             printf("CF round %d short start=%lld moved=%lld of=%lld calls=%d\n", k, off, moved, want, c);
         calls += c;
         unlink("/mnt/out");
+        if (k % 10 == 9) { printf("CF copied %d of %d\n", k + 1, n); fflush(stdout); } /* slow is not stuck */
     }
     sync();
     printf("CF again rounds=%d errors=%lld short=%lld calls=%lld\n", n, errors, shorts, calls);
