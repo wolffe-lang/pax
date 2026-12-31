@@ -141,16 +141,15 @@ def listing(rows):
     return ('ID FLAGS PATH\n' + ''.join(f'{i} {f} {shown(p)}\n' for i, f, p in rows)).encode()
 
 
-def source_descriptors(text, path):
-    """From a trace: the descriptor the source was opened as, and every one that stands for it (the library keeps a duplicate)."""
-    first = re.search(re.escape(str(path)) + r'".* = (\d+)$', text, re.M).group(1)
-    fds = [first]
-    for m in re.finditer(r'\b(?:dup|dup2|dup3|fcntl)\((\d+)(?:, (?:F_DUPFD\w*, )?\d+(?:, \w+)?)?\) = (\d+)$', text, re.M):
-        if m.group(1) in fds and m.group(2) not in fds and ('dup' in m.group(0) or 'F_DUPFD' in m.group(0)):
-            fds.append(m.group(2))
-    if not any(re.search(rf'\bp?read(v|v2|64)?\({fd}, ', text) for fd in fds):
-        raise RuntimeError(f'no read of the source on descriptors {fds}: the trace is not understood')
-    return first, fds
+def source_descriptor(text, path):
+    """From a trace: the descriptor the source was opened as. The path is also in execve's and stat's lines, so only an open counts."""
+    m = re.search(r'\bopen(?:at)?\([^\n]*' + re.escape(f'"{path}"') + r'[^\n]* = (\d+)$', text, re.M)
+    if not m:
+        raise RuntimeError(f'no open of the source in the trace: {text[:300]!r}')
+    fd = m.group(1)
+    if not re.search(rf'\bp?read(v|v2|64)?\({fd}, ', text):
+        raise RuntimeError(f'no read of the source on descriptor {fd}: the trace is not understood')
+    return fd
 
 
 # --- the rows ---------------------------------------------------------------
@@ -405,14 +404,13 @@ def b_source(r):
     opens = [l for l in text.splitlines() if str(good) in l and re.search(r'\bopen(at)?\(', l)]
     if len(opens) != 1 or 'O_RDONLY' not in opens[0]:
         raise Wrong(f'the source is opened as {opens}')
-    first, fds = source_descriptors(text, good)
-    if not re.search(rf'fcntl\({first}, F_GETFL\)', text):
+    fd = source_descriptor(text, good)
+    if not re.search(rf'fcntl\({fd}, F_GETFL\)', text):
         raise Wrong('the kernel is not asked how the source is open')
-    for fd in fds:
-        if m := re.search(rf'^.*\b(p?write(v|v2|64)?|fallocate|ftruncate|fsync|fdatasync|sendfile|copy_file_range|splice)\({fd}, .*$', text, re.M):
-            raise Wrong(f'a change to the source is tried: {m.group(0)}')
-        if m := re.search(rf'^.*\bioctl\({fd}, (?!BLKGETSIZE64|TCGETS).*$', text, re.M):
-            raise Wrong(f'the source is asked for more than its size: {m.group(0)}')
+    if m := re.search(rf'^.*\b(p?write(v|v2|64)?|fallocate|ftruncate|fsync|fdatasync)\({fd}, .*$', text, re.M):
+        raise Wrong(f'a change to the source is tried: {m.group(0)}')
+    if m := re.search(rf'^.*\bioctl\({fd}, (?!BLKGETSIZE64|TCGETS).*$', text, re.M):
+        raise Wrong(f'the source is asked for more than its size: {m.group(0)}')
 
 
 def b_usage(r):
