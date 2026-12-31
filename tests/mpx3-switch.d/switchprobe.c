@@ -25,6 +25,7 @@ enum { MARK = 0x1d, ROWS_DRAWN = 37 };
 static int one, two, klog;
 static pid_t second;
 static int leave[2];
+static int away; /* terminal 1 draws and asks for its cursor a moment after it reads an `a` */
 
 static void note(const char *fmt, ...) {
     char b[900];
@@ -76,6 +77,7 @@ static long pages(void) {
 }
 
 /* A session of its own on tty2, holding it until told to leave. */
+static int told_by_two;
 static void session(void) {
     int told[2];
     char c;
@@ -89,17 +91,23 @@ static void session(void) {
         int fd = open("/dev/tty2", O_RDWR);
         c = fd >= 0 && tcgetsid(fd) == getpid() ? 'y' : 'n';
         if (write(told[1], &c, 1) != 1) _exit(91);
-        while (read(leave[0], &c, 1) < 0 && errno == EINTR) { }
+        while (read(leave[0], &c, 1) == 1) { /* its own mouse modes: a report goes to the group that asked */
+            say(fd, "\033[?1000h\033[?1006h");
+            if (write(told[1], &c, 1) != 1) _exit(92);
+        }
         _exit(0);
     }
     close(leave[0]);
     if (read(told[0], &c, 1) != 1 || c != 'y') stop("no session on tty2");
-    close(told[0]);
-    close(told[1]);
+    told_by_two = told[0];
     two = open("/dev/tty2", O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (two < 0) stop("tty2");
     modes(two, 0);
     draw(two, 2);
+}
+static void session_mouse(void) {
+    char c = 'm';
+    if (write(leave[1], &c, 1) != 1 || read(told_by_two, &c, 1) != 1) stop("terminal 2's mouse modes");
 }
 static void session_ends(void) {
     int st;
@@ -120,11 +128,15 @@ static void step(const char *row, int k, int line) {
     int fds[2] = {one, two}, marked = 0;
     got[0].n = got[1].n = 0;
     note("<6>VTREADY %s %d\n", row, k);
-    long long quiet = now(), until = quiet + 120000;
+    long long quiet = now(), until = quiet + 120000, due = 0;
     while (!marked || now() - quiet < 150) {
         struct pollfd p[2] = {{one, POLLIN, 0}, {two, POLLIN, 0}};
         if (now() > until) stop("no mark from the host");
         poll(p, two >= 0 ? 2 : 1, 50);
+        if (due && now() >= due) {
+            due = 0;
+            say(one, "\0337\033[5;1Hwhile away\0338\033[6n");
+        }
         for (int i = 0; i < 2; i++) {
             unsigned char b[64];
             ssize_t n = fds[i] >= 0 && (p[i].revents & POLLIN) ? read(fds[i], b, sizeof b) : 0;
@@ -132,6 +144,7 @@ static void step(const char *row, int k, int line) {
                 quiet = now();
                 if (!i && b[j] == MARK) marked = 1;
                 else if (got[i].n < (int)sizeof got[i].b) got[i].b[got[i].n++] = b[j];
+                if (!i && away && b[j] == 'a') due = now() + 800;
                 if (!i && line && b[j] == '\n') { modes(one, 0); line = 0; }
             }
         }
@@ -207,14 +220,13 @@ int main(int argc, char **argv) {
     step("switch-chain", 0, 0);
     modes(one, 1);
     step("switch-secret", 0, 1);
+    away = 1;
     step("switch-away", 0, 0);
-    say(one, "\0337\033[5;1Hwhile away\0338\033[6n");
-    step("switch-away", 1, 0);
-    step("switch-away", 2, 0);
+    away = 0;
     draw(one, 1);
     say(one, "\033[?1000h\033[?1006h");
+    session_mouse(); /* both listen, so a release told to the wrong side is seen */
     step("switch-mouse", 0, 0);
-    say(two, "\033[?1000h\033[?1006h");
     step("switch-mouse", 1, 0);
     draw(one, 1);
     draw(two, 2);
