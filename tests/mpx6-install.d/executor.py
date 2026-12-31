@@ -132,3 +132,62 @@ for profile,compat,inode,incompat,want in [('ext4',4,8,66,True),('ext4',4,8,2,Fa
     got=check(profile,compat,inode,incompat)
     assert (got=='as planned')==want,('FAIL I-ext4-profile-check',profile,compat,inode,incompat,got)
 print('PASS I-ext4-profile-check: no cross-profile readback or unexpected feature accepted')
+
+# Observe a two-step apply without changing its console or disk receipts.
+# The first step actually zeros an allocated range; the second actually
+# runs the fixture child. The failure case therefore has a durable prefix.
+with tempfile.TemporaryDirectory(dir=work, prefix='progress-') as tmp:
+    w = Path(tmp)
+    mock = w / 'writer'
+    mock.write_text('#!/usr/bin/python3\nimport sys\nprint("writer ran")\nsys.exit(int(sys.argv[1]))\n')
+    mock.chmod(0o755)
+    observed = []
+    for exit_code, rc in [('0', 0), ('2', 1)]:
+        before_after = []
+        want = [('zero-witness', 'started'), ('zero-witness', 'durable'), ('witness', 'started'),
+                ('witness', 'durable' if rc == 0 else 'failed')]
+        if rc == 0:
+            want.append(('result', 'complete'))
+        for mode in ('quiet', 'events'):
+            d = w / f'{exit_code}-{mode}'
+            d.mkdir()
+            disk = d / 'log.img'
+            disk.write_bytes(b'g' * 65536 + bytes(65536) + b'old!' * 1024 + b'end')
+            p = subprocess.run([program, '--apply-progress', disk, mock, d, exit_code, mode],
+                               capture_output=True, timeout=10)
+            assert p.returncode == rc, (exit_code, mode, p.stdout, p.stderr)
+            image = disk.read_bytes()
+            assert image[:65536] == b'g' * 65536 and image[131072:] == bytes(4096) + b'end', mode
+            raw = image[65536:131072].split(b'\0', 1)[0]
+            states = [(row['phase'], row['state']) for row in map(json.loads, raw.splitlines())]
+            assert states == want, (exit_code, mode, states)
+            before_after.append((image, p.stdout, p.stderr, p.returncode))
+        assert before_after[0] == before_after[1], f'observer changed disk, output or status ({exit_code})'
+        assert not (w / f'{exit_code}-quiet/progress.jsonl').exists()
+        actual = (w / f'{exit_code}-events/progress.jsonl').read_bytes()
+        observed.append((rc, actual))
+
+    print('PASS I-apply-progress-control: verified both real outcomes, ordered durable disk phases and unchanged CLI bytes',
+          flush=True)
+    if all(not raw for _, raw in observed):
+        print('FAIL I-apply-progress: caller received no events after verified success and command failure', flush=True)
+        sys.exit(1)
+
+    def event(sequence, phase, state, step, last_durable, code='ok'):
+        return {'v': 1, 'sequence': sequence, 'phase': phase, 'state': state, 'step': step, 'steps': 2,
+                'last_durable': last_durable, 'code': code}
+
+    for rc, raw in observed:
+        expected = [event(1, 'zero-witness', 'started', 1, None),
+                    event(2, 'zero-witness', 'durable', 1, 'zero-witness'),
+                    event(3, 'witness', 'started', 2, 'zero-witness')]
+        if rc == 0:
+            expected += [event(4, 'witness', 'durable', 2, 'witness'),
+                         event(5, 'result', 'complete', 2, 'witness')]
+        else:
+            expected += [event(4, 'witness', 'failed', 2, 'zero-witness', 'command_failed')]
+        actual = [json.loads(line) for line in raw.splitlines()]
+        if actual != expected:
+            print(f'FAIL I-apply-progress: rc={rc}; got {actual!r}, expected {expected!r}', flush=True)
+            sys.exit(1)
+        print(f'PASS I-apply-progress: exit {rc}; {len(actual)} exact events with a durable prefix', flush=True)

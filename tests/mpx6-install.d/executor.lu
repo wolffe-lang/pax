@@ -5,8 +5,19 @@
 /// for the target, its log reservation the phase log as on a disk.
 fn wipe_witness(path: str, bytes: str, only: str) -> int {
     let n = bytes.to_int() else |_| { return 2 }
-    let t = Target { name: "vdb", identity: "254:16-seq2", bytes: n, sector: 512, readonly: false, mounted: false, running_root: false }
-    let p = make_plan(t, "test", "pax", "no", PROFILE_EXT2) else |e| { eprint("executor: plan {e}"); return 2 }
+    let t = Target {
+        name: "vdb",
+        identity: "254:16-seq2",
+        bytes: n,
+        sector: 512,
+        readonly: false,
+        mounted: false,
+        running_root: false,
+    }
+    let p = make_plan(t, "test", "pax", "no", PROFILE_EXT2) else |e| {
+        eprint("executor: plan {e}")
+        return 2
+    }
     let fd = fs_open_mode(path, 3) else |_| { return 2 }
     defer fs_close(fd) else |_| {}
     var used = 0
@@ -21,8 +32,19 @@ fn wipe_witness(path: str, bytes: str, only: str) -> int {
 /// px162: the root phase's argv for a 512 MiB plan of PROFILE (TREE holds the boot files the
 /// verify phases hash), one argument a line.
 fn root_args_witness(profile: str, tree: str) -> int {
-    let t = Target { name: "vdb", identity: "254:16-seq2", bytes: if profile == "ext4" then 1073741824 else 536870912, sector: 512, readonly: false, mounted: false, running_root: false }
-    let p = make_plan(t, "test", "pax", "no", profile) else |e| { eprint("executor: plan {e}"); return 2 }
+    let t = Target {
+        name: "vdb",
+        identity: "254:16-seq2",
+        bytes: if profile == "ext4" then 1073741824 else 536870912,
+        sector: 512,
+        readonly: false,
+        mounted: false,
+        running_root: false,
+    }
+    let p = make_plan(t, "test", "pax", "no", profile) else |e| {
+        eprint("executor: plan {e}")
+        return 2
+    }
     let commands = actions(p, tree, "/attrs", "/bin") else |e| { eprint("executor: {e}"); return 2 }
     for a in commands {
         if a.phase == "root" {
@@ -43,8 +65,42 @@ fn root_check_witness(profile: str, path: str) -> int {
     0
 }
 
+/// Use the actual phase helpers on a disposable regular file. The
+/// observation stream is separate, so its absence cannot excuse a disk
+/// or CLI mismatch in the no-observer control.
+fn progress_witness(path: str, mock: str, work: str, status: str, observe: str) -> int {
+    if observe != "events" && observe != "quiet" { return 2 }
+    let fd = fs_open_mode(path, 3) else |_| { return 2 }
+    defer fs_close(fd) else |_| {}
+    if observe == "events" {
+        // Before adding an observer, the existing apply path creates no
+        // progress events. The outer test holds that absence to a named row.
+        let events = fs_open_perm("{work}/progress.jsonl", 4, 384) else |_| { return 2 }
+        fs_close(events) else |_| { return 2 }
+    }
+    var used = 0
+    var lg = no_log("executor progress witness: no stick")
+    let wipe = Wipe { phase: "zero-witness", ranges: [[131072, 4096]], why: "fixture" }
+    zero_ranges(mut lg, fd, mut used, wipe) else |e| { eprint("executor: {e}"); return 1 }
+    let action = Action {
+        phase: "witness",
+        exe: mock,
+        args: [status, "not a progress field", "two words"],
+        output_hash: "",
+    }
+    run_action(mut lg, action, work, fd, mut used) else |e| { eprint("executor: {e}"); return 1 }
+    disk_log(mut lg, fd, mut used, "result", "complete", "witness verified") else |e| {
+        eprint("executor: {e}")
+        return 1
+    }
+    0
+}
+
 fn main() -> int {
     let args = env_args()
+    if args.len == 6 && args[0] == "--apply-progress" {
+        return progress_witness(args[1], args[2], args[3], args[4], args[5])
+    }
     if args.len == 4 && args[0] == "--wipe" { return wipe_witness(args[1], args[2], args[3]) }
     if args.len == 3 && args[0] == "--root-args" { return root_args_witness(args[1], args[2]) }
     if args.len == 3 && args[0] == "--root-check" { return root_check_witness(args[1], args[2]) }
