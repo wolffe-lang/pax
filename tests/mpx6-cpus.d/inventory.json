@@ -3320,35 +3320,35 @@
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1718,
+    1723,
     "unshare",
     "let _old = paging.unmap(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1940,
+    1945,
     "unstage",
     "let _pa = paging.unmap_batch(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1981,
+    1986,
     "move_pages",
     "let _pa = paging.unmap_batch(pml4, pg) else 0"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    1996,
+    2001,
     "move_pages",
     "let _ok = paging.protect_user_batch(pml4, dst, flags)"
   ],
   [
     "mapping-change",
     "kernel/vm/vm.lu",
-    2260,
+    2267,
     "trace_address",
     "if !paging.protect_user(pml4, pg, flags) { return 0 }"
   ],
