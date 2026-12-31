@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Copying a large file on ext4 no longer stops short or fails on a healthy disk.** A copy made inside the kernel
+  (`copy_file_range`, `sendfile`, so `cat file > copy` too) filled the disk cache faster than the disk took it. The copy now
+  waits for the disk at its start, keeps its place, and does not hold up the other processors meanwhile.
+
 - **Writing to an ext4 volume whose free space is scattered no longer takes minutes.** For each new piece of a file PAX looked
   through the whole volume for 128 free blocks in a row, and on a volume with none it did so again for every piece, while all
   other programs waited. It now remembers which parts of the volume have no such run, until something there is deleted. The
