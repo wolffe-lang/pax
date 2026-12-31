@@ -7,8 +7,9 @@
     pair-upgrade.py --selftest
 
 STICK is a PAX live stick; it is copied, never written. DIR holds the pax-install (tools/mkinstall) that upgrades, with the
-paxgpt, paxfat and paxext2 (tools/mkdisktools) it runs, and for `staged` the pax-upgrade too. FILE is the client the
-upgrading image brings: a static program that this host can run too. Its release is read from it, so no row names one.
+paxgpt, paxfat and paxext2 (tools/mkdisktools) it runs, the pax-finish and pax-finish-paxfat (tools/mkinstall finish) that
+end a cut upgrade, and for `staged` the pax-upgrade too. FILE is the client the upgrading image brings: a static program that
+this host can run too. Its release is read from it, so no row names one.
 
 one     One row for each case of CASES, below: an installed disk whose packages the client itself set up, then only the two
         copies, the client's record and the manifest's rows changed. The upgrade decides about both copies as one.
@@ -16,9 +17,10 @@ one     One row for each case of CASES, below: an installed disk whose packages 
         packages on the running system. The machine's power is cut while it does, right before its commit and right after:
         flushdisk.py keeps every point at which that machine's disk was durable. `613-committed` has the rows after it only.
 ext4    STICK must be the 6.13 image. A machine as many are: 6.13 on an ext4 root, and packages were never used there. The
-        whole upgrade, and one cut after each step it calls durable: what the cut left starts, and the upgrade run again
-        ends it. The image that upgrades is NEWER, a stick with its own installer and client; without one, STICK with DIR's
-        and FILE's and another kernel.
+        whole upgrade; and cuts of it at counted points of the disk (flushdisk.py): the last before it is decided, the first
+        after, the middle and the last of the switch. What each left starts, and the upgrade run again ends it. The image
+        that upgrades is NEWER, a stick with its own installer and client; without one, STICK with DIR's and FILE's and
+        another kernel.
 staged  A newer image through `pax-upgrade arm` and the staged start: the menu, the kernel and both copies afterwards.
 
 Everything before a group's first row is done in named steps, each a row of its own, `...-prep-WHAT`, with a line `SEEN` that
@@ -190,7 +192,7 @@ def judge(c, sha, before, after):
         bad.append('manifest')
     if after.ships.get('client') != (named_line(('same', 'image'), sha) if c.want == 'both' else before.ships.get('client')):
         bad.append('named')
-    if after.marks & {'upgrading', 'previous'}:
+    if after.marks & {'upgrading', 'previous', 'switch'}:
         bad.append('open')
     for n, code in ((CLIENT, 'client'), (RECOVERY, 'recovery')):
         if a.get(n) != (('f', 0o755, 0, 0, sha['image']) if c.want == 'both' else b[n]):
@@ -632,7 +634,8 @@ class Bench:
                      'broken': b'no program\n' * 512}
         self.sha = {**{n: digest(b) for n, b in self.body.items()}, 'release': self.release}
         self.programs = {f'bin/{p.name}': p.read_bytes() for p in o.bin.iterdir()
-                         if p.name in ('pax-install', 'pax-upgrade', 'paxgpt', 'paxfat', 'paxext2')} if o.bin else {}
+                         if p.name in ('pax-install', 'pax-upgrade', 'paxgpt', 'paxfat', 'paxext2',
+                                      'pax-finish', 'pax-finish-paxfat')} if o.bin else {}
         print(f'CLIENT the image brings {self.release} {self.sha["image"]}', flush=True)
 
     def rows(self, own=False, newer=False, over=False):
@@ -745,6 +748,50 @@ class Bench:
             return d
         return cut, len(flushed.epochs), first
 
+    def switched(self, name, disk, stick):
+        """The stick's upgrade on a disk that tells when it was durable. `cut(N, name)` is the disk as a cut right after point
+        N leaves it; `decided` is the first point whose boot configuration runs the finisher, `back` the first after it
+        that has the installed system's again."""
+        first, socket = disk.copy(name + '-first'), self.work / 'disk.nbd'
+        flushed = runpy.run_path(str(REPO / 'tests/mpx6-install.d/flushdisk.py'))['FlushDisk'](disk.path, socket)
+        flushed.start()
+        with Guest(self, name, disk, stick, socket=socket) as g:
+            g.need(r'^AGAIN-EXIT-\d+$', 1200)
+            g.end(90)
+            said = g.text()
+        flushed.join(60)
+        need(not flushed.is_alive() and not flushed.error, f'the disk that keeps its points: {flushed.error or "did not end"}')
+        need(exits(said).code == 0, f'the upgrade failed: {said[-900:]}')
+        points, walk, decided, back = flushed.epochs, first.copy(name + '-walk'), None, None
+        for i, epoch in enumerate(points):
+            lay(walk.path, [epoch])
+            if not any(sector * 512 < walk.span[0] for sector, _ in epoch):
+                continue
+            menu = run('mtype', '-i', walk.esp, '::/boot/limine/limine.conf', codes=None).stdout
+            if decided is None and b'finish.cpio' in menu:
+                decided = i
+            elif decided is not None and back is None and menu and b'finish.cpio' not in menu:
+                back = i
+        walk.path.unlink()
+        need(decided and back, f'of {len(points)} points {decided} decides and {back} is the end')
+
+        def cut(n, to):
+            d = first.copy(to)
+            lay(d.path, points[:n + 1])
+            return d
+        return NS(cut=cut, decided=decided, back=back, points=len(points), said=said, first=first)
+
+    def power_on(self, name, disk):
+        """The machine after a cut: whether it had an upgrade to finish first, and what it said until it had started."""
+        with Guest(self, name + '-power-on', disk) as g:
+            seen = g.wait(r'pax login: |^The upgrade is finished\. Starting the new system\.$', 600)
+            need(seen, f'{name}: neither a login nor the end of the upgrade: {g.text()[-900:]}')
+            finished = seen[0].startswith('The upgrade')
+            if finished:
+                g.end(60)
+            said = g.text()
+        return finished, said + self.start(name, disk)
+
     def start(self, name, disk):
         """An ordinary start to a login and an ordered end: what it said."""
         with Guest(self, name, disk) as g:
@@ -816,14 +863,6 @@ def copies(disk):
     return f'copies {two[0][4][:8]} {two[1][4][:8]} mode {two[0][1]:o} {two[1][1]:o}, manifest {now.ships}, there {sorted(now.marks)}'
 
 
-def cut_upgrade(k, name, disk, stick):
-    """The upgrade, cut when it says that its record is durable; the disk as the cut left it."""
-    with Guest(k, name, disk, stick) as g:
-        g.need(DURABLE[0][1], 1200)
-    need('needs_recovery' in disk.features(), f'the cut left nothing to replay: {disk.features()}')
-    return disk
-
-
 def prepare_one(k, p='ONE'):
     def installed():
         d = k.installed('one')
@@ -844,14 +883,18 @@ def prepare_one(k, p='ONE'):
         return None, f'{sum(n.startswith(STATE) for n in there)} names of package state, no record; {base.read(STATE + "/current").decode()[:60]!r}'
 
     def marks():
-        """What an upgrade by this image leaves in /etc/pax-install when it is cut: made by cutting one."""
-        half = base.copy('half')
-        half.put({'etc/motd': None}, k.work / 'put')
-        cut_upgrade(k, 'one-half', half, stick).settle()
+        """What an upgrade by an earlier image, cut while it wrote, left in /etc/pax-install: this image's own records, from
+        the last point before it decides."""
+        whole = base.copy('half')
+        whole.put({'etc/motd': None}, k.work / 'put')
+        at = k.switched('one-half', whole, stick)
+        half = at.cut(at.decided - 1, 'half-cut').settle()
+        for d in (whole, at.first):
+            d.path.unlink()
         out = {f'etc/pax-install/{n}': (half.read(f'etc/pax-install/{n}'), 0o644) for n in ('upgrading', 'previous')}
         half.path.unlink()
         need(all(data for data, _ in out.values()), 'the cut upgrade left no record')
-        return out, 'after the replay: ' + ', '.join(f'{n} {len(data)} bytes' for n, (data, _) in out.items())
+        return out, f'{at.points} durable points, {at.decided} decides, {at.back} is the end; ' + ', '.join(f'{n} {len(data)} bytes' for n, (data, _) in out.items())
 
     step(p + '-prep-packages-made', lambda: (k.repository(k.o.client), f'{sum(f.is_file() for f in k.repo.rglob("*"))} files'))
     base = step(p + '-prep-installed', installed)
@@ -900,25 +943,29 @@ def one(k, only=None, p='ONE'):
         codes += ['blocked'] if 'Recovery blocked' in said else []
         say(not codes, name, ' '.join(codes), said)
 
-    def order(name):
-        """The power goes when the console says that the recovery copy is written: it is there, and never the client alone."""
-        d, _ = plant(CASES['ONE-newer'], name)
-        try:
-            with Guest(k, name, d, stick) as g:
-                line = g.wait(r'^client: the recovery copy is written$|^AGAIN-EXIT-', 1200)
-                said = g.text()
-            d.settle()
-            files = d.look().files
-            codes = [] if line and line[0].startswith('client') else ['line']
-            codes += [] if files[RECOVERY][4] == k.sha['image'] else ['recovery']
-            say(not codes, name, ' '.join(codes), said)
-        finally:
-            d.path.unlink()
+    def cut(name):
+        """The power goes right before the upgrade decides, and right after. Both copies are old then, or both new."""
+        c = CASES['ONE-newer']
+        d, before = plant(c, name)
+        at = k.switched(name, d, stick)
+        for what, n in (('prepared', at.decided - 1), ('decided', at.decided)):
+            x = at.cut(n, f'{name}-{what}')
+            finished, said = k.power_on(f'{name}-{what}', x)
+            now = x.look()
+            pair = [now.files[p][4] for p in (CLIENT, RECOVERY)]
+            codes = [] if finished == (what == 'decided') else ['finisher']
+            codes += [] if pair == [k.sha['image' if finished else 'had']] * 2 else ['pair']
+            codes += [] if now.menu == before.menu else ['menu']
+            codes += [] if not finished or not now.marks & {'upgrading', 'previous', 'switch'} else ['open']
+            say(not codes, f'{name}-{what}', ' '.join(codes), said)
+            x.path.unlink()
+        for x in (d, at.first):
+            x.path.unlink()
 
     for name in only or CASES:
         attempt(name, row, CASES[name])
     if not only:
-        attempt('ONE-order', order)
+        attempt('ONE-cut', cut)
     stick.unlink()
     base.path.unlink()
     never.path.unlink()
@@ -934,12 +981,6 @@ def work_of(disk):
         return 'waiting' if 'intent' in d.names(f'{STATE}/transactions/t2') else 'early'
     finally:
         d.path.unlink()
-
-
-# Every step that the stick's upgrade says is on the disk, in its order: (the row's name, the line).
-DURABLE = (('record', r'^Recovery record written\.'), ('recovery', r'^client: the recovery copy is written$'),
-           ('client', r'^client: /bin/pxg is written$'), ('root', r'^Installed file changes are complete\.'),
-           ('kernel', r'^Saved EFI boot file: /boot/pax$'), ('manifest', r'^Saved the installation record\.'))
 
 
 def ext4(k):
@@ -996,22 +1037,25 @@ def ext4(k):
         say(not codes, name + '-packages', ' '.join(codes), said)
         d.path.unlink()
 
-    def cut(name, line):
-        d = base.copy(name)
-        with Guest(k, name, d, stick) as g:
-            seen = g.wait(line + r'|^AGAIN-EXIT-', 1200)
-            said = g.text()
-        if not seen or seen[0].startswith('AGAIN'):
-            d.path.unlink()
-            return say(False, name, 'line', said)
+    def cuts():
+        d = base.copy('ext4-points')
+        at = k.switched('ext4-points', d, stick)
+        d.path.unlink()
+        return at, f'{at.points} durable points, {at.decided} decides, {at.back} is the end'
+
+    def cut(name, n):
+        d = at.cut(n, name)
         other = d.copy(name + '-as-left')
-        said = k.start(name + '-as-left', other)
+        finished, said = k.power_on(name + '-as-left', other)
         codes, why = clean(other)
-        files = other.look().files
+        now = other.look()
         codes += ['blocked'] if 'Recovery blocked' in said else []
-        # Never a new client with an old recovery copy beside it: a start would undo it.
-        pair = [files[n][4] == k.sha['image'] for n in (RECOVERY, CLIENT)]
-        codes += ['order'] if pair == [False, True] else []
+        codes += [] if finished == (n >= at.decided) else ['finisher']
+        # Whole or not at all: both copies and the kernel are the old image's or the new one's.
+        pair = [now.files[p][4] for p in (RECOVERY, CLIENT)]
+        codes += [] if pair == ([k.sha['image']] * 2 if finished else [old.files[p][4] for p in (RECOVERY, CLIENT)]) else ['pair']
+        codes += [] if (on_esp(other) == kernel) == finished else ['kernel']
+        codes += ['open'] if finished and now.marks & {'upgrading', 'previous', 'switch'} else []
         say(not codes, name + '-as-left', ' '.join(codes), said + why)
         other.path.unlink()
         codes, said = ended(name + '-again', d)
@@ -1019,8 +1063,10 @@ def ext4(k):
         d.path.unlink()
 
     attempt('EXT4-whole', whole)
-    for what, line in DURABLE:
-        attempt(f'EXT4-cut-{what}', cut, line)
+    at = step('EXT4-prep-cuts', cuts)
+    for what, n in (('prepared', at.decided - 1), ('decided', at.decided), ('half', (at.decided + at.back) // 2), ('last', at.back - 1)):
+        attempt(f'EXT4-cut-{what}', cut, n)
+    at.first.path.unlink()
     stick.unlink()
     base.path.unlink()
 
@@ -1283,7 +1329,8 @@ def selftest():
         for key, value, code in (('code', int(c.want != 'refused'), 'exit' if c.want != 'refused' else 'not-refused'),
                                  ('again', False, 'again'), ('said', '', 'said'), ('ships', {'client': good().ships.get('client')}, 'manifest'),
                                  ('ships', {**good().ships, 'client': 'client 7 x'}, 'named'),
-                                 ('marks', {'manifest', 'upgrading'}, 'open')):
+                                 ('marks', {'manifest', 'upgrading'}, 'open'),
+                                 ('marks', {'manifest', 'switch'}, 'open')):
             a = good()
             setattr(a, key, value)
             if key == 'said' and not c.words or key == 'again' and c.want == 'refused':
