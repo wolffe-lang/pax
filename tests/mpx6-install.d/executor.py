@@ -274,3 +274,42 @@ with tempfile.TemporaryDirectory(dir=work, prefix='reason-edge-') as tmp:
         print(f'FAIL I-apply-reason-edges: {"; ".join(wrong)}', flush=True)
         sys.exit(1)
     print('PASS I-apply-reason-edges: a long and an unreadable diagnostic are named, not cut', flush=True)
+
+# The room check's answer as data (#932): every refusal with what is needed
+# and what there is, all that apply, and the size that surely fits when fit
+# has flipped back above the smallest one.
+disk, start, backup = 268435456, 69206016, 33 * 512
+root = (disk - backup) // 4096 * 4096 - start
+
+
+def answer(fits, needed, sure, inodes, inodes_available, esp, esp_available):
+    p = subprocess.run([program, '--fit', fits, *map(str, (needed, sure, inodes, inodes_available, esp,
+                                                           esp_available))], capture_output=True, timeout=10)
+    assert p.returncode == 0, (p.returncode, p.stdout, p.stderr)
+    head, *lines = p.stdout.decode().splitlines()
+    return json.loads(head), lines
+
+
+def refused(code, needed, available, unit='bytes'):
+    return {'code': code, 'needed': str(needed), 'available': str(available), 'unit': unit}
+
+
+short, above = root + 4096, root + 8192
+for name, args, codes in (
+    ('fits', ('fits', 70000000, 70000000, 11, 16384, 100, 200), []),
+    ('short', ('no', short, above, 11, 16384, 100, 200),
+     [refused('disk_too_small', start + short + backup, disk), refused('root_too_small', short, root)]),
+    ('flipped', ('no', root - 4096, short, 11, 16384, 100, 200),
+     [refused('disk_too_small', start + short + backup, disk), refused('root_too_small', short, root)]),
+    ('all', ('no', short, above, 100, 50, 200, 100),
+     [refused('disk_too_small', start + short + backup, disk), refused('root_too_small', short, root),
+      refused('root_inodes', 100, 50, 'inodes'), refused('esp_too_small', 200, 100)]),
+):
+    got, lines = answer(*args)
+    if (got['refusals'] != codes or got['fits'] != (not codes) or got['v'] != 1 or got['profile'] != 'ext3'
+            or got['root']['bytes_available'] != str(root) or len(lines) != len(codes)
+            or any(f"{r['needed']} {r['unit']} and has {r['available']}" not in line
+                   for r, line in zip(codes, lines))):
+        print(f'FAIL I-fit-answer: {name}: {got} {lines}', flush=True)
+        sys.exit(1)
+print('PASS I-fit-answer: fits, short, flipped and all four refusals, each with its two numbers', flush=True)

@@ -118,8 +118,38 @@ fn progress_witness(path: str, mock: str, work: str, status: str, observe: str) 
     0
 }
 
+/// The room check's answer for given forecast numbers, on a 256 MiB ext3
+/// plan: the JSON object, then one line a refusal.
+fn fit_witness(fits: str, numbers: List[str]) -> int {
+    var n = List[int]()
+    for x in numbers { (mut n).push(x.to_int() else |_| { return 2 }) }
+    let t = Target {
+        name: "vdb",
+        identity: "254:16-seq2",
+        bytes: 268435456,
+        sector: 512,
+        readonly: false,
+        mounted: false,
+        running_root: false,
+    }
+    let p = make_plan(t, "test", "pax", "no", PROFILE_EXT3) else |_| { return 2 }
+    let root = RootForecast {
+        fits: fits == "fits",
+        needed: n[0],
+        sure: n[1],
+        free: 0,
+        inodes: n[2],
+        inodes_available: n[3],
+    }
+    let f = fit_judge(p, root, n[4], n[5])
+    print(fit_json(p, f))
+    for r in f.refusals { print(fit_line(r)) }
+    0
+}
+
 fn main() -> int {
     let args = env_args()
+    if args.len == 8 && args[0] == "--fit" { return fit_witness(args[1], args[2..]) }
     if args.len == 6 && args[0] == "--apply-progress" {
         return progress_witness(args[1], args[2], args[3], args[4], args[5])
     }
