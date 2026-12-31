@@ -521,6 +521,17 @@ def load_expected_red():
 EXPECTED_RED = load_expected_red()
 
 
+def load_hostshare():
+    """hostshare.py: how long a guest stood in line for a processor of the host."""
+    spec = importlib.util.spec_from_file_location("hostshare", Path(__file__).resolve().parent / "hostshare.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+HOSTSHARE = load_hostshare()
+
+
 def load_gives():
     """gives.py, the judge of the rows of user/elf/gives.c."""
     spec = importlib.util.spec_from_file_location("gives", ROOT / "tests/mpx6-ext2-cache.d/gives.py")
@@ -1204,11 +1215,14 @@ class Suite:
             bus += ["--qemu", "-drive", "--qemu", f"file={blank},if=none,id=d1,format=raw",
                     "--qemu", "-device", "--qemu", "ide-hd,bus=ca.1,drive=d1"]
         cpus = ["--qemu", "-smp", "--qemu", str(smp)] if smp else []
-        r = subprocess.run([ROOT / "tools/qemu-halt", "--firmware", self.fw, "--serial", log,
-                            "--timeout", "900", "--qemu", "-m", "--qemu", mem, *cpus, "--elf", kernel,
-                            "--marker", "halt|PANIC .*",
-                            "--qemu", "-drive", "--qemu", f"file={disk},if=none,id=d0,format=raw", *bus, iso],
-                           capture_output=True, text=True)
+        with HOSTSHARE.Share() as share:
+            r = subprocess.run([ROOT / "tools/qemu-halt", "--firmware", self.fw, "--serial", log,
+                                "--timeout", "900", "--qemu", "-m", "--qemu", mem, *cpus, "--elf", kernel,
+                                "--marker", "halt|PANIC .*",
+                                "--qemu", "-drive", "--qemu", f"file={disk},if=none,id=d0,format=raw", *bus, iso],
+                               capture_output=True, text=True)
+        if row == "klockhold" or row in WAIT_ROWS:
+            say(f"HOST ({self.tier} {self.fw}) {row}: {share.words()}")  # their scenes are measured in seconds
         (work / "qemu-halt.txt").write_text(r.stdout + r.stderr)
         if row == "klockwt" or row.startswith("klockwt-take"):
             meta = log.with_name(log.name + ".meta")
