@@ -5,6 +5,8 @@
  *
  * It mounts /dev/vda on /mnt as FS and works in a new directory, in /d (made by Linux, its one block full) and /e (made by
  * Linux, empty) where the volume has them, then shortens and removes /f (100 blocks in 100 block groups) where it has that.
+ * Before that it asks for a remount read-only while a file, a mapping or a directory without a name is still held, and
+ * when none is.
  * Nothing is synced between the rounds, so the calls meet a running transaction at many fill levels. One line for each
  * call whose answer is not the wanted one, at most 40, then `PC calls=N wrong=K` and the free counts. As a machine's
  * first process it makes /dev first and turns the power off at the end. */
@@ -14,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
@@ -136,6 +139,56 @@ static void sizes(const char *dir, long from) {
     is("unlink", p, unlink(p), 0);
 }
 
+static long again(unsigned long how) { return mount(NULL, "/mnt", NULL, MS_REMOUNT | how, NULL); }
+
+/* The volume is read-write (want 0) or read-only (EROFS): a name made and taken away. */
+static void writable(const char *when, int want) {
+    long r = make("/mnt/w", 1);
+    is("create", when, r, want);
+    if (r == 0) is("unlink", when, unlink("/mnt/w"), 0);
+}
+
+/* Nothing without a name is held: a remount read-only is granted, and one read-write after it. */
+static void granted(const char *when) {
+    is("remount-ro", when, again(MS_RDONLY), 0);
+    writable(when, EROFS);
+    is("remount-rw", when, again(0), 0);
+    writable(when, 0);
+}
+
+/* A remount read-only while a file with no name left is held: EBUSY, the volume as it was; granted after the last close. */
+static void remounts(void) {
+    granted("nothing held");
+    is("make", "/mnt/h", make("/mnt/h", 9000), 0);
+    int fd = open("/mnt/h", O_RDONLY);
+    is("open", "/mnt/h", fd, 0);
+    granted("a file with a name held");
+    is("unlink", "/mnt/h", unlink("/mnt/h"), 0);
+    is("remount-ro", "a deleted file held", again(MS_RDONLY), EBUSY);
+    writable("a deleted file held", 0);
+    holds("read", "a deleted file held", read(fd, buf, 4096), 4096);
+    is("close", "/mnt/h", close(fd), 0);
+    granted("the deleted file closed");
+
+    is("make", "/mnt/h", make("/mnt/h", 9000), 0);
+    fd = open("/mnt/h", O_RDONLY);
+    void *m = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE, fd, 0);
+    is("mmap", "/mnt/h", m == MAP_FAILED ? -1 : 0, 0);
+    is("close", "/mnt/h", close(fd), 0);
+    is("unlink", "/mnt/h", unlink("/mnt/h"), 0);
+    is("remount-ro", "a deleted file mapped", again(MS_RDONLY), EBUSY);
+    is("munmap", "/mnt/h", munmap(m, 4096), 0);
+    granted("the deleted file unmapped");
+
+    is("mkdir", "/mnt/h", mkdir("/mnt/h", 0755), 0);
+    fd = open("/mnt/h", O_RDONLY | O_DIRECTORY);
+    is("open", "/mnt/h", fd, 0);
+    is("rmdir", "/mnt/h", rmdir("/mnt/h"), 0);
+    is("remount-ro", "a removed directory held", again(MS_RDONLY), EBUSY);
+    is("close", "/mnt/h", close(fd), 0);
+    granted("the removed directory closed");
+}
+
 static void battery(void) {
     static const int counts[] = {5, 13, 40, 75}, lens[] = {4, 17, 63, 200};
     is("mkdir", "/mnt/work", mkdir("/mnt/work", 0755), 0);
@@ -168,6 +221,7 @@ int main(int argc, char **argv) {
     if (mount("/dev/vda", "/mnt", argv[1], 0, "") != 0) {
         printf("PC mount-failed errno=%d\nPC end\n", errno);
     } else {
+        remounts();
         battery();
         sync();
         is("statfs", "/mnt", statfs("/mnt", &s), 0);
