@@ -79,6 +79,9 @@ def expected(fail_at=None):
     def event(phase, state, step, code='ok'):
         out.append({'v': 1, 'sequence': len(out) + 1, 'phase': phase, 'state': state, 'step': step,
                     'steps': len(JOBS), 'last_durable': last, 'code': code})
+        # The one failure this row makes: the tool is not there.
+        if state == 'failed':
+            out[-1]['reason'] = 'spawn not_found'
 
     for step, job in enumerate(JOBS, 1):
         event(job, 'started', step)
