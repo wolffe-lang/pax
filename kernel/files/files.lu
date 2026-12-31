@@ -2224,7 +2224,9 @@ fn copy_waits(i: u64, o: u64, k: u64, n: u64, off: u64, q: u64) {
 /// written from where it is. -ENOMEM, nothing written, when no frame can
 /// be had for the page (only before a processor's first such copy).
 ///
-/// At a call's start (kernel/block's `p1`) a volume's write that finds the
+/// At a call's start (kernel/block's `p1`) a volume's source has its next
+/// blocks queued together, and answers AGAIN until the first are here
+/// (kernel/tree's `copy_ready`); and a volume's write that finds the
 /// cache full of data on its way to the disk answers AGAIN: the call then
 /// waits off the kernel lock and runs again for the rest (`copied`), so a
 /// copy longer than the cache still answers its whole count. Answers the
@@ -2237,7 +2239,16 @@ fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> (u64, u64) {
     }
     var done: u64 = 0
     var e: u64 = 0
+    var ready: u64 = 0 // of the source: so far it is here, or read in place
     while done < k && e == 0 {
+        if vol && done >= ready && block.p1() {
+            let (w, n) = tree.copy_ready(i, off + done, k - done)
+            if w != 0 {
+                e = w
+                break
+            }
+            ready = done + n
+        }
         let (src, c) = tree.span(i, off + done, k - done)
         if c == 0 {
             e = neg(EIO) // pax#652: the file's block could not be read

@@ -1567,6 +1567,78 @@ fn fill_run(i: u64, pg: u64, end: u64, size: u64) -> bool {
     true
 }
 
+/// A copy's source at a call's start (P1): bytes [off, off + n) of file `i`, a volume's, `n` not 0 and within its size, made ready
+/// to be copied without a disk wait under the kernel lock. (0, how many of them are ready, never past the end asked for), or
+/// (AGAIN, 0) when the first are on their way: the call waits off the lock and runs again (kernel/files' `file_put`).
+///
+/// The file is taken in stretches of as many pages as a request holds blocks, each beginning at a multiple of that: what
+/// lacks of one is queued at once, so that blocks that lie in a row go to the disk in one request, and nothing of the next is
+/// asked for before this one is copied (asked for page by page as pages come, each would be a request of its own). What has
+/// come is taken into the file's held pages, as a read's is (`prime_read`), before the copy's own writes take the buffers.
+/// With no frame for it a page is copied out of its buffer, one at a time.
+///
+/// The call's words: RD_PAGE, the page last asked for plus one; RD_WINDOW, how often (the low byte), and above it the page
+/// before which each is asked for alone. A page that was asked for and is neither here nor coming had a request that
+/// failed, perhaps for another of its blocks, or lost its buffer: the rest of its stretch goes page by page, so one bad
+/// block costs its neighbours no more failed reads. Asked for twice, it is read in place, which says why. So is a
+/// page when nothing can be queued and nothing waited for.
+pub fn copy_ready(i: u64, off: u64, n: u64) -> (u64, u64) {
+    let v = vol(i)
+    let size = bytes(i)
+    let first = off / PAGE
+    let past = (off + n - 1) / PAGE + 1
+    let turn = (first / block.AIO_MAX + 1) * block.AIO_MAX
+    var last = if turn < past { turn } else { past }
+    var pg = first
+    while pg < last && frame_of(i, pg) != 0 { pg += 1 }
+    if pg == first {
+        let here = volume.arrived(v, vino(i), first * PAGE, (if last * PAGE < size { last * PAGE } else { size }) - first * PAGE, false)
+        let held = ig(i, I_REFS) != 0 && is_regular(i) && last <= PTRS * PTRS
+        while pg < last && (here >> (pg - first)) & 1 != 0 && (frame_of(i, pg) != 0 || (held && page_room() && frame_for(i, pg) != 0)) { pg += 1 }
+        if pg == first && here & 1 != 0 { pg += 1 }
+    }
+    if pg != first {
+        return copy_goes_on(off, n, pg)
+    }
+    let kept = block.p1_word(RD_WINDOW)
+    let asked = if block.p1_word(RD_PAGE) == first + 1 { kept & 255 } else { 0 }
+    var alone = kept >> 8
+    let disk = block.disk_of(volume.dev_of(v))
+    var stands = page_standing(i, first, size)
+    if stands == block.COMING {
+        block.pump(disk)
+        stands = page_standing(i, first, size)
+        if stands == block.COMING { return (wait_for(i, first * PAGE, disk), 0) }
+    }
+    if stands == block.HAVE || (stands == block.AWAY && asked >= 2) {
+        return copy_goes_on(off, n, first + 1)
+    }
+    if asked != 0 && stands == block.AWAY && alone <= first { alone = last }
+    if first < alone { last = first + 1 }
+    let stop = if last * PAGE < size { last * PAGE } else { size }
+    let (pend, _d, lacks) = ask(i, first * PAGE, stop - first * PAGE, 0)
+    if !block.p1() {
+        // its lookups take each other's buffers: this page in place, and the next as ever
+        block.p1_on()
+        return copy_goes_on(off, n, first + 1)
+    }
+    if pend != 0 || (lacks & block.NO_ROOM != 0 && block.make_room((last - first) * PAGE / volume.block_size(v))) {
+        let more: u64 = if page_standing(i, first, size) == block.COMING { 1 } else { 0 }
+        block.put_p1_word(RD_PAGE, first + 1)
+        block.put_p1_word(RD_WINDOW, alone << 8 | (asked + more))
+        return (wait_for(i, first * PAGE, disk), 0)
+    }
+    copy_goes_on(off, n, first + 1)
+}
+
+/// `copy_ready`'s answer when the pages before `pg` are ready: the bytes, and the words of the page waited for forgotten.
+fn copy_goes_on(off: u64, n: u64, pg: u64) -> (u64, u64) {
+    block.put_p1_word(RD_PAGE, 0)
+    block.put_p1_word(block.RD_LOOKUP, 0)
+    let k = pg * PAGE - off
+    (0, if k < n { k } else { n })
+}
+
 /// READ_AHEAD bytes of file `i`, a volume's of `size` bytes, from the page after byte `at` - 1 queued for the disk, as many
 /// as fit; nothing waits for them.
 fn read_ahead(i: u64, at: u64, size: u64) {
