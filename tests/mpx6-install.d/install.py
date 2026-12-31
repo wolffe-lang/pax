@@ -343,8 +343,16 @@ print(f"PASS I-peak: installer {peaks['Installer peak RSS through copy verificat
 with (work/'target.img').open('rb') as f:
     f.seek(65536);log=f.read(65536).split(b'\0',1)[0]
 records=[json.loads(x) for x in log.splitlines()]
-assert records[-1]['phase']=='result' and records[-1]['state']=='complete',records
-assert {x['phase'] for x in records if x['state']=='durable'}=={'gpt','zero-bios','zero-esp','zero-root','zero-gap','fat',*[f'mkdir-{i}' for i in range(4)],*[f'copy-boot-{i}' for i in range(4)],'root','limine','verify-gpt',*[f'verify-boot-{i}' for i in range(4)]},records
+ordered = ['gpt', 'zero-bios', 'zero-esp', 'zero-root', 'zero-gap', 'fat',
+           *(f'mkdir-{i}' for i in range(4)), *(f'copy-boot-{i}' for i in range(4)),
+           'root', 'limine', 'verify-gpt', *(f'verify-boot-{i}' for i in range(4))]
+want = [('plan', 'confirmed'), *((phase, state) for phase in ordered for state in ('started', 'durable')),
+        ('result', 'complete')]
+seen = [(rec['phase'], rec['state']) for rec in records]
+if seen != want:
+    print(f'FAIL I-install-write-order: expected {want!r}; got {seen!r}', flush=True)
+    sys.exit(1)
+print(f'PASS I-install-write-order: {profile}; {len(ordered)} phases in order', flush=True)
 (work/'phases.jsonl').write_bytes(log)
 # Extract only allocated extents, retaining holes. A multi-terabyte target
 # must never be scanned or hashed from byte zero to its logical end.
