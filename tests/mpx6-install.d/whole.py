@@ -422,9 +422,9 @@ def read_root(image):
     copy = sparse(image, work / f'read-{threading.get_ident()}.img')
     part = f'{copy}?offset={ROOT_START}'
     subprocess.run(['e2fsck', '-fy', part], capture_output=True)
-    out = work / f'read-tree-{threading.get_ident()}'
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir()
+    top = out = work / f'read-tree-{threading.get_ident()}'
+    shutil.rmtree(top, ignore_errors=True)
+    top.mkdir()
     run('debugfs', '-R', f'rdump / {out}', part)
     if not (out / 'etc').is_dir():
         out = next(x for x in out.iterdir() if (x / 'etc').is_dir())
@@ -438,6 +438,8 @@ def read_root(image):
             tree[p] = ('d', stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid, b'')
         else:
             tree[p] = ('f', stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid, at.read_bytes())
+    # it holds the root's closed lost+found: not left under build/
+    shutil.rmtree(top)
     return tree
 
 
