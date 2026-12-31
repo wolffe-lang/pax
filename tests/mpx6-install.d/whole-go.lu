@@ -1,0 +1,18 @@
+//! The upgrade of the whole-or-not-at-all rows, started as a person would: the
+//! command in /etc/go, one argument a line (a run list's line cannot carry the
+//! confirmation's spaces). Its status is said after it, for the judge.
+
+fn main() -> int {
+    let text = fs_read_text("/etc/go") else |_| {
+        print("GO no /etc/go")
+        return 1
+    }
+    let argv = text.lines()
+    let child = os_spawn(argv) else |e| {
+        print("GO spawn: {e}")
+        return 1
+    }
+    let status = os_wait(child) else |_| -1
+    print("GO exit {status}")
+    status
+}

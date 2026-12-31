@@ -38,6 +38,7 @@ INFO_EXPORT = 0
 T_HAS_FLAGS, T_SEND_FLUSH, T_SEND_FUA = 1, 4, 8
 CMD_READ, CMD_WRITE, CMD_DISC, CMD_FLUSH = 0, 1, 2, 3
 CMD_FLAG_FUA = 1
+EIO = 5
 EINVAL = 22
 SECTOR = 512
 
@@ -49,6 +50,12 @@ class FlushDisk(threading.Thread):
         self.size = os.path.getsize(self.image)
         self.held = {}  # sector -> 512 bytes written but not yet flushed
         self.epochs = []
+        self.refuse = b''  # a write carrying these bytes is answered EIO, every time
+        self.refused = 0
+        self.refuse_at = 0  # from this write on (counted from 1), its sectors are bad: every write to them is EIO
+        self.bad = set()
+        self.asked = 0
+        self.marks = []  # the count of writes asked for at each durable point
         self.lock = threading.RLock()
         self.error = None
         self.stats = {'writes': 0, 'flushes': 0, 'flushes_with_data': 0, 'fua_writes': 0,
@@ -145,6 +152,7 @@ class FlushDisk(threading.Thread):
             os.pwrite(fd, data, s * SECTOR)
         os.fsync(fd)
         self.epochs.append(epoch)
+        self.marks.append(self.asked)
         self.stats['sectors_committed'] += len(epoch)
 
     def serve(self, conn, fd):
@@ -161,8 +169,18 @@ class FlushDisk(threading.Thread):
                     payload = self.read(fd, offset, length)
             elif kind == CMD_WRITE:
                 data = self.recv(conn, length)
+                self.asked += 1
+                touched = range(offset // SECTOR, (offset + max(length, 1) - 1) // SECTOR + 1)
+                if self.refuse_at and self.asked == self.refuse_at:
+                    self.bad.update(touched)
                 if offset + length > self.size:
                     error = EINVAL
+                elif self.bad and not self.bad.isdisjoint(touched):
+                    self.refused += 1
+                    error = EIO
+                elif self.refuse and self.refuse in data:
+                    self.refused += 1
+                    error = EIO
                 else:
                     with self.lock:
                         self.stats['writes'] += 1

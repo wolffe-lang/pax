@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# whole WORK [done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios] (PAX_OLD_LIMINE: an earlier Limine, for bios) (PAX_TODAY: a tree whose pax-install runs in place of this one's): the rows of an upgrade that is whole or not at all (whole.py). Needs /dev/kvm, qemu, xorriso,
+# e2fsprogs and root (the images' owners are set).
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ $# = 1 ] || { [ $# = 2 ] && { case $2 in done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios|bios-only|bios-today|esp|many) true ;; *) false ;; esac; }; } ||
+    die 'usage: whole WORK [done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios|bios-only|bios-today|esp|many]'
+need python3 mke2fs debugfs e2fsck qemu-system-x86_64 xorriso cc clang readelf strip
+mkdir -p "$1"
+if [ "${2:-}" = platforms ]; then
+    read -r PAX_OVMF_CODE PAX_OVMF_VARS <<<"$(find_ovmf)"
+    [ -n "${PAX_OVMF_CODE:-}" ] && [ -n "${PAX_OVMF_VARS:-}" ] || die 'platforms needs OVMF code and variables'
+    export PAX_OVMF_CODE PAX_OVMF_VARS
+fi
+work=$(cd "$1" && pwd)
+export PAX_WOLF PAX_CACHE
+PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
+"$PAX_ROOT/tools/fetch-limine"
+for mode in install finish whole-go whole-started; do "$PAX_ROOT/tools/mkinstall" "$work/bin" "$mode"; done
+if [ -n "${PAX_TODAY:-}" ]; then
+    "$PAX_TODAY/tools/mkinstall" "$work/today" install
+    cp "$work/today/pax-install" "$work/bin/pax-install"
+fi
+if [[ "${2:-}" = bios* ]]; then
+    [ -x "${PAX_OLD_LIMINE:-}/limine" ] || die 'bios needs PAX_OLD_LIMINE, an earlier Limine built'
+    "$PAX_ROOT/tools/mklimine-static" "$work/limine-static"
+    cp "$work/limine-static/limine" "$work/bin/limine"
+    strip "$work/bin/limine"
+fi
+# The disk tools, with the compiler's own std (tools/mkdisktools fetches another over the network).
+mkdir -p "$work/cc"
+printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$work/cc/cc"
+chmod 755 "$work/cc/cc"
+for name in paxgpt paxfat; do
+    rm -rf "$work/src-$name"
+    mkdir -p "$work/src-$name/diskio"
+    cp "$PAX_ROOT/user/disktools/$name/"*.lu "$work/src-$name/"
+    cp "$PAX_ROOT/user/disktools/common/"*.lu "$work/src-$name/diskio/"
+    PATH="$work/cc:$PATH" WOLF_STD="$(dirname "$PAX_WOLF")/std" \
+        "$PAX_WOLF" build --release --no-cache "$work/src-$name/main.lu" -o "$work/bin/$name"
+done
+# The images hold these: without their symbols they are a tenth of the size, and the disk has room.
+for name in pax-install paxgpt paxfat pax-whole-go pax-whole-started; do strip "$work/bin/$name"; done
+kernel=$("$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/kernel" | tail -n 1)
+python3 -I -B -u "$PAX_ROOT/tests/mpx6-install.d/whole.py" "$PAX_ROOT" "$work" "$kernel" "$work/bin" "${@:2}"
