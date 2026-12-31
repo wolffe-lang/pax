@@ -825,9 +825,10 @@ An upgrade, from the stick or sent over ssh, is whole or not at all. It works in
 2. **It decides, in one write** of the boot configuration on the EFI partition.
 3. **It switches the files into place**, saves the boot files, and puts the boot configuration back.
 
-**If something fails in the first part**, or the power goes, the installed system is as it was. The screen says
-`The upgrade did not happen. Every installed file is as it was.` and then the reason: not enough space, a file it
-cannot read, a write the disk refused. Fix that and run the upgrade again.
+**If something fails in the first part**, the screen says `The upgrade did not happen. Every installed file is as it
+was.` and then the reason: not enough space, a file it cannot read, a write the disk refused. Fix that and run the
+upgrade again. **If the power goes in the first part**, the old system starts as before; run the upgrade again (a
+staged upgrade tries once more by itself).
 
 **From the second part on, the upgrade will be finished.** If the power goes, switch the machine on again. There is
 nothing to choose in the boot menu: its only entry finishes the upgrade, and no other program runs until it has. The
