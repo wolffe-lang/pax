@@ -7,10 +7,12 @@
 #   tests/mpx6-noreplace [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both]
 #                        [--accel auto|kvm|tcg]
 #
-# Three boots of kmain_console a leg:
+# Three boots of kmain_console a leg, and the power cuts (tests/mpx6-noreplace.d/cut.py: QEMU killed under a program
+# that renames on ext3 and ext4, then PAX boots the volumes as they were left):
 #   main     four processors; every case in memory and on each volume; four races of 2,000 rounds in memory and on ext3;
 #            the same races by a program that looks first and renames after, which must lose files; a read-only volume
-#   one      one processor; the cases, the races (their counts alone) and what a rename takes (printed, not judged)
+#   one      one processor; the cases, the races in memory and on each volume (their counts alone) and what a rename takes
+#            (printed, not judged)
 #   unread   a volume with a directory whose block cannot be read (QEMU's blkdebug)
 #
 # Assertions (tests/mpx6-noreplace.d/rows.py, its header has every row; its own proof is run first):
@@ -47,6 +49,8 @@ bad() { say "FAIL $*"; fail=1; }
 ROWS=$here/mpx6-noreplace.d/rows.py
 
 python3 -I -B "$ROWS" --selftest | sed 's/^/  /' || bad "B0 build: tests/mpx6-noreplace.d/rows.py --selftest"
+CUT=$here/mpx6-noreplace.d/cut.py
+python3 -I -B "$CUT" --selftest | sed 's/^/  /' || bad "B0 build: tests/mpx6-noreplace.d/cut.py --selftest"
 [ "$fail" = 0 ] || exit 1
 
 # A volume: name, type, options, and what it holds from the start.
@@ -118,6 +122,17 @@ if [ -z "$images" ]; then
     image main "$MAIN_FSTAB" "$MAIN_RUN" || why+=" the image main;"
     image one "$(printf '%s\n' "$MAIN_FSTAB" | grep -v ' /ro ')" "$ONE_RUN" || why+=" the image one;"
     image unread 'LABEL=nr-u /u ext2 defaults 0 0' '/bin/noreplace unread /u' || why+=" the image unread;"
+    # the power cut: four files and four folders, each made as <item>.0 in p/
+    mkdir -p "$work/cut.d/p" "$work/cut.d/q"
+    for k in 0 1 2 3; do printf 'file %s' "$k" > "$work/cut.d/p/f$k.0"; done
+    for k in 4 5 6 7; do mkdir -p "$work/cut.d/p/d$k.0"; printf 'folder %s' "$k" > "$work/cut.d/p/d$k.0/inside"; done
+    volume c3 ext3 none,filetype,sparse_super,large_file,has_journal "$work/cut.d" || why+=" the cut's ext3 volume;"
+    volume c4 ext4 none,filetype,sparse_super,large_file,has_journal,extent "$work/cut.d" || why+=" the cut's ext4 volume;"
+    CUT_FSTAB='LABEL=nr-c3 /v3 ext3 defaults 0 0
+LABEL=nr-c4 /v4 ext4 defaults 0 0'
+    image cut "$CUT_FSTAB" '/bin/noreplace cut /v3 /v4' || why+=" the image cut;"
+    image cuttwo "$CUT_FSTAB" '/bin/noreplace cut /v3 /v4 twostep' || why+=" the image cuttwo;"
+    image cutlook "$CUT_FSTAB" '/bin/noreplace cutlook /v3 /v4' || why+=" the image cutlook;"
     printf 'timeout: 0\nquiet: yes\n\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    cmdline: nonet pax.nobeep\n' > "$work/limine.conf"
     for tier in $tiers; do
         flag=(); [ "$tier" = release ] && flag=(--release)
@@ -125,7 +140,7 @@ if [ -z "$images" ]; then
         log=$work/$tier/kmain_console.build-kernel.log
         if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
             [ "$elf" = "$work/$tier/kmain_console.elf" ] || cp "$elf" "$work/$tier/kmain_console.elf"
-            for b in main one unread; do
+            for b in main one unread cut cuttwo cutlook; do
                 "$PAX_ROOT/tools/mkimage" --conf "$work/limine.conf" --add "$work/$b.cpio" initramfs.cpio \
                     "$work/$tier/kmain_console.elf" "$work/$tier/$b.iso" > /dev/null || why+=" $tier $b: mkimage;"
             done
@@ -135,7 +150,7 @@ if [ -z "$images" ]; then
             why+=" $tier kmain_console: tools/build-kernel;"
         fi
     done
-    [ -z "$why" ] && say "PASS B0 build: the rows' selftest, the program static, kmain_console ($tiers), five volumes, three images a tier" \
+    [ -z "$why" ] && say "PASS B0 build: the rows' selftest, the program static, kmain_console ($tiers), seven volumes, six images a tier" \
         || { bad "B0 build:$why"; exit 1; }
     images=$work
     [ "$noboot" = 1 ] && exit 0
@@ -198,5 +213,11 @@ for tier in $tiers; do
 done
 
 python3 -I -B "$ROWS" "$work" "$tiers" "$legs" || fail=1
+for tier in $tiers; do
+    for leg in $legs; do
+        if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then continue; fi # said above
+        python3 -I -B "$CUT" "$PAX_ROOT" "$work" "$tier" "$leg" "$accel" || fail=1
+    done
+done
 [ "$fail" = 0 ] && say "mpx6-noreplace: PASS" || say "mpx6-noreplace: FAIL"
 exit "$fail"
