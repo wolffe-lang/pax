@@ -102,7 +102,16 @@ def block(lines, name):
     return [line for line in lines[begin + 1:end] if line.startswith(('phase ', 'sha256 /dev/'))]
 
 
-def check(text):
+def ledger_failure(disk):
+    """What the installer recorded on the target for the step that failed."""
+    with disk.open('rb') as f:
+        f.seek(65536)
+        raw = f.read(65536).split(b'\0', 1)[0]
+    failed = [e for e in map(json.loads, raw.splitlines()) if e['state'] == 'failed']
+    return f"{failed[-1]['phase']}: {failed[-1]['detail']}" if failed else 'no failed step recorded'
+
+
+def check(text, failure):
     lines = text.split('\n')
     if text.count('PROGRESS-DRYRUN-EXIT-0\n') != 1 or text.count('PROGRESS-EXIT-0\n') != 1:
         raise RuntimeError(f'the guest program did not finish; output ends with {text[-2500:]!r}')
@@ -119,8 +128,10 @@ def check(text):
                            f'{got[first:first + 1]}')
     print(f'PASS I-apply-path-events: {len(got)} events, {len(JOBS)} steps, verify durable, then complete', flush=True)
     broken = [json.loads(line) for line in lines_after(lines, 'EVENT broken ')]
-    if broken != expected('limine'):
-        raise RuntimeError(f'broken: {len(broken)} events; last {broken[-2:]}')
+    if broken != expected('limine') or not failure.startswith('limine: spawn '):
+        said = [line for line in lines if line.startswith(('user: ', 'pax-install: '))]
+        raise RuntimeError(f'broken: {len(broken)} events; last {broken[-2:]}; the ledger says {failure!r}; '
+                           f'the console says {said}')
     print('PASS I-apply-path-failed: a missing tool ends the events at a failed limine step, root durable', flush=True)
     disks = {name: lines_after(lines, f'DISK {name} ') for name in ('quiet', 'whole', 'cut')}
     if len({tuple(v) for v in disks.values()}) != 1 or len(disks['quiet'][0]) != 64:
@@ -152,7 +163,10 @@ try:
         raise RuntimeError('no verified KVM halt')
     if before[target.name] == digests(here, 'after.sha256', images)[target.name]:
         raise RuntimeError('the target did not change')
-    check(log.read_text(errors='replace').replace('\r\n', '\n'))
+    # The last apply was the one with a tool missing: its record is on the disk.
+    failure = ledger_failure(target)
+    print(f'LEDGER {failure}', flush=True)
+    check(log.read_text(errors='replace').replace('\r\n', '\n'), failure)
 except (OSError, RuntimeError, ValueError, StopIteration, subprocess.TimeoutExpired) as error:
     print(f'FAIL I-apply-path: {error}', flush=True)
     sys.exit(1)

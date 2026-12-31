@@ -1,8 +1,9 @@
 //! Test-only caller of the apply-progress seam, built with the installer's
 //! own files and run in a disposable guest, as root, against its second
-//! disk. It runs the whole of execute_plan_progress four times over that
-//! one disk: with no listener, with a whole one, with one whose writes
-//! start failing part-way, and with a tool directory that lacks a tool.
+//! disk. Each run of it is one call of the whole execute_plan_progress, as
+//! one apply is one process: with no listener (`quiet`), with a whole one
+//! (`whole`), with one whose writes start failing part-way (`cut`, after
+//! `whole`), and with a tool directory that lacks a tool (`broken`).
 //! pax-install itself passes no listener and has no way to be given one.
 
 use std.x.crypto.sha2
@@ -81,7 +82,8 @@ fn report_cut(path: str, whole: str, room: int) -> int {
 
 fn main() -> int {
     let args = env_args()
-    if args.len != 2 || args[0] != "--confirm" { return 2 }
+    if args.len != 4 || args[0] != "--case" || args[2] != "--confirm" { return 2 }
+    let name = args[1]
     let t = inventory_one("vda") else |e| {
         eprint("progress row: inventory {e}")
         return 2
@@ -90,35 +92,33 @@ fn main() -> int {
         eprint("progress row: plan {e}")
         return 2
     }
-    confirm_plan(p, p.target, args[1]) else |e| {
+    confirm_plan(p, p.target, args[3]) else |e| {
         eprint("progress row: confirm {e}")
         return 2
     }
     let source = fs_realpath("/source") else |_| { return 2 }
 
-    if apply_once(p, source, "/bin", "quiet", -1) != 0 { return 2 }
-
-    let whole_fd = fs_open_perm("/tmp/whole.jsonl", 4, 384) else |_| { return 2 }
-    if apply_once(p, source, "/bin", "whole", whole_fd) != 0 { return 2 }
-    fs_close(whole_fd) else |_| { return 2 }
-    let whole = fs_read_text("/tmp/whole.jsonl") else |_| { return 2 }
-    print_events("whole", whole)
-
-    let room = room_for(whole)
-    if room < 0 {
-        print("CUT room=none")
-    } else {
+    if name == "quiet" { return apply_once(p, source, "/bin", name, -1) }
+    if name == "cut" {
+        let whole = fs_read_text("/tmp/whole.jsonl") else |_| { return 2 }
+        let room = room_for(whole)
+        if room < 0 {
+            print("CUT room=none")
+            return 0
+        }
         let cut_fd = fs_open_perm("/tmp/cut.jsonl", 4, 384) else |_| { return 2 }
         let _at = fs_seek(cut_fd, LARGEST_FILE - room, 0) else |_| { return 2 }
-        if apply_once(p, source, "/bin", "cut", cut_fd) != 0 { return 2 }
+        if apply_once(p, source, "/bin", name, cut_fd) != 0 { return 2 }
         fs_close(cut_fd) else |_| { return 2 }
-        if report_cut("/tmp/cut.jsonl", whole, room) != 0 { return 2 }
+        return report_cut("/tmp/cut.jsonl", whole, room)
     }
-
-    let broken_fd = fs_open_perm("/tmp/broken.jsonl", 4, 384) else |_| { return 2 }
-    if apply_once(p, source, "/broken", "broken", broken_fd) != 0 { return 2 }
-    fs_close(broken_fd) else |_| { return 2 }
-    let broken = fs_read_text("/tmp/broken.jsonl") else |_| { return 2 }
-    print_events("broken", broken)
+    if name != "whole" && name != "broken" { return 2 }
+    let path = "/tmp/{name}.jsonl"
+    let events = fs_open_perm(path, 4, 384) else |_| { return 2 }
+    let tools = if name == "broken" then "/broken" else "/bin"
+    if apply_once(p, source, tools, name, events) != 0 { return 2 }
+    fs_close(events) else |_| { return 2 }
+    let text = fs_read_text(path) else |_| { return 2 }
+    print_events(name, text)
     0
 }
