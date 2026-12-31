@@ -15,7 +15,13 @@ const ROOT_LABELS: str = "ext4 (preview), journalled (data=ordered)|ext3 (defaul
 
 fn root_label(profile: str) -> str {
     let labels = ROOT_LABELS.split("|")
-    if profile == PROFILE_EXT4 then labels[0] else if profile == PROFILE_EXT3 then labels[1] else labels[2]
+    if profile == PROFILE_EXT4 {
+        labels[0]
+    } else if profile == PROFILE_EXT3 {
+        labels[1]
+    } else {
+        labels[2]
+    }
 }
 
 const INSTALL_INTERRUPTION: str = "A power cut during installation can leave this disk unusable. Start the installation again; it cannot resume."
@@ -23,7 +29,10 @@ const INSTALL_INTERRUPTION: str = "A power cut during installation can leave thi
 fn install_limits(mut lg: Log, profile: str) {
     say(mut lg, INSTALL_INTERRUPTION)
     if profile == PROFILE_EXT4 {
-        say(mut lg, "PAX can grow the directories it installs. A directory Linux creates with extents may report no space when its blocks fill, even with free disk space.")
+        say(
+            mut lg,
+            "PAX can grow the directories it installs. A directory Linux creates with extents may report no space when its blocks fill, even with free disk space.",
+        )
     }
 }
 
@@ -31,7 +40,8 @@ fn install_limits(mut lg: Log, profile: str) {
 fn summary_text(p: Plan, model: str, serial: str) -> str {
     let m = if model.len == 0 then "(no model)" else model
     let notice = "The root file system is {root_label(p.profile)}."
-    "Erase {m}, serial {serial} ({size_text(p.target.bytes)}, /dev/{p.target.name}), and install PAX?\n" + notice
+    "Erase {m}, serial {serial} ({size_text(p.target.bytes)}, /dev/{p.target.name}), and install PAX?\n" +
+        notice
 }
 
 fn answer(mut lg: Log, prompt: str) -> str ! {cancelled, io} {
@@ -58,7 +68,10 @@ fn ask_hostname(mut lg: Log) -> str ! {cancelled, io} {
         let name = read_answer(mut lg, "System hostname [{DEFAULT_HOSTNAME}]: ", false)?
         if name.len == 0 { return DEFAULT_HOSTNAME }
         if valid_hostname(name) { return name }
-        say(mut lg, "Use 1-64 ASCII letters, digits, hyphens or dots; each label starts and ends with a letter or digit.")
+        say(
+            mut lg,
+            "Use 1-64 ASCII letters, digits, hyphens or dots; each label starts and ends with a letter or digit.",
+        )
     }
 }
 
@@ -106,13 +119,21 @@ fn guided_choices(mut lg: Log, profile: str) -> InstallChoices ! {cancelled, io}
     loop {
         user = answer(mut lg, "New user name (uid/gid 1000; q cancels): ")?
         if valid_name(user) { break }
-        say(mut lg, "Use 1-32 lowercase letters, digits, _ or -; start with a letter or _. Not root.")
+        say(
+            mut lg,
+            "Use 1-32 lowercase letters, digits, _ or -; start with a letter or _. Not root.",
+        )
     }
     let hostname = ask_hostname(mut lg)?
     loop {
         let s = answer(mut lg, "Install the lair, the wolf games? y/n (no default): ")?
         if s == "y" || s == "n" {
-            return InstallChoices { user: user, hostname: hostname, games: s == "y", profile: profile }
+            return InstallChoices {
+                user: user,
+                hostname: hostname,
+                games: s == "y",
+                profile: profile,
+            }
         }
         say(mut lg, "An explicit y or n is required.")
     }
@@ -147,7 +168,9 @@ fn guided_plan(mut lg: Log, disks: List[Disk], seed: str, requested: str) -> Pla
         if d.target.name == t.name {
             model = d.model
             serial = d.serial
-            if d.layout != "no partitions" { say(mut lg, "This install erases /dev/{t.name}'s {d.layout}.") }
+            if d.layout != "no partitions" {
+                say(mut lg, "This install erases /dev/{t.name}'s {d.layout}.")
+            }
         }
     }
     install_limits(mut lg, p.profile)
@@ -177,7 +200,10 @@ fn guided_passwords(mut lg: Log, user: str, source: str, work: str) -> str ! {ca
     for who in ["root", user] {
         var yes = false
         loop {
-            let s = answer(mut lg, "Set a password for {who} now? y/n (n leaves {who} locked; no default): ")?
+            let s = answer(
+                mut lg,
+                "Set a password for {who} now? y/n (n leaves {who} locked; no default): ",
+            )?
             if s == "y" { yes = true; break }
             if s == "n" { break }
             say(mut lg, "An explicit y or n is required.")
@@ -195,7 +221,10 @@ fn guided_passwords(mut lg: Log, user: str, source: str, work: str) -> str ! {ca
         if status == 0 {
             say(mut lg, "{who}'s password is set (the install log never holds it).")
         } else {
-            say(mut lg, "{who} is locked: passwd exited {status}; set a password later with passwd.")
+            say(
+                mut lg,
+                "{who} is locked: passwd exited {status}; set a password later with passwd.",
+            )
         }
     }
     let text = fs_read_text("{dir}/etc/shadow") else |_| { return io }
