@@ -92,8 +92,8 @@ The cases:
                        write EROFS, and the file ends as that commit left it. Linux keeps more blocks back than this volume has, so PAX alone writes them.
                        `stops-*`: a kernel of the rows' own (flush-cut-row stops) stops its journal at the 40th new block of a
                        boot: the first, the 16th or the last of a call's 32. A file never ends past its data. Wanted: the call
-                       says how far it came, fsync EIO, a later write EROFS, the kernel that its journal has stopped, and no cut has
-                       anything of the call.
+                       says how far it came, a program that reads the file then finds it ends there, fsync EIO, a later write EROFS, the
+                       kernel says that its journal has stopped, and no cut has anything of the call (`new` is what the sync before had taken).
                        A size the file has on the disk must have its data there: each cut the old file, the new
                        one, or (`short`) whole blocks of the new one up to its size, which only grows. Never a zero, never OTHERS.
 
@@ -127,6 +127,9 @@ LISTS = False  # whether this kernel puts a file on the orphan list
 PIECES_N, SPREAD_GROUPS, BUSY_GROUPS, BUSY_FILL = 256, 160, 8, 119
 PAIR_N, SOON_N, SOON_FILL = 90, 12, 115
 GAPS, GAP = 12, 16
+# what a volume whose journal has stopped answers. Its unmount fails and it stays mounted, read-only, until the machine ends (tests/mpx6-journal's
+# rows hold the same); after that a replay finds it as the last commit left it
+STOPPED = {"fsync /mnt/f": (5, None), "wrun /mnt/f 0 1 1": (30, None), "umount /mnt": (5, None)}
 STOPS = 40  # the new block of a boot at which the kernel of the rows run-stops-* stops its journal
 
 
@@ -179,13 +182,13 @@ def cases():
     out["run-gaps-copy"] = dict(out["run-gaps"], plan=[f"fillrun /mnt/many {BUSY_FILL}", f"crun /mnt/s /mnt/f {PLAIN_N} 160", "sync"])
     stop = r"^journal: vda: aborted after an I/O or resource failure; writes refused$"
     out["run-gaps-refused"] = dict(out["run-gaps"], refuse=PLAIN_N + 130, ends="short", says=stop,
-                                   plan=out["run-gaps"]["plan"] + ["fsync /mnt/f", "wrun /mnt/f 0 1 1"],
-                                   answers={"fsync /mnt/f": (5, None), "wrun /mnt/f 0 1 1": (30, 0)})
+                                   plan=out["run-gaps"]["plan"] + ["file /mnt/f", "fsync /mnt/f", "wrun /mnt/f 0 1 1"], live=PLAIN_N + 160, answers=STOPPED)
     for which, before in (("first", STOPS - 1), ("middle", STOPS - 16), ("last", STOPS - 32)):
         n = PLAIN_N + before
         out[f"run-stops-{which}"] = dict(kind="run", fs="ext4", base="reuse-ext4", blocks=PLAIN_N, to=n, writers=("stops",), says=stop,
-                                         plan=[f"wrun /mnt/f {PLAIN_N} {before} {before}", "sync", f"wrun /mnt/f {n} 32 32", "fsync /mnt/f", "wrun /mnt/f 0 1 1"],
-                                         answers={f"wrun /mnt/f {n} 32 32": (5, STOPS - 1 - before), "fsync /mnt/f": (5, None), "wrun /mnt/f 0 1 1": (30, 0)})
+                                         plan=[f"wrun /mnt/f {PLAIN_N} {before} {before}", "sync", f"wrun /mnt/f {n} 32 32", "file /mnt/f", "fsync /mnt/f", "wrun /mnt/f 0 1 1"],
+                                         live=PLAIN_N + STOPS - 1, answers=STOPPED | {f"wrun /mnt/f {n} 32 32": (5, STOPS - 1 - before)},
+                                         means=f"new: {n} blocks, what the sync before the call had taken, and nothing of the call")
     out["run-two" + THROUGH] = dict(out["run-two"], through=True)
     out["unlink-wide"] = dict(kind="gone", fs="ext4", base="wide-ext4", blocks=WIDE_N, path="/mnt/f",
                               plan=["unlink /mnt/f"])
@@ -959,6 +962,10 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
     calls = wrote(case, ops)
     if "says" in case and not re.search(case["says"], text.replace("\r", ""), re.M):
         calls.append("the kernel does not say that its journal has stopped")
+    if "live" in case:  # what a program reads while the volume is still mounted
+        got, want = ops.get("file /mnt/f", {}), hashlib.sha256(content(case["live"])).hexdigest()
+        if got.get("sha256") != want:
+            calls.append(f"read before the end the file has {got.get('bytes', 'no')} bytes, not the {case['live'] * BS} that were written, or others")
     if "refuse" in case and not held.refused:
         calls.append("the disk was never asked for the block it refuses")
     (logs / f"{cname}-{writer}.write.txt").write_text(text)
@@ -1030,7 +1037,7 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
         short = writer != "linux" and (grows or (case["steps"] and not LISTS))
         ok, control, said = judge(calls, cuts, cname in tails, short, grows, case.get("ends", "new"))
         control |= grows and judge(calls, cuts, short=True, grows=True)[0]
-        said += f" ended={ended[r]}"
+        said += f" ended={ended[r]}" + (f" ({case['means']})" if "means" in case else "")
         if case.get("between") and writer != "linux" and not any(c[0] == "short" for c in cuts):
             ok, said = False, said + " no cut shows a commit between two runs with the right data"
         if uses_list and r == "pax":
