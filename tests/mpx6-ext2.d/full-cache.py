@@ -32,7 +32,7 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 judged, unless the call itself fails.
                 `CF before` and `CF after` are the kernel's own counts of its waits for the disk (/proc/pax-io), right around OP:
                 they tell a wait for the disk from work done under the lock.
-                fsync, msync and sync go through the pages 32 at a time and let the others in between: wanted, no answer later than
+                fsync, msync and sync go through the pages 16 at a time and let the others in between: wanted, no answer later than
                 SYNC_MS, on a volume written back and on one written through. CF-hold-sync-late: written through to a disk of
                 8 MiB/s, where the writes pile up faster than the disk takes them.
                 CF-hold-msync-wide: the 24 MiB lie at the start of a mapping of 512, all of it synced: what a turn costs must
