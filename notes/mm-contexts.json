@@ -201,7 +201,7 @@
     "boundary": "Checked access to one record under the caller's word; every check comes before the one effect, and RELEASE's give-back nests its own take of the same word.",
     "class": "b",
     "path": "kernel/files/files.lu",
-    "sha256": "6c7b7d126c7dd899b3a05d4b08ada3447b21a099b8dc6fdae371fd4f47cc14cd"
+    "sha256": "4908b902a45e83853f390d3604b0ff1715e5032898acfaf3de175d9c61452425"
   },
   "files.event_read": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -483,7 +483,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "cb4c1faf4c7b3f8fee9f8eee623119254f9bd067f23601f48a80756b58a9c108"
+    "sha256": "13583c891f4de760d86685cb870eab42eb1bb7a7867420a1d11f3530c6f233a1"
   },
   "makeroom.callers": {
     "boundary": "One read of the caller's own count, under its mm word, at the end of a failed call.",
@@ -1203,7 +1203,7 @@
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "c696100b0c1a33a81c913e8b63cddfcb3155a03ecf446180feb03ac7c5975ba8"
+    "sha256": "87d34e34f5639f1631b83880e37a6b430a73e5045c30bd1e5f690f0897c86641"
   },
   "user.file_io_nr": {
     "boundary": "Pure regular-file syscall selector. Only read/write/pread/pwrite/writev are admitted; other kinds keep their existing locking and scheduler protocol.",
@@ -1263,7 +1263,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "d5e003c7e8e6ca85236145b6b2217b2ead6cba2937576fe098f0b83b7a49bc48"
+    "sha256": "7b1605cec7193863ac63380526388effd15dd62b18354c790b0b9614c1e3c470"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1299,7 +1299,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "5191f2eb8f2f8bf8cfd4a8284630a1793580f331382f230b7b62915d219400d6"
+    "sha256": "47e312851549a4f75d6192095d53211b86786e628fed83e7e14bb73933e82df4"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1323,7 +1323,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "b8a9ea11cee5759cb6634e6f99741ed082b8d460ee6618f84ad68251f4599768"
+    "sha256": "17b7921bc7b7e640e0e7083c2e1f649be18e94254735ed2d308e9ffa4ee9353c"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1353,7 +1353,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "60e9722e54c0fb90a701916c828fe0346e8aaacf3618b25cfa9d76862933ace9"
+    "sha256": "9f021e0f689d8f65ef0ef5798123136fc6f1f3a6ac2fa45777aced5b059e69b1"
   },
   "uts_io.set_user": {
     "boundary": "Take the caller\u2019s mm word under the kernel lock before the counted input check and keep it through replacement; no unlocked retry.",
