@@ -7349,8 +7349,12 @@ fn orphans_check(v: u64, dev: u64) -> u64 {
 
 /// The orphan list of volume `v`, mounted read-write, ended: from its head, an inode with links cut to its size, one
 /// without freed whole, each off the list in the transaction that finishes it. A power cut in between leaves a
-/// shorter list. 0, or -errno with the rest of the list kept.
+/// shorter list. 0, or -errno with the rest of the list kept. A mount before the clock is told (`now` 0: a staged
+/// upgrade's first) gives the freed the volume's last write time: a deletion time of 0 is damage to `e2fsck`.
 fn orphans_end(v: u64, now: u64) -> u64 {
+    let s = sb(v)
+    let wrote = if s == 0 { 0 } else { r32(s + SB_WTIME) }
+    let t = if now != 0 { now } else if wrote != 0 { wrote } else { 1 }
     var cut: u64 = 0
     var gone: u64 = 0
     while true {
@@ -7363,7 +7367,7 @@ fn orphans_end(v: u64, now: u64) -> u64 {
             return neg(EIO)
         }
         if r16(a + I_LINKS) == 0 {
-            ifree(v, ino, now)
+            ifree(v, ino, t)
             gone += 1
         } else {
             let r = cut_to(v, ino, size(v, ino), now * NS, false)
