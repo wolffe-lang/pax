@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""pieces.py: the FP rows: what a copy costs when the volume's free space lies in pieces.
+
+    pieces.py run REPO WORK [ROW...]   every row, or those named; exit 1 when a row fails, 2 when a tool or a guest did not run
+    pieces.py selftest                 the judge on lines made up here, each planted fault seen
+
+Each row is one boot of tests/mpx6-ext2.d/pieces.c on an ext4 volume whose free space is cut into pieces of P blocks, one used
+block between two, and no longer run anywhere (`in_pieces`; dumpe2fs is asked). The disk has no limit.
+
+  FP-cost-P-V        4 MiB into pieces of 1, 8 and 64 blocks, on a volume of V MiB (384, and 768: twice the bitmaps). Wanted:
+                     the copy whole and equal, e2fsck -fn clean, at most PER_BLOCK lookups in the block cache for each block
+                     copied and PER_GROUP for each group, and all of it within LIMIT_S seconds. The first is the point: what
+                     a block costs must not grow with the volume. The second is a wide margin, for a copy that hangs.
+  FP-time-P-M        M MiB (22 and 55): the same, without the bound on lookups or time. MEASURED: the times beside Linux's (the
+                     rows that end in -linux), and how long another process waited for its getppid.
+"""
+import importlib.util
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+D = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("full_cache", D / "full-cache.py")
+cf = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cf)
+PER_BLOCK, PER_GROUP, LIMIT_S, GUEST_S = 200, 8, 30, 420
+PIECES = (1, 8, 64)
+# name, who, the piece, the volume's MiB, the file's MiB
+ROWS = [(f"FP-cost-{p}-{v}", "pax", p, v, 4) for v in (384, 768) for p in PIECES]
+ROWS += [(f"FP-time-{p}-{m}{t}", w, p, 384, m) for m in (22, 55) for p in PIECES for w, t in (("pax", ""), ("linux", "-linux"))]
+
+
+def free_runs(out, image):
+    """The lengths of the runs of free blocks dumpe2fs lists, group by group."""
+    runs = []
+    for m in re.finditer(r"^\s+Free blocks: (.*)$", cf.tool(out, "dumpe2fs", image)[1], re.M):
+        for part in filter(None, m[1].replace(" ", "").split(",")):
+            lo, _, hi = part.partition("-")
+            runs.append(int(hi or lo) - int(lo) + 1)
+    return runs
+
+
+def in_pieces(out, image, piece):
+    """The free space cut into pieces of `piece` blocks: a file over all of it but 100 blocks, holes punched in it."""
+    n = sum(free_runs(out, image)) - 100
+    pad = out / "pad"
+    with pad.open("wb") as f:
+        for k in range(0, n, 256):
+            f.write(b"\x5a" * (min(256, n - k) * 4096))
+    cf.tool(out, "debugfs", "-w", "-R", f"write {pad} pad", image)
+    pad.unlink()
+    cmds = out / "punch"
+    cmds.write_text("".join(f"punch pad {k} {k + piece - 1}\n" for k in range(0, n - piece, piece + 1)))
+    cf.tool(out, "debugfs", "-w", "-f", cmds, image)
+    cf.tool(out, "e2fsck", "-fn", image)
+    runs = free_runs(out, image)
+    if max(runs) >= 128 or sum(r for r in runs if r <= piece) * 10 < sum(runs) * 9:
+        raise cf.ToolError(f"free space not in pieces of {piece}: the longest run {max(runs)}, {sum(runs)} blocks in {len(runs)} runs")
+    return sum(runs), len(runs)
+
+
+def boot(repo, work, out, who, image):
+    """One guest, ended by us when it says so or after GUEST_S seconds; what it said."""
+    out.mkdir()
+    serial, cpio = out / "serial", out / "fp.cpio"
+    (out / "run").write_text("/bin/pieces ext4\n")
+    cf.tool(out, repo / "tools/mkinitramfs", cpio, "/mnt/:755", "/dev/:755", f"/bin/pieces={work / 'pieces'}:755", f"/etc/pax-run={out / 'run'}:644")
+    drive = ["-drive", f"file={image},if=none,id=d0,format=raw,cache=writeback", "-device", "virtio-blk-pci,drive=d0,write-cache=on"]
+    if who == "pax":
+        iso = out / "fp.iso"
+        cf.tool(out, repo / "tools/mkimage", "--conf", repo / "boot/limine-initramfs.conf", "--add", cpio, "initramfs.cpio", work / "kernel.elf", iso)
+        argv = [repo / "tools/qemu-run", "--serial", serial, "--timeout", str(GUEST_S + 30), iso, "--", "-m", "1G", "-smp", "4", *drive]
+        ended = r"^PANIC|^halt$"  # the kernel's own counts come after the program's end
+    else:
+        kernel = os.environ.get("PAX_LINUX_KERNEL", "")
+        if not os.access(kernel, os.R_OK):
+            raise cf.ToolError("PAX_LINUX_KERNEL names no readable kernel")
+        acc = ["-accel", "kvm", "-cpu", "host"] if os.access("/dev/kvm", os.W_OK) else ["-accel", "tcg", "-cpu", "max"]
+        argv = ["qemu-system-x86_64", "-machine", "q35", *acc, "-m", "1G", "-smp", "4", "-display", "none", "-monitor", "none", "-serial",
+                f"file:{serial}", "-no-reboot", "-nic", "none", "-kernel", kernel, "-initrd", cpio, "-append",
+                "console=ttyS0 quiet loglevel=4 panic=-1 rdinit=/bin/pieces -- ext4", *drive]
+        ended = r"^FP end$"
+
+    def said():
+        return serial.read_text(errors="replace").replace("\r", "") if serial.exists() else ""
+    with (out / "qemu.log").open("wb") as log:
+        q = subprocess.Popen([*map(str, argv)], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        end = time.monotonic() + GUEST_S
+        while q.poll() is None and time.monotonic() < end and not re.search(ended, said(), re.M):
+            time.sleep(0.05)
+        if q.poll() is None:
+            q.terminate()  # our own QEMU, or our runner, which ends its one QEMU on TERM
+            q.wait(timeout=30)
+    text = said()
+    if "FP " not in text:
+        raise cf.ToolError(f"{out.parent.name}: the program never ran: {text[-600:]} {(out / 'qemu.log').read_text(errors='replace')[-300:]}")
+    return text
+
+
+def judge(text, blocks, fsck, groups):
+    """What is wrong with a copy; `groups` 0 when its cost is not asked."""
+    m = re.search(r"^FP copied errno=(\d+) bytes=(\d+) of=(\d+) calls=\d+ fsync=(\d+) copy-ms=(\d+) fsync-ms=(\d+) ", text, re.M)
+    if not m:
+        at = re.findall(r"^FP at (\d+) s: (\d+) bytes$", text, re.M)
+        return [f"the copy never ended: {at[-1][1]} of {blocks * 4096} bytes after {at[-1][0]} s" if at else "the copy never ended"]
+    out = []
+    if m[1] != "0" or m[4] != "0":
+        out.append(f"errno {m[1]} after {m[2]} of {m[3]} bytes, fsync {m[4]}")
+    elif m[2] != m[3] or int(m[3]) != blocks * 4096:
+        out.append(f"{m[2]} of {m[3]} bytes copied")
+    if not re.search(r"^FP compare equal$", text, re.M):
+        out.append("the copy is not equal")
+    if not re.search(r"^FP umount errno=0$", text, re.M):
+        out.append("no clean end")
+    if fsck:
+        out.append(f"e2fsck -fn exit {fsck}")
+    if groups:
+        n, most = lookups(text), blocks * PER_BLOCK + groups * PER_GROUP
+        if n is None:
+            out.append("no count of lookups")
+        elif n > most:
+            out.append(f"{n} lookups in the cache for {blocks} blocks (at most {most})")
+        if int(m[5]) + int(m[6]) > LIMIT_S * 1000:
+            out.append(f"{int(m[5]) + int(m[6])} ms (at most {LIMIT_S} s)")
+    return out
+
+
+def lookups(text):
+    c = [re.search(rf"^FP cache {w} io-cache.*?\bhits (\d+) misses (\d+)", text, re.M) for w in ("before", "after")]
+    return int(c[1][1]) + int(c[1][2]) - int(c[0][1]) - int(c[0][2]) if all(c) else None
+
+
+def run_row(repo, work, name, who, piece, mib, size):
+    out = work / "fp" / name
+    shutil.rmtree(out, ignore_errors=True)
+    (out / "tree").mkdir(parents=True)
+    (out / "tree/src").write_bytes(cf.source(size << 20))
+    image = out / "disk.img"
+    cf.tool(out, "mke2fs", "-q", "-F", "-t", "ext4", "-b", 4096, "-I", 256, "-O", cf.PROFILE, "-J", "size=16", "-E",
+            "lazy_itable_init=0,lazy_journal_init=0", "-d", out / "tree", image, f"{mib}M")
+    free, runs = in_pieces(out, image, piece)
+    text = boot(repo, work, out / "guest", who, image)
+    (work / "results" / f"{name}.serial.txt").write_text(text)
+    cf.tool(out, "e2fsck", "-fy", "-E", "journal_only", image, ok=None)  # a guest we had to end left a journal to replay
+    rc, fsck = cf.tool(out, "e2fsck", "-fn", image, ok=None)
+    (work / "results" / f"{name}.e2fsck.txt").write_text(fsck)
+    stat = cf.tool(out, "debugfs", "-R", "stat /out", image)[1]
+    (work / "results" / f"{name}.stat.txt").write_text(stat)
+    parts = len(re.findall(r"(?<!ETB)\(\d+(?:-\d+)?\):", stat.split("EXTENTS:")[-1]))
+    cost = name.startswith("FP-cost")
+    why = judge(text, size * 256, rc, (mib + 127) // 128 if cost else 0)
+    said = re.search(r"^FP copied (.*)$", text, re.M)
+    commits = re.search(r"^journal: vda: (\d+) commits", text, re.M)
+    disk = re.search(r"^block: vda: .*?, (\d+) writes .*?, (\d+) flushes", text, re.M)
+    print(f"NOTE {name} {free} blocks free in {runs} pieces; {said[1] if said else 'no end'}; lookups={lookups(text)} pieces-of-the-copy={parts} "
+          f"commits={commits[1] if commits else '-'} writes={disk[1] if disk else '-'} flushes={disk[2] if disk else '-'}", flush=True)
+    word = "FAIL" if why else "CONTROL" if who == "linux" else "PASS" if cost else "MEASURED"
+    print(f"{word} {name}: {'; '.join(why) or 'whole, equal and clean'}", flush=True)
+    shutil.rmtree(out)
+    return not why
+
+
+def run(repo, work, named):
+    pick = [r for r in ROWS if not named or r[0] in named]
+    if named and len(pick) != len(named):
+        raise cf.ToolError(f"no such row among {named}")
+    repo, work = Path(repo).resolve(), Path(work).resolve()
+    (work / "results").mkdir(exist_ok=True)
+    ok, broken = True, 0
+    for row in pick:
+        try:
+            ok &= run_row(repo, work, *row)
+        except cf.ToolError as e:
+            broken += 1
+            print(f"FP-ERROR {row[0]}: {e}", flush=True)
+    print(f"FP-COMPLETE rows={len(pick)} broken={broken}", flush=True)
+    return 2 if broken else 0 if ok else 1
+
+
+def selftest():
+    good = ("FP cache before io-cache hits 100 misses 5 ready 0\nFP cache after io-cache hits 90100 misses 9 ready 0\n"
+            "FP copied errno=0 bytes=4194304 of=4194304 calls=1 fsync=0 copy-ms=900 fsync-ms=20 asked=9 late=0 longest-ms=1.0\n"
+            "FP compare equal\nFP umount errno=0\nFP end\n")
+    assert judge(good, 1024, 0, 3) == [] and lookups(good) == 90004
+    for old, new in (("errno=0 bytes=4", "errno=5 bytes=4"), ("fsync=0", "fsync=5"), ("bytes=4194304", "bytes=4096"),
+                     ("compare equal", "compare DIFFERENT"), ("umount errno=0", "umount errno=16"), ("hits 90100", "hits 107090100"),
+                     ("cache after", "cache afte"), ("copy-ms=900", "copy-ms=30000"), ("FP copied", "FP at 3 s: 4096 bytes\nFP copie")):
+        assert old in good and len(judge(good.replace(old, new), 1024, 0, 3)) == 1, old
+    assert len(judge(good, 1024, 4, 3)) == 1 and judge(good.replace("hits 90100", "hits 107090100"), 1024, 0, 0) == []
+    assert len(ROWS) == 18 and len({r[0] for r in ROWS}) == 18
+    print("PASS FP-selftest: the judge, and eighteen rows")
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:] == ["selftest"]:
+            selftest()
+        elif len(sys.argv) >= 4 and sys.argv[1] == "run":
+            sys.exit(run(sys.argv[2], sys.argv[3], sys.argv[4:]))
+        else:
+            sys.exit(__doc__)
+    except cf.ToolError as e:
+        print(f"FP-ERROR {e}", flush=True)
+        sys.exit(2)
