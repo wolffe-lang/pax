@@ -3107,7 +3107,9 @@ pub const CP_IN: u64 = 1
 pub const CP_OUT: u64 = 2
 pub const CP_FILES: u64 = 3
 pub const CP_ALL: u64 = 4
-const CP_WORDS: u64 = 5
+/// Its waits off the lock are used up: the next page is copied with its waits under it, and then it waits apart again.
+pub const CP_SPENT: u64 = 5
+const CP_WORDS: u64 = 6
 /// Twice the most blocks a lookup has: the descriptor, the inode and five levels of an extent tree.
 const LOOKUPS_MOST: u64 = 14
 /// pax#970: a P1 read's lookup lacks block `blk` of device `d` (a group's descriptor, an inode's, the map's): queued to
@@ -3275,7 +3277,8 @@ pub fn p1_off() {
 }
 
 /// The call waits off the kernel lock again: a copy between files after a stretch of its source that could not be waited
-/// for so (kernel/tree's `copy_ready`). Never for a call whose rounds are spent: that one did not ask.
+/// for so (kernel/tree's `copy_ready`), or after the one page that a spent budget lets it copy so (CP_SPENT). Never after
+/// `gap` was refused: such a call has no clean point to wait at.
 pub fn p1_on() {
     scratch.put_word(scratch.IO_P1, 1)
 }
@@ -3499,6 +3502,22 @@ fn chains_waiting() -> bool {
 }
 
 /// pax#957: the chain entries not finished, every disk's (`budget_out_at`).
+/// The writes and reads that stand before what a call asks for now: queued, or in a disk's chain.
+pub fn standing_before() -> u64 {
+    if base() == 0 { 0 } else { chains_owed() + st(S_AIOQ) }
+}
+
+/// How many requests the disks have ended since the boot.
+pub fn ended() -> u64 {
+    var n: u64 = 0
+    var k: u64 = 0
+    while base() != 0 && k < disks() {
+        n += dw(k * DPD, D_READS) + dw(k * DPD, D_WRITES) + dw(k * DPD, D_FLUSHES)
+        k += 1
+    }
+    n
+}
+
 fn chains_owed() -> u64 {
     var n: u64 = 0
     var k: u64 = 0

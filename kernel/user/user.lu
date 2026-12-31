@@ -2587,6 +2587,13 @@ fn serve(f: u64) -> u64 {
     block.p1_begin(p1)
     var r = dispatch(nr, a0, a1, a2, a3, a4, a5)
     var rounds: u64 = 0
+    // A copy's wait ends with every request of the disk, whoever asked for it, and hundreds can stand before its own (the
+    // flusher's, a block each): counted as other calls' waits they used up its rounds while the disk was at work, and the
+    // rest of the copy waited under the lock. So its rounds are those in which no request ended, and beside them it lets
+    // as many end as stood before it, and IO_ROUNDS more, for each step it makes.
+    var ends = if copies { block.ended() } else { 0 }
+    var passed: u64 = 0
+    var before = if copies { block.standing_before() } else { 0 }
     while p1 && r == block.AGAIN && scratch.word(scratch.IO_WAIT) != 0 {
         let disk = scratch.word(scratch.IO_WAIT) - 1
         scratch.put_word(scratch.IO_WAIT, 0)
@@ -2600,6 +2607,17 @@ fn serve(f: u64) -> u64 {
         if place != come {
             come = place
             rounds = 0
+            passed = 0
+            if copies { before = block.standing_before() }
+        }
+        if copies {
+            let now_ended = block.ended()
+            if now_ended != ends {
+                rounds = 0
+                passed += now_ended - ends
+                ends = now_ended
+                if passed > before + IO_ROUNDS { rounds = IO_ROUNDS }
+            }
         }
         if sched.ended_here() {
             break // ended in place meanwhile: `syscall` switches it off; this frame never resumes
@@ -2612,6 +2630,7 @@ fn serve(f: u64) -> u64 {
             // large-read hint for the final copy only on exhaustion.
             if !waited && (nr == SYS_READ || nr == SYS_PREAD64) { block.put_p1_word(3, 0) }
             scratch.put_word(scratch.IO_P1, 0) // the next run waits as before, under the lock
+            if copies && waited { block.put_copy_word(block.CP_SPENT, 1) } // for one page: `file_put`
         }
         r = dispatch(nr, a0, a1, a2, a3, a4, a5)
     }
