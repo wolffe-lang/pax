@@ -65,7 +65,6 @@
 //! any write. The record goes to both logs where the typed line would, and
 //! the run ends without asking to reboot (`pax-upgrade apply` decides).
 
-use std.str
 use std.x.crypto.sha2
 
 const TARGET_ROOT: str = "/mnt/target"
@@ -1227,7 +1226,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     // One note of the whole plan: a note a path grows what is pending as the paths squared.
     var planned = List[str]()
     for a in p.acts { (mut planned).push("{a.op} {a.path}") }
-    if planned.len != 0 { note(mut lg, str.join("\n", planned)) }
+    if planned.len != 0 { note(mut lg, joined("\n", planned)) }
     flush_log(mut lg)
     let empty = p.acts.len == 0 && p.texts.len == 0 && p.esp.len == 0 && shadow_new.len == 0
     if empty && !resuming && same_image(old, new) {
