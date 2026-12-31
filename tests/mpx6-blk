@@ -138,7 +138,7 @@ device_lines() { # label
     n=$(count_of '^blk: virtio-blk 1af4:(1001|1042) at [0-9a-f]{2}:[0-9a-f]{2}\.[0-7], bar[0-9] 0x[0-9a-f]{16}, 1\.x interface, polled$')
     b=$((SECTORS * 512))
     if [ "$n" = 1 ] && has 'blk: features offered 0x[0-9a-f]{16}, taken 0x[0-9a-f]{16} \(VERSION_1, FLUSH(, RO)?(, BLK_SIZE)?(, SEG_MAX)?(, GEOMETRY)?\)' \
-        && has "blk: request queue 0: 64 entries, 16 slots; capacity $SECTORS sectors \\($b bytes\\), block size [0-9]+, seg_max [0-9]+, 3 frames held"; then
+        && has "blk: request queue 0: 128 entries, 16 slots; capacity $SECTORS sectors \\($b bytes\\), block size [0-9]+, seg_max [0-9]+, at most [2-9][0-9] a request, 3 frames held"; then
         say "PASS K1 $1: one virtio-blk device, VERSION_1 and FLUSH taken, capacity $SECTORS sectors ($b bytes, the image's)"
     else
         bad "K1 $1: the device lines (devices $n; want capacity $SECTORS sectors)"
