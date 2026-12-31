@@ -191,6 +191,30 @@ fn print_forecast(
         epoch,
     )?
     let data = room(needed, inodes, root_profile).blocks - at_needed.free
+    // The search takes fitting for monotonic, and it is not: a smaller size
+    // may fit below a dip. Any such is within two dips of the one found.
+    var lower = needed - 2 * room(needed, inodes, root_profile).slack * 4096
+    if lower < SMALLEST { lower = SMALLEST }
+    while lower < needed {
+        let r = room(lower, inodes, root_profile)
+        if r.blocks >= data - 8 &&
+            r.inodes >= used_inodes &&
+            try_size(
+                nodes,
+                known,
+                lower,
+                inodes,
+                root_profile,
+                extents,
+                journal,
+                seed,
+                epoch,
+            )?.fits {
+            needed = lower
+            break
+        }
+        lower += 4096
+    }
     var sure = sure_size(needed, data, used_inodes, inodes, root_profile, EXT2_MAX)
     while !try_size(nodes, known, sure, inodes, root_profile, extents, journal, seed, epoch)?.fits {
         sure += 4096
