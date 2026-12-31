@@ -100,7 +100,7 @@ fn room(bytes: int, requested: int, root_profile: bool) -> Room {
 
 /// Fit flips back as a size grows: a few more blocks can cost more in inode
 /// tables than they give. From the smallest size found, the size from which
-/// every larger one fits.
+/// every larger one the formatter accepts fits.
 fn sure_size(
     needed: int,
     data: int,
@@ -113,7 +113,10 @@ fn sure_size(
     var bytes = needed
     while bytes < end {
         let r = room(bytes, inodes, root_profile)
-        if r.blocks < data || r.inodes < used_inodes {
+        if r.blocks < 0 {
+            // A size the formatter refuses (a last group too short for its
+            // own blocks) is not one a plan asks for.
+        } else if r.blocks < data || r.inodes < used_inodes {
             last_short = bytes
         } else if r.blocks >= data + r.slack && (inodes > 0 || bytes / 32768 >= used_inodes) {
             break
@@ -137,84 +140,46 @@ fn print_forecast(
     var used_inodes = 10
     for n in nodes { if n.ino > used_inodes { used_inodes = n.ino } }
     let here = try_size(nodes, known, bytes, inodes, root_profile, extents, journal, seed, epoch)?
-    // The smallest size, in the lowest band of inode density that holds one.
+    // What the tree takes: the allocation at a size with room to spare.
+    var probe = 1073741824
+    var spare = try_size(nodes, known, probe, inodes, root_profile, extents, journal, seed, epoch)?
+    while !spare.fits {
+        if probe >= EXT2_MAX / 4 { return full }
+        probe *= 4
+        spare = try_size(nodes, known, probe, inodes, root_profile, extents, journal, seed, epoch)?
+    }
+    let data = room(probe, inodes, root_profile).blocks - spare.free
+    // The smallest size, searched upward: fitting is not monotonic, so no
+    // bisection. The layout alone says how far a size is from holding the
+    // data; a jump stops at each change of inode density.
     var needed = 0
-    var low = SMALLEST / 4096
-    for bound in [536870912 / 4096, 4398046511104 / 4096, EXT2_MAX / 4096 + 1] {
-        var high = bound - 1
-        if try_size(
-            nodes,
-            known,
-            high * 4096,
-            inodes,
-            root_profile,
-            extents,
-            journal,
-            seed,
-            epoch,
-        )?.fits {
-            var at = low
-            while at < high {
-                let middle = at + (high - at) / 2
-                if try_size(
-                    nodes,
-                    known,
-                    middle * 4096,
-                    inodes,
-                    root_profile,
-                    extents,
-                    journal,
-                    seed,
-                    epoch,
-                )?.fits {
-                    high = middle
-                } else {
-                    at = middle + 1
-                }
-            }
-            needed = high * 4096
-            break
+    var at = data * 4096
+    if at < SMALLEST { at = SMALLEST }
+    while at <= EXT2_MAX {
+        let r = room(at, inodes, root_profile)
+        if r.blocks < 0 {
+            at += 4096
+            continue
         }
-        low = bound
+        if r.blocks >= data - 8 && r.inodes >= used_inodes {
+            if try_size(nodes, known, at, inodes, root_profile, extents, journal, seed, epoch)?.fits {
+                needed = at
+                break
+            }
+            at += 4096
+            continue
+        }
+        var jump = data - r.blocks - r.slack
+        if inodes == 0 {
+            let short = used_inodes - r.inodes - 16 * r.slack
+            if short > jump { jump = short }
+        }
+        if jump < 1 { jump = 1 }
+        var next = at + jump * 4096
+        for bound in [536870912, 4398046511104] { if at < bound && next > bound { next = bound } }
+        at = next
     }
     if needed == 0 { return full }
-    // What the tree takes, from the allocation at the size found.
-    let at_needed = try_size(
-        nodes,
-        known,
-        needed,
-        inodes,
-        root_profile,
-        extents,
-        journal,
-        seed,
-        epoch,
-    )?
-    let data = room(needed, inodes, root_profile).blocks - at_needed.free
-    // The search takes fitting for monotonic, and it is not: a smaller size
-    // may fit below a dip. Any such is within two dips of the one found.
-    var lower = needed - 2 * room(needed, inodes, root_profile).slack * 4096
-    if lower < SMALLEST { lower = SMALLEST }
-    while lower < needed {
-        let r = room(lower, inodes, root_profile)
-        if r.blocks >= data - 8 &&
-            r.inodes >= used_inodes &&
-            try_size(
-                nodes,
-                known,
-                lower,
-                inodes,
-                root_profile,
-                extents,
-                journal,
-                seed,
-                epoch,
-            )?.fits {
-            needed = lower
-            break
-        }
-        lower += 4096
-    }
     var sure = sure_size(needed, data, used_inodes, inodes, root_profile, EXT2_MAX)
     while !try_size(nodes, known, sure, inodes, root_profile, extents, journal, seed, epoch)?.fits {
         sure += 4096
