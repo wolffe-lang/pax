@@ -1,0 +1,258 @@
+//! The superblock and the chunk map: from a logical address to its places on the device.
+//!
+//! No number from the disk is used as an address, a length or a count before it is checked, a good checksum or not: a
+//! checksum finds accidents, not intent.
+
+use diskio
+
+/// Where the superblock is, and its size.
+pub const SUPER: int = 65536
+
+const SUPER_BYTES: int = 4096
+
+const ARRAY: int = 0x32b // the first chunks, inside the superblock
+
+const ARRAY_ROOM: u64 = 2048
+
+const TOP: u64 = 0x8000000000000000 // no address or length reaches this
+
+const CHUNK_ITEM: u64 = 228
+
+const DATA: u64 = 1
+
+const SYSTEM: u64 = 2
+
+const METADATA: u64 = 4
+
+const DUP: u64 = 32
+
+/// Why a volume is not read, in the words shown.
+pub error Refusal = {Refused(str)}
+
+/// `length` bytes at logical `start`, at each of `places` on the device.
+pub struct Chunk {
+    start: u64,
+    length: u64,
+    kind: u64,
+    places: List[u64],
+}
+
+/// One tree: where its root is and what that root must say of itself.
+pub struct Tree {
+    name: str,
+    at: u64,
+    level: int,
+    owner: u64,
+    generation: u64,
+}
+
+/// An open volume. `notes` are lines for the reader of the output, never failures.
+pub struct Volume {
+    fd: int,
+    bytes: u64,
+    node: int,
+    id: List[byte],
+    crc: List[u64],
+    chunks: List[Chunk],
+    notes: List[str],
+}
+
+fn features(word: str, have: u64, known: u64, name: fn(int) -> str) -> () ! Refusal {
+    let more = have & !known
+    if more == 0 { return }
+    var bit: int = 0
+    while more >> bit as u64 & 1 == 0 { bit += 1 }
+    return Refused("unsupported feature: {word} bit {bit} ({name(bit)})")
+}
+
+fn incompat_name(bit: int) -> str {
+    match bit {
+        2 => "mixed_groups",
+        7 => "raid56",
+        10 => "metadata_uuid",
+        11 => "raid1c34",
+        12 => "zoned",
+        13 => "extent_tree_v2",
+        14 => "raid_stripe_tree",
+        _ => "unknown",
+    }
+}
+
+fn no_name(_bit: int) -> str { "unknown" }
+
+fn kind_name(kind: u64) -> str {
+    let names = [
+        "DATA",
+        "SYSTEM",
+        "METADATA",
+        "RAID0",
+        "RAID1",
+        "DUP",
+        "RAID10",
+        "RAID5",
+        "RAID6",
+        "RAID1C3",
+        "RAID1C4",
+    ]
+    var out = ""
+    for i in 0..names.len {
+        if kind >> i as u64 & 1 == 1 {
+            out = if out.len == 0 { names[i] } else { "{out}|{names[i]}" }
+        }
+    }
+    if out.len == 0 { "{kind}" } else { out }
+}
+
+/// Read the superblock of a source of `bytes` bytes and the whole chunk map. `older`: a pending log is passed over.
+/// Returns the volume and its root tree.
+pub fn open_volume(fd: int, bytes: int, older: bool) -> (Volume, Tree) ! Refusal {
+    if bytes < SUPER + SUPER_BYTES { return Refused("no btrfs superblock") }
+    let s = diskio.exact(fd, SUPER, SUPER_BYTES) else |_| {
+        return Refused("cannot be read at {SUPER}")
+    }
+    if le(s, 0x40, 8) != 0x4d5f53665248425f { return Refused("no btrfs superblock") } // "_BHRfS_M"
+    let sum = le(s, 0xc4, 2)
+    if sum != 0 { return Refused("checksum type {sum} is not supported") }
+    let bad = "damaged superblock at {SUPER}"
+    let table = crc_table()
+    if le(s, 0, 4) != crc32c(table, s, 32) || le(s, 0x30, 8) != SUPER as u64 { return Refused(bad) }
+    features("compat", le(s, 0xac, 8), 0, no_name)?
+    features("compat_ro", le(s, 0xb4, 8), 0xf, no_name)?
+    features("incompat", le(s, 0xbc, 8), 0x1037b, incompat_name)?
+    let devices = le(s, 0x88, 8)
+    if devices != 1 { return Refused("the volume spans {devices} devices; only one is supported") }
+    let sector = le(s, 0x90, 4)
+    if sector != 4096 { return Refused("sector size {sector} is not supported") }
+    let node = le(s, 0x94, 4)
+    if node < 4096 || node > 65536 || node & node - 1 != 0 { return Refused(bad) }
+    if le(s, 0x70, 8) > bytes as u64 { return Refused("the volume is longer than its device") }
+    if le(s, 0x60, 8) != 0 && !older {
+        return Refused(
+            "recent changes are in a log that is not replayed; mount it once on Linux, or use --nologreplay to read the older state",
+        )
+    }
+    var v = Volume {
+        fd: fd,
+        bytes: bytes as u64,
+        node: node as int,
+        id: s[0x20..0x30],
+        crc: table,
+        chunks: List[Chunk](),
+        notes: List[str](),
+    }
+    let device = le(s, 0xc9, 8)
+    first_chunks(mut v, s, device) else |_| { return Refused(bad) }
+    let tree = Tree {
+        name: "chunk tree",
+        at: le(s, 0x58, 8),
+        level: s[0xc7] as int,
+        owner: 3,
+        generation: le(s, 0xa4, 8),
+    }
+    let all = chunk_items(mut v, tree, device) else |e| match e {
+        Damaged(at) => { return Refused("damaged chunk tree at {at}") },
+    }
+    v.chunks = all
+    for c in v.chunks {
+        let what = c.kind & (DATA | SYSTEM | METADATA)
+        let one = what == DATA || what == SYSTEM || what == METADATA
+        if !one || c.kind & !(what | DUP) != 0 || c.kind == DATA | DUP {
+            return Refused("block groups of type {kind_name(c.kind)} are not supported")
+        }
+    }
+    let root = Tree {
+        name: "root tree",
+        at: le(s, 0x50, 8),
+        level: s[0xc6] as int,
+        owner: 1,
+        generation: le(s, 0x48, 8),
+    }
+    (v, root)
+}
+
+/// One chunk item, its every range inside the address space and the device.
+fn chunk(bytes: u64, start: u64, b: List[byte], from: int, size: int, device: u64) -> Chunk ! {
+    malformed,
+} {
+    if size < 80 { return malformed }
+    let count = le(b, from + 44, 2) as int
+    if count < 1 || count > 2 || size != 48 + 32 * count { return malformed }
+    let length = le(b, from, 8)
+    if start >= TOP ||
+        length == 0 ||
+        length >= TOP - start ||
+        start % 4096 != 0 ||
+        length % 4096 != 0 {
+        return malformed
+    }
+    var places = List[u64]()
+    for i in 0..count {
+        let at = le(b, from + 56 + 32 * i, 8)
+        if le(b, from + 48 + 32 * i, 8) != device || length > bytes || at > bytes - length {
+            return malformed
+        }
+        (mut places).push(at)
+    }
+    Chunk { start: start, length: length, kind: le(b, from + 24, 8), places: places }
+}
+
+/// The system chunks the superblock carries: enough to read the chunk tree.
+fn first_chunks(mut v: Volume, s: List[byte], device: u64) -> () ! {malformed} {
+    let size = le(s, 0xa0, 4)
+    if size == 0 || size > ARRAY_ROOM { return malformed }
+    let end = ARRAY + size as int
+    var p = ARRAY
+    while p < end {
+        if end - p < 97 || le(s, p, 8) != 256 || s[p + 8] as int as u64 != CHUNK_ITEM {
+            return malformed
+        }
+        let item = 48 + 32 * le(s, p + 61, 2) as int
+        if item > end - p - 17 { return malformed }
+        let c = chunk(v.bytes, le(s, p + 9, 8), s, p + 17, item, device)?
+        (mut v.chunks).push(c)
+        p += 17 + item
+    }
+}
+
+fn chunk_items(mut v: Volume, tree: Tree, device: u64) -> List[Chunk] ! {Damaged(u64)} {
+    var out = List[Chunk]()
+    var walk = start_walk(tree)
+    while true {
+        let leaf = next_leaf(mut v, mut walk, tree) else |e| match e {
+            Damaged(at) => { return Damaged(at) },
+            done => { break },
+        }
+        for i in 0..leaf.count {
+            let k = leaf_key(leaf, i)
+            if k.kind != CHUNK_ITEM { continue }
+            let (from, size) = leaf_data(leaf, i)
+            if k.id != 256 { return Damaged(leaf.at) }
+            let c = chunk(v.bytes, k.off, leaf.b, from, size, device) else |_| {
+                return Damaged(leaf.at)
+            }
+            if out.len > 0 {
+                let before = out[out.len - 1].start + out[out.len - 1].length
+                if c.start < before { return Damaged(leaf.at) }
+            }
+            (mut out).push(c)
+        }
+    }
+    out
+}
+
+/// Where the `n` bytes at logical `at` are, all inside one chunk.
+fn places(v: Volume, at: u64, n: int) -> List[u64] ! {nowhere} {
+    var lo = 0
+    var hi = v.chunks.len
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if v.chunks[mid].start <= at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return nowhere }
+    let i = lo - 1
+    let inside = at - v.chunks[i].start
+    if inside >= v.chunks[i].length || n as u64 > v.chunks[i].length - inside { return nowhere }
+    var out = List[u64]()
+    for p in v.chunks[i].places { (mut out).push(p + inside) }
+    out
+}
