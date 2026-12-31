@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # whole WORK [done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios] (PAX_OLD_LIMINE: an earlier Limine, for bios) (PAX_TODAY: a tree whose pax-install runs in place of this one's): the rows of an upgrade that is whole or not at all (whole.py). Needs /dev/kvm, qemu, xorriso,
-# e2fsprogs and root (the images' owners are set).
+# e2fsprogs and root (the images' owners are set). `ci` is the hosted job's: a few points of each kind.
 set -euo pipefail
 . "$(dirname "$0")/../../tools/lib.sh"
-[ $# = 1 ] || { [ $# = 2 ] && { case $2 in done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios|bios-only|bios-today|esp|many) true ;; *) false ;; esac; }; } ||
-    die 'usage: whole WORK [done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios|bios-only|bios-today|esp|many]'
+[ $# = 1 ] || { [ $# = 2 ] && { case $2 in done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios|bios-only|bios-today|esp|many|ci) true ;; *) false ;; esac; }; } ||
+    die 'usage: whole WORK [done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios|bios-only|bios-today|esp|many|ci]'
 need python3 mke2fs debugfs e2fsck qemu-system-x86_64 xorriso cc clang readelf strip
 mkdir -p "$1"
 if [ "${2:-}" = platforms ]; then
@@ -20,6 +20,24 @@ for mode in install finish whole-go whole-started; do "$PAX_ROOT/tools/mkinstall
 if [ -n "${PAX_TODAY:-}" ]; then
     "$PAX_TODAY/tools/mkinstall" "$work/today" install
     cp "$work/today/pax-install" "$work/bin/pax-install"
+fi
+if [ "${2:-}" = ci ]; then
+    # The planted control: one new file renamed into place before the decision, where the rows must see it.
+    rm -rf "$work/plant"
+    mkdir -p "$work/plant/tree"
+    cp -R "$PAX_ROOT/tools" "$PAX_ROOT/user" "$PAX_ROOT/kernel" "$work/plant/tree/"
+    python3 -I - "$work/plant/tree/user/install/upgrade.lu" <<'PLANT'
+import sys
+path, mark = sys.argv[1], '    // The decision: one entry of one directory of the EFI partition.\n'
+text = open(path).read()
+assert text.count(mark) == 1, 'upgrade.lu has no one place of the decision'
+plant = ('    fs_rename("{TARGET_ROOT}/zz/last.pax-tmp", "{TARGET_ROOT}/zz/last") else |_| {}\n'
+         '    fs_sync_dir("{TARGET_ROOT}/zz") else |_| {}\n')
+open(path, 'w').write(text.replace(mark, plant + mark))
+PLANT
+    "$work/plant/tree/tools/mkinstall" "$work/plant/out" install
+    cp "$work/plant/out/pax-install" "$work/bin/pax-install-plant"
+    strip "$work/bin/pax-install-plant"
 fi
 if [[ "${2:-}" = bios* ]]; then
     [ -x "${PAX_OLD_LIMINE:-}/limine" ] || die 'bios needs PAX_OLD_LIMINE, an earlier Limine built'
