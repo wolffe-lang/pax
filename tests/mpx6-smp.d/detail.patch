@@ -1,8 +1,8 @@
 diff --git a/boot/isr.S b/boot/isr.S
-index 06e365ecd..58ef006ec 100644
+index ef5a77c95..696216b98 100644
 --- a/boot/isr.S
 +++ b/boot/isr.S
-@@ -730,7 +730,7 @@ pax_tick_delivered:
+@@ -736,7 +736,7 @@ pax_journal_due:
          .p2align 6
          .globl pax_cpu0
  pax_cpu0:
@@ -12,7 +12,7 @@ index 06e365ecd..58ef006ec 100644
  pax_ap_boot:
          .zero 128
 diff --git a/boot/sched.S b/boot/sched.S
-index 8cf3bd2dc..b553c0666 100644
+index 4168f81e1..fef66ff2e 100644
 --- a/boot/sched.S
 +++ b/boot/sched.S
 @@ -269,6 +269,12 @@ pax_sched_locks:
@@ -29,10 +29,10 @@ index 8cf3bd2dc..b553c0666 100644
          .globl pax_sched_state
  pax_sched_state:
 diff --git a/kernel/files/files.lu b/kernel/files/files.lu
-index b0c0b6aec..911563875 100644
+index dbf27ce6d..544332159 100644
 --- a/kernel/files/files.lu
 +++ b/kernel/files/files.lu
-@@ -4234,6 +4234,14 @@ fn walk_k(a: u64, dirfd: u64, rl0: u64, empty_ok: bool, follow: u64) -> (u64, u6
+@@ -4689,6 +4689,14 @@ fn walk_k(a: u64, dirfd: u64, rl0: u64, empty_ok: bool, follow: u64) -> (u64, u6
  /// px43: `walk_k`, asking with the ids `who` (cred.FS; cred.REAL for the
  /// access family).
  fn walk_as(a: u64, who: u64, dirfd: u64, rl0: u64, empty_ok: bool, follow: u64) -> (u64, u64, u64, u64, bool) {
@@ -47,7 +47,7 @@ index b0c0b6aec..911563875 100644
      fdl_note(0, 0, false) // px50
      var rl = rl0
      if rl == 0 {
-@@ -5482,11 +5490,16 @@ fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
+@@ -5955,11 +5963,16 @@ fn file_read(pml4: u64, node: u64, off: u64, buf: u64, n: u64) -> u64 {
      // a copy after a wait, even if the descriptor or range looks the same.
      let disk = tree.on_volume(i) && block.p1()
      let warming = disk && block.p1_word(3) != 0
@@ -65,10 +65,10 @@ index b0c0b6aec..911563875 100644
  }
  
 diff --git a/kernel/interrupts/interrupts.lu b/kernel/interrupts/interrupts.lu
-index eef01622e..8a26dc220 100644
+index b4102ab14..5e1745479 100644
 --- a/kernel/interrupts/interrupts.lu
 +++ b/kernel/interrupts/interrupts.lu
-@@ -456,7 +456,7 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
+@@ -463,7 +463,7 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
      // for a system call, its number (%rax).
      // # Safety: the frame's address; its vector and %rax words, read before the take.
      let (hv, hn) = unsafe { (f[0].vector, f[0].rax) }
@@ -77,7 +77,7 @@ index eef01622e..8a26dc220 100644
      if fresh {
          sched.ambient_resume()
      }
-@@ -487,9 +487,11 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
+@@ -494,9 +494,11 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
      // # Safety: the frame `route` returned is this one or a saved frame
      // on a live thread's stack; what kernel/signal returns is one too.
      let h = unsafe { signal.on_return(g as u64) }
@@ -89,7 +89,7 @@ index eef01622e..8a26dc220 100644
      // # Safety: `r` is `h`, the frame kernel/signal returned.
      unsafe { r as *Frame }
  }
-@@ -580,9 +582,12 @@ fn route(f: *Frame) -> *Frame {
+@@ -589,9 +591,12 @@ fn route(f: *Frame) -> *Frame {
          return unsafe { sched.switched(f as u64) as *Frame }
      }
      if v == user.SYSCALL {
@@ -104,7 +104,7 @@ index eef01622e..8a26dc220 100644
      if v == console.com1_vector() || v == console.kbd_vector() {
          console.irq(v)
 diff --git a/kernel/klock/klock.lu b/kernel/klock/klock.lu
-index 0f0343938..04b3997cb 100644
+index 7c8dd972d..f270c30d4 100644
 --- a/kernel/klock/klock.lu
 +++ b/kernel/klock/klock.lu
 @@ -91,6 +91,17 @@
@@ -125,7 +125,7 @@ index 0f0343938..04b3997cb 100644
  //!
  //! Who calls what: `pax_interrupt` (kernel/interrupts) panics if a
  //! processor comes in from ring 3 already holding the lock (a hold
-@@ -186,6 +197,7 @@ use testwords
+@@ -196,6 +207,7 @@ use testwords
  use tlb
  
  extern "c" let pax_klock: *u64
@@ -133,7 +133,7 @@ index 0f0343938..04b3997cb 100644
  extern "c" fn pax_rdtsc() -> u64 // boot/fpu.S's RDTSC
  
  const OWNER: u64 = 0
-@@ -315,12 +327,18 @@ pub fn held_every() -> u64 {
+@@ -331,12 +343,18 @@ pub fn held_every() -> u64 {
      if n != 0 { n } else { HELD_EVERY }
  }
  
@@ -155,7 +155,7 @@ index 0f0343938..04b3997cb 100644
      let left = percpu.get(r, percpu.HELD_LEFT)
      if left != 0 {
          percpu.put(r, percpu.HELD_LEFT, left - 1)
-@@ -329,6 +347,7 @@ fn took(c: u64) {
+@@ -345,6 +363,7 @@ fn took(c: u64) {
      percpu.put(r, percpu.HELD_LEFT, held_every() - 1)
      percpu.put(r, percpu.HELD_TIMED, percpu.get(r, percpu.HELD_TIMED) + 1)
      percpu.put(r, percpu.HELD_ON, c + 1)
@@ -163,7 +163,7 @@ index 0f0343938..04b3997cb 100644
      // # Safety: boot/fpu.S's RDTSC.
      percpu.put(r, percpu.HELD_T0, unsafe { pax_rdtsc() })
  }
-@@ -344,11 +363,130 @@ fn closed() {
+@@ -360,11 +379,130 @@ fn closed() {
      // # Safety: boot/fpu.S's RDTSC.
      let now = unsafe { pax_rdtsc() }
      let t0 = percpu.get(r, percpu.HELD_T0)
@@ -296,7 +296,7 @@ index 0f0343938..04b3997cb 100644
  /// The processor that holds the lock, plus one; 0 when it is free (a
  /// relaxed read: a report, not a decision).
  pub fn owner() -> u64 {
-@@ -418,12 +556,24 @@ pub fn enter() -> bool {
+@@ -434,12 +572,24 @@ pub fn enter() -> bool {
      enter_as(C_OTHER)
  }
  
@@ -323,7 +323,7 @@ index 0f0343938..04b3997cb 100644
      let m = me()
      let p = at(OWNER)
      // # Safety: as `owner`.
-@@ -529,7 +679,7 @@ pub fn enter_as(c: u64) -> bool {
+@@ -545,7 +695,7 @@ pub fn enter_as(c: u64) -> bool {
      }
      put_ticket(t)
      put_depth(1)
@@ -333,10 +333,10 @@ index 0f0343938..04b3997cb 100644
  }
  
 diff --git a/kernel/percpu/percpu.lu b/kernel/percpu/percpu.lu
-index baa7aa485..e836e5e1f 100644
+index 535027962..21d902d10 100644
 --- a/kernel/percpu/percpu.lu
 +++ b/kernel/percpu/percpu.lu
-@@ -66,6 +66,26 @@
+@@ -69,6 +69,26 @@
  //!   FX_PARKED waits that parked, 840 FX_TIMEDOUT parked waits their
  //!   deadline ended, 848 FX_ERROR calls refused, 856 FX_SCANNED the waiter
  //!   links a wake walked
@@ -363,7 +363,7 @@ index baa7aa485..e836e5e1f 100644
  //!
  //! Each word is written by its own processor alone after it is released
  //! (the counters, CURRENT, KSTACK, USP, the cause, kernel/sched's words),
-@@ -85,6 +105,7 @@
+@@ -89,6 +109,7 @@
  //! kernel's source.
  
  extern "c" fn pax_cpu_self() -> u64
@@ -371,7 +371,7 @@ index baa7aa485..e836e5e1f 100644
  extern "c" fn pax_wrmsr(msr: u64, v: u64)
  extern "c" fn pax_halt() -> never
  
-@@ -93,7 +114,8 @@ extern "c" let pax_ap_boot: *u64
+@@ -97,7 +118,8 @@ extern "c" let pax_ap_boot: *u64
  extern "c" let pax_gdt: *u64
  extern "c" let pax_tss: *u64
  
@@ -381,7 +381,7 @@ index baa7aa485..e836e5e1f 100644
  pub const ME: u64 = 0
  pub const INDEX: u64 = 8
  pub const KSTACK: u64 = 16
-@@ -226,6 +248,46 @@ pub const FA_CAUSES: u64 = 9
+@@ -233,6 +255,46 @@ pub const RP_SECTIONS: u64 = 1008
  /// /proc/pax-cpus' `reads` line: written by this processor alone, interrupts off.
  pub const FR_ANSWERS: u64 = 1016
  pub const FR_REFUSED: u64 = 1024
@@ -428,7 +428,7 @@ index baa7aa485..e836e5e1f 100644
  
  /// STATE's values (0: a record never made).
  pub const BOOT: u64 = 1
-@@ -298,6 +360,94 @@ pub fn mine() -> u64 {
+@@ -338,6 +400,94 @@ pub fn mine() -> u64 {
      unsafe { pax_cpu_self() }
  }
  
@@ -524,32 +524,32 @@ index baa7aa485..e836e5e1f 100644
  pub fn index() -> u64 {
      get(mine(), INDEX)
 diff --git a/kernel/procfs/procfs.lu b/kernel/procfs/procfs.lu
-index 49b35f430..be3e43daa 100644
+index 6a4fb305f..044c0381e 100644
 --- a/kernel/procfs/procfs.lu
 +++ b/kernel/procfs/procfs.lu
-@@ -201,9 +201,9 @@ var gen_failed: u64 = 0
+@@ -212,9 +212,9 @@ var gen_failed: u64 = 0
  var text_refused: u64 = 0
  
  /// How many entries there are; also `NONE`'s value.
--pub const ENTRIES: u64 = 77
-+pub const ENTRIES: u64 = 78
+-pub const ENTRIES: u64 = 81
++pub const ENTRIES: u64 = 82
  /// No entry.
--pub const NONE: u64 = 77
-+pub const NONE: u64 = 78
+-pub const NONE: u64 = 81
++pub const NONE: u64 = 82
  /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
  /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
  const PROTECTED: u64 = 22
-@@ -320,6 +320,9 @@ pub const PAXFSTAB: u64 = 69
- /// `/proc/pax-held`: the kernel lock's held counter (kernel/klock's header): each processor's fresh takes of the lock
- /// by class, the timed ones' cycles, and the waits made holding it, in `/proc`, read-only, every account's to read.
- pub const PAXHELD: u64 = 70
+@@ -346,6 +346,9 @@ pub const VERSION: u64 = 77
+ pub const UPTIME: u64 = 78
+ pub const LOADAVG: u64 = 79
+ pub const STAT: u64 = 80
 +/// `/proc/pax-calls`: the held counter's per-call table and its holds' log2 histograms (kernel/klock's header), in
 +/// `/proc`, read-only, every account's to read.
-+pub const PAXCALLS: u64 = 77
++pub const PAXCALLS: u64 = 81
  const BDEV: u64 = 0x1800
  const CBDEV: u64 = 0x1801
  const BIDENT: u64 = 0x1802 // disk/device directory (IDENTIFY strings)
-@@ -406,6 +409,7 @@ const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
+@@ -439,6 +442,7 @@ const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
  const G_KCMDLINE: u64 = 38
  const G_PAXFSTAB: u64 = 39 // pax#599
  const G_PAXHELD: u64 = 40 // the kernel lock's held counter
@@ -557,16 +557,16 @@ index 49b35f430..be3e43daa 100644
  
  // px55: the resource limits (uapi asm-generic/resource.h).
  const RLIMIT_STACK: u64 = 3
-@@ -529,7 +533,7 @@ pub fn set(r: u64, v: u64) -> bool {
+@@ -565,7 +569,7 @@ pub fn set(r: u64, v: u64) -> bool {
  /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
  /// and its `core_pattern`.
  pub fn fixed(e: u64) -> bool {
--    e < PIDDIR || uts_file(e) || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
-+    e < PIDDIR || uts_file(e) || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || e == PAXCALLS || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
+-    e < PIDDIR || uts_file(e) || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= VERSION && e <= STAT) || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
++    e < PIDDIR || uts_file(e) || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= VERSION && e <= STAT) || e == PAXCALLS || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
  }
  
  /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
-@@ -826,6 +830,7 @@ pub fn name(e: u64) -> str {
+@@ -871,6 +875,7 @@ pub fn name(e: u64) -> str {
      if e == CMDLINE { return "cmdline" }
      if e == PAXFSTAB { return "pax-fstab" } // pax#599
      if e == PAXHELD { return "pax-held" }
@@ -574,16 +574,16 @@ index 49b35f430..be3e43daa 100644
      if e == SMOUNTS || e == PMOUNTS || e == MOUNTSLINK { return "mounts" } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return "mountinfo" }
      if e == SYSBLOCK || e == SYSCLASSBLOCK { return "block" } // px79
-@@ -978,7 +983,7 @@ pub fn parent(r: u64) -> u64 {
+@@ -1023,7 +1028,7 @@ pub fn parent(r: u64) -> u64 {
      }
      if e == BIDENT { return dev_ref(dev_of(r), BDEV) }
      if e >= BATTR && e < BATTR + 9 { return dev_ref(dev_of(r), if e == BATTR + A_MODEL || e == BATTR + A_SERIAL { BIDENT } else { BDEV }) }
--    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY { return 0 }
-+    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || e == PAXCALLS { return 0 }
+-    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= VERSION && e <= STAT) { return 0 }
++    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= VERSION && e <= STAT) || e == PAXCALLS { return 0 }
      if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
      if e == KERNEL { return 4 } // px55
      if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
-@@ -1035,6 +1040,7 @@ fn gen(r: u64) -> u64 {
+@@ -1088,6 +1093,7 @@ fn gen(r: u64) -> u64 {
      if e == CMDLINE { return G_KCMDLINE }
      if e == PAXFSTAB { return G_PAXFSTAB } // pax#599
      if e == PAXHELD { return G_PAXHELD }
@@ -591,7 +591,7 @@ index 49b35f430..be3e43daa 100644
      if e == SMOUNTS || e == PMOUNTS { return G_MOUNTS } // px67
      if e == SMOUNTINFO || e == PMOUNTINFO { return G_MOUNTINFO }
      if e == MOUNTSLINK { return G_LINK }
-@@ -1816,12 +1822,129 @@ fn held_name(c: u64) -> str {
+@@ -1924,12 +1930,129 @@ fn held_name(c: u64) -> str {
      " retake "
  }
  
@@ -722,7 +722,7 @@ index 49b35f430..be3e43daa 100644
  /// klock-waits K klock-timed T`: the last four the kernel lock's wait counters (kernel/percpu's KLOCK_WAIT, KLOCK_FREE,
  /// KLOCK_WAITS and KLOCK_WTIMED: the TSC cycles the processor waited for the lock, those it found the lock free on
  /// another's turn, the entries that waited and those of them timed). Every processor's line is written: the text takes
-@@ -1836,6 +1959,18 @@ fn paxheld(base: u64) -> u64 {
+@@ -1944,6 +2067,18 @@ fn paxheld(base: u64) -> u64 {
          if held_cpu(i) { cpus += 1 }
          i += 1
      }
@@ -741,7 +741,7 @@ index 49b35f430..be3e43daa 100644
      var n = put_s(base, 0, "klock-held every ")
      n = put_dec(base, n, klock.held_every())
      n = put_s(base, n, " hz ")
-@@ -1884,6 +2019,46 @@ fn paxheld(base: u64) -> u64 {
+@@ -2009,6 +2144,46 @@ fn paxheld(base: u64) -> u64 {
      n = put_dec(base, n, held_sum(percpu.FX_ERROR))
      n = put_s(base, n, " scanned ")
      n = put_dec(base, n, held_sum(percpu.FX_SCANNED))
@@ -788,7 +788,7 @@ index 49b35f430..be3e43daa 100644
      n = put_b(base, n, 10)
      i = 0
      while i < total {
-@@ -3478,6 +3653,8 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
+@@ -3768,6 +3943,8 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
          n = paxfstab(base) // pax#599
      } else if g == G_PAXHELD {
          n = paxheld(base)
@@ -798,10 +798,10 @@ index 49b35f430..be3e43daa 100644
          n = put_s(base, 0, "core\n") // px55: Linux's boot default; PAX writes no core
      } else if g == G_PTYNR {
 diff --git a/kernel/tree/tree.lu b/kernel/tree/tree.lu
-index dc887c6d7..046917f72 100644
+index 4231a313b..f35a084a2 100644
 --- a/kernel/tree/tree.lu
 +++ b/kernel/tree/tree.lu
-@@ -139,6 +139,7 @@ use frames
+@@ -141,6 +141,7 @@ use frames
  use initramfs
  use paging
  use panic
@@ -809,7 +809,7 @@ index dc887c6d7..046917f72 100644
  use sched
  use timer
  use volume
-@@ -1314,11 +1315,14 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64, size: u64) -> u64 {
+@@ -1634,11 +1635,14 @@ pub fn read(pml4: u64, i: u64, off: u64, buf: u64, n: u64, size: u64) -> u64 {
              let pg = (off + done) / PAGE
              if frame_of(i, pg) == 0 { runs = fill_run(i, pg, off + k, size) }
          }
@@ -825,7 +825,7 @@ index dc887c6d7..046917f72 100644
      }
      if done == 0 {
 diff --git a/kernel/uaccess/uaccess.lu b/kernel/uaccess/uaccess.lu
-index 8ffe47bc8..2ebe4c406 100644
+index 1eef64d71..0f5ff4d00 100644
 --- a/kernel/uaccess/uaccess.lu
 +++ b/kernel/uaccess/uaccess.lu
 @@ -49,6 +49,7 @@
@@ -836,7 +836,7 @@ index 8ffe47bc8..2ebe4c406 100644
  use sched
  use vm
  
-@@ -315,18 +316,22 @@ pub fn writable(pml4: u64, va: u64, len: u64) -> bool {
+@@ -326,18 +327,22 @@ pub fn writable(pml4: u64, va: u64, len: u64) -> bool {
  /// Copy `n` bytes from kernel address `src` to user address `dst`.
  /// False (nothing copied) unless the whole range is writable.
  pub fn copy_out(pml4: u64, dst: u64, src: u64, n: u64) -> bool {
@@ -859,7 +859,7 @@ index 8ffe47bc8..2ebe4c406 100644
      r
  }
  
-@@ -380,8 +385,10 @@ pub fn word(pml4: u64, va: u64) -> (u64, bool) {
+@@ -391,8 +396,10 @@ pub fn word(pml4: u64, va: u64) -> (u64, bool) {
  /// Copy the NUL-terminated string at user address `va` to kernel address
  /// `dst` (`string_in_held`'s returns; `max + 2`, -EFAULT's, when refused).
  pub fn string_in(pml4: u64, va: u64, dst: u64, max: u64) -> u64 {
