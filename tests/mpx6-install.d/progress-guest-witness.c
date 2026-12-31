@@ -50,8 +50,14 @@ int main(void)
     }
     free(line);
     if (ferror(f) || fclose(f) != 0 || fflush(stdout) != 0 || !token) return 125;
-    char *args[] = {"/bin/pax-progress", "--confirm", token, NULL};
-    int result = invoke(args, -1);
+    /* One process an apply: what a run holds is given back before the next. */
+    static const char *const cases[] = {"quiet", "whole", "cut", "broken"};
+    int result = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases) && result == 0; i++) {
+        char *args[] = {"/bin/pax-progress", "--case", (char *)cases[i], "--confirm", token, NULL};
+        if (fflush(stdout) != 0) return 125;
+        result = invoke(args, -1);
+    }
     printf("PROGRESS-EXIT-%d\n", result);
     free(token);
     return result;
