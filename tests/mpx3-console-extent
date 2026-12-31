@@ -21,6 +21,7 @@ case $tiers in both) tiers='native release';; native|release) ;; *) die 'invalid
 case $accel in auto|tcg|kvm) ;; *) die 'invalid accel';; esac
 need python3 readelf
 D=$PAX_ROOT/tests/mpx3-console-extent.d
+python3 -I "$D/writers.py"
 if [ -z "$images" ]; then
     images=$PAX_BUILD/mpx3-console-extent
     mkdir -p "$images"
