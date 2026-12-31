@@ -336,6 +336,7 @@ python3 -I -B tests/mpx6-smp.d/area-words.py --selftest # no word of a process a
 python3 -I -B tests/mpx6-smp.d/clock-hand.py --selftest
 python3 -I -B tests/mpx6-smp.d/chain-ring.py --selftest
 python3 -I -B tests/mpx6-smp.d/block-words.py --selftest
+python3 -I -B tests/mpx6-smp.d/state-words.py --selftest # nor of a volume's, a journal's or a device's record
 python3 -I -B tests/mpx6-smp.d/fault-purpose.py --selftest
 python3 -I -B tests/mpx6-smp.d/batch-layout.py --selftest
 python3 -I -B tests/mpx6-smp.d/midcall-driver.py --selftest
@@ -388,6 +389,7 @@ python3 -I -B tests/mpx6-smp.d/area-words.py . || rc=1 # AREA-WORDS: no word of 
 python3 -I -B tests/mpx6-smp.d/clock-hand.py . || rc=1 # pax#849: no taker of the block cache's clock hand passes dirty buffers by
 python3 -I -B tests/mpx6-smp.d/chain-ring.py . || rc=1 # pax#849: a disk's chain ring reserved whole, never grown while the system runs
 python3 -I -B tests/mpx6-smp.d/block-words.py . || rc=1 # pax#913: the block cache's flag bits, counters and state words each their own
+python3 -I -B tests/mpx6-smp.d/state-words.py . || rc=1 # STATE-WORDS: the volume, journal and device records' words each their own
 python3 -I -B tests/mpx6-smp.d/fault-purpose.py . || rc=1 # pax#901: a failed command a fault of the volumes it touched alone
 python3 -I -B tests/mpx6-smp.d/batch-layout.py . || rc=1 # bounded delayed-free storage, checked before the boots
 python3 -I -B tests/mpx6-smp.d/midcall-driver.py . || rc=1 # instrumented build must request the gate
