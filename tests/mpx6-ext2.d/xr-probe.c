@@ -41,6 +41,8 @@
  *                                WORD at byte OFF, fsync: a caller's bytes
  *                                into part of a block (the X2b write rows)
  *   trunc PATH SIZE              truncate(2)
+ *   hold PATH                    open(2) for reading, kept open to the end
+ *   sync                         sync(2)
  *   names DIR N LEN              N empty files, each name its number (from 1)
  *                                in LEN digits; stops at the first refusal
  *   create PATH                  open(2) with O_CREAT and O_EXCL
@@ -452,6 +454,12 @@ int main(int argc, char **argv) {
         } else if (!strcmp(op, "unlink") && sscanf(line, "%*s %511s", x) == 1) {
             int rc = unlink(x);
             say(line, rc, errno, "");
+        } else if (!strcmp(op, "hold") && sscanf(line, "%*s %511s", x) == 1) {
+            int fd = open(x, O_RDONLY); /* never closed: the plan's end is the machine's */
+            say(line, fd < 0 ? -1 : 0, errno, "");
+        } else if (!strcmp(op, "sync")) {
+            sync();
+            say(line, 0, 0, "");
         } else if (!strcmp(op, "wat") && sscanf(line, "%*s %511s %lld %511s", x, &n1, y) == 3) {
             int e = 0;
             int fd = open(x, O_WRONLY | O_CREAT, 0644);
