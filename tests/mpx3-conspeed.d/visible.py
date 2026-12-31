@@ -3,7 +3,7 @@
 
     visible.py kernel/screen/screen.lu      visible.py --selftest
 
-Every function of the module that `put` or `flush` can reach is read, and none may name the terminal selected, whether it
+Every function of the module that `put`, `flush` or, for a numbered terminal, `line_byte` can reach is read, and none may name the terminal selected, whether it
 is hidden, or which one is shown. Two are left out, neither on the way of an ordinary byte: `keep`, a line written while
 the screen is busy, and `repaint_palette`, once for each change of the palette. Prints `PASS C12 ...` or `FAIL C12 ...`;
 exit 0 or 1."""
@@ -34,6 +34,7 @@ def check(text):
     todo, seen = ['put', 'flush'], set()
     if any(f not in code for f in todo):
         return None, []
+    todo += [f for f in ['line_byte'] if f in code]
     while todo:
         f = todo.pop()
         if f in seen or f in APART:
