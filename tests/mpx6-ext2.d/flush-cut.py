@@ -69,6 +69,9 @@ The cases:
                        ended; one that turns back, names a free inode, a reserved one or a directory with links is
                        refused by name, the disk as it was.
   unlink-wide          unlink(2) of the 100 blocks in 100 groups: the file whole, or no file and no space lost.
+  unlink-soon          a small file, 12 pieces in 12 groups, loses its last block and is deleted at once, the running
+                       transaction at 115 blocks before: its map's block, just changed, is committed by the deletion's
+                       own admission. The file whole, or without its last block, or no file and no space lost.
   rmdir-linux          rmdir(2) of an empty directory made by Linux.
   link-full            symlink(2) with a target of 200 bytes, the running transaction already at 127 blocks.
 
@@ -100,7 +103,7 @@ MAGIC = 0xC03B3998  # a journal block's first word
 WANTED, SEEN = {"hand"}, set()  # the lists known to be there: which the reader has to find before it may count none, and has
 LISTS = False  # whether this kernel puts a file on the orphan list
 PIECES_N, SPREAD_GROUPS, BUSY_GROUPS, BUSY_FILL = 256, 160, 8, 119
-PAIR_N = 90
+PAIR_N, SOON_N, SOON_FILL = 90, 12, 115
 
 
 class ToolError(Exception):
@@ -135,6 +138,8 @@ def cases():
                                       plan=more + ["unlink /mnt/f"])
     out["shrink-ext4-pair-zero"] = dict(kind="shrink", fs="ext4", base="pair-ext4", blocks=PAIR_N, to=0, plan=["trunc /mnt/f 0"])
     out["unlink-pair"] = dict(kind="gone", fs="ext4", base="pair-ext4", blocks=PAIR_N, path="/mnt/f", plan=["unlink /mnt/f"])
+    out["unlink-soon"] = dict(kind="gone", fs="ext4", base="soon-ext4", blocks=SOON_N, also=SOON_N - 1, path="/mnt/f",
+                              plan=[f"fillrun /mnt/many {SOON_FILL}", f"trunc /mnt/f {(SOON_N - 1) * BS}", "unlink /mnt/f"])
     for many, more in (("one", []), ("two", ["wblocks /mnt/g 30 3", "hold /mnt/g", "unlink /mnt/g"])):
         out[f"open-{many}"] = dict(kind="gone", fs="ext4", base="plain-ext4", blocks=PLAIN_N, path="/mnt/f", writers=("linux",),
                                    stay=True, plan=more + ["hold /mnt/f", "unlink /mnt/f", "sync"])
@@ -259,8 +264,8 @@ def state(case, ops, names, dump):
             return ("new", "") if st["errno"] == 2 else ("other", f"stat errno {st['errno']}")
         if not st or "blocks" not in case:
             return ("old", "") if st else ("other", "no stat answer")
-        whole = hashlib.sha256(content(case["blocks"])).hexdigest()
-        same = ops.get(f"file {case['path']}", {}).get("sha256") == whole
+        whole = [hashlib.sha256(content(n)).hexdigest() for n in (case["blocks"], case.get("also", case["blocks"]))]
+        same = ops.get(f"file {case['path']}", {}).get("sha256") in whole
         return ("old", "") if same else ("other", "the name there, not the whole file")
     if case["kind"] == "grow":
         d, src, ls = ops.get("stat /mnt/d"), ops.get("stat /mnt/src"), ops.get("list /mnt/d")
@@ -423,6 +428,8 @@ def make_volume(rig, fix, base):
         mkfs(fix, image, "64M", base[6:], "-d", tree)
     elif base.startswith("wide"):
         make_wide(fix, image, base[5:])
+    elif base == "soon-ext4":
+        make_wide(fix, image, "ext4", SOON_N, SOON_N, "-d", many_tree(fix))
     elif base == "pair-ext4":
         make_wide(fix, image, "ext4", PAIR_N, PAIR_N)
     elif base == "spread-ext4":
@@ -444,7 +451,7 @@ def make_volume(rig, fix, base):
         text = debugfs(fix, image, [f"stat {what}"])
         flags = int(re.search(r"Flags: 0x([0-9a-f]+)", text)[1], 16)
         size = int(re.search(r"Size: (\d+)", text)[1])
-        want = BS * (1 if base == "dir" else {"plain": PLAIN_N, "wide": WIDE_N, "pair": PAIR_N}.get(base.split("-")[0], PIECES_N))
+        want = BS * (1 if base == "dir" else {"plain": PLAIN_N, "wide": WIDE_N, "pair": PAIR_N, "soon": SOON_N}.get(base.split("-")[0], PIECES_N))
         if bool(flags & 0x80000) != (not base.endswith("ext3")) or size != want:
             raise ToolError(f"{base}: flags {flags:#x}, size {size}")
         if base != "dir" and dump_file(fix, image, "/f", want) != content(want // BS):
@@ -1054,7 +1061,7 @@ def selftest():
         assert state(link, *answers(head + rest + "\n")[:2], None)[0] == want, rest
     refused = answers("XRO mount /dev/vda /mnt ext4 ro rc=-1 errno=22\n")
     assert state(link, *refused[:2], None)[0] == "refused"
-    assert wrote(link, {}) and len(cases()) == 23
+    assert wrote(link, {}) and len(cases()) == 24
     assert cls(old[:5 * BS]) == "short" and cls(cut(tail=True)[:5 * BS]) == "short" and cls(old[:5 * BS + 1]) == "other"
     assert cls(cut(4)[:5 * BS]) == "other" and cls(old[:3 * BS], 0) == "short"
     down = [("old", "", 0), ("short", "size 8192", 0), ("short", "size 4096", 0), ("new", "", 0)]
@@ -1079,7 +1086,7 @@ def selftest():
         assert says(([(0, a)], [0], True), ([(0, b)], [], True), start=start) == (b, "log")
         assert says(([(5, a)], [], True), start=start) == (z, "home")
     assert newest(head + z * 15, a) == (a, "home")
-    print("PASS FC-selftest: the classes, the judge and twenty-three cases")
+    print("PASS FC-selftest: the classes, the judge and twenty-four cases")
 
 
 if __name__ == "__main__":
