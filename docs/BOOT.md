@@ -2000,9 +2000,9 @@ A name that is taken is never written over. When `/bin/pxg.pax-old` holds the sa
 next is `/bin/pxg.pax-old.2`, and so on. A kept file loses its set-ID bits. With a record, a changed `/bin/pxg` is not kept,
 because the next start would put it back too; a changed recovery copy is.
 
-The old files are kept first, then the recovery copy is written, then `/bin/pxg`, each on the disk before the next. A power
-cut between the last two leaves the old client with a new recovery copy, and a start changes neither. Run the upgrade again
-to finish it. The upgrade never writes under `/var/lib/paxage`.
+Both copies, and a file that is kept, change with everything else the upgrade writes: they are prepared beside the old ones
+and switched after the upgrade has decided. A power cut leaves both old, or a machine that finishes the upgrade before it
+runs anything. The upgrade never writes under `/var/lib/paxage`.
 
 `tests/mpx6-install.d/client-pair.py` checks the table on directories; `pair-upgrade.py` there checks it on machines.
 
