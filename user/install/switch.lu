@@ -105,6 +105,20 @@ fn presence(host: str) -> str {
     "there"
 }
 
+/// Whether `tmp` is a second name of the file `live` that the file does not count: an ext2 cut
+/// inside a rename leaves both names and a link count of one. Taking `tmp` away would free the file
+/// `live` still names; only e2fsck can set the count right.
+fn borrowed_name(tmp: str, live: str) -> bool {
+    let a = fs_lstat(tmp) else |_| { return false }
+    let b = fs_lstat(live) else |_| { return false }
+    a[0] != 1 && a[9] == b[9] && a[10] == b[10] && a[5] < 2
+}
+
+/// What is said of such a name.
+fn borrowed_said(tmp: str, live: str) -> str {
+    "{tmp} and {live} are one file that counts one name (a cut inside a rename left it). Run e2fsck -f from other media, the root unmounted, then upgrade again."
+}
+
 /// Run `exe` with `args`, its output in `work/<name>.out`: (exit status,
 /// output), status -1 when it could not run.
 fn tool(exe: str, args: List[str], work: str, name: str) -> (int, str) {
