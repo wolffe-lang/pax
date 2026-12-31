@@ -197,7 +197,44 @@ with tempfile.TemporaryDirectory(dir=work, prefix='progress-') as tmp:
         else:
             expected += [event(4, 'witness', 'failed', 2, 'zero-witness', 'command_failed')]
         actual = [json.loads(line) for line in raw.splitlines()]
+        # A failed event's reason has its own row below.
+        for row in actual:
+            if row['state'] == 'failed':
+                row.pop('reason', None)
         if actual != expected:
             print(f'FAIL I-apply-progress: rc={rc}; got {actual!r}, expected {expected!r}', flush=True)
             sys.exit(1)
         print(f'PASS I-apply-progress: exit {rc}; {len(actual)} exact events with a durable prefix', flush=True)
+
+# A failed event says why, in the words the phase log on the target records:
+# a command that cannot be started, one that exits non-zero, and one that
+# exits 0 while writing an error.
+with tempfile.TemporaryDirectory(dir=work, prefix='reason-') as tmp:
+    w = Path(tmp)
+    mock = w / 'writer'
+    mock.write_text('#!/usr/bin/python3\nimport sys\nprint("error: the writer says no", file=sys.stderr)\n'
+                    'sys.exit(int(sys.argv[1]))\n')
+    mock.chmod(0o755)
+    wrong = []
+    for name, exe, status, begins in (('missing', w / 'absent', '0', 'spawn '),
+                                      ('exit', mock, '2', 'exit=2 error: the writer says no'),
+                                      ('diagnostic', mock, '0', 'zero-exit stderr error')):
+        d = w / name
+        d.mkdir()
+        disk = d / 'log.img'
+        disk.write_bytes(b'g' * 65536 + bytes(65536) + b'old!' * 1024 + b'end')
+        p = subprocess.run([program, '--apply-progress', disk, exe, d, status, 'events'],
+                           capture_output=True, timeout=10)
+        assert p.returncode == 1, (name, p.returncode, p.stdout, p.stderr)
+        ledger = disk.read_bytes()[65536:131072].split(b'\0', 1)[0]
+        recorded = json.loads(ledger.splitlines()[-1])
+        assert recorded['state'] == 'failed' and recorded['detail'].startswith(begins), (name, recorded)
+        last = json.loads((d / 'progress.jsonl').read_bytes().splitlines()[-1])
+        assert last['state'] == 'failed' and last['code'] == 'command_failed', (name, last)
+        if last.get('reason') != recorded['detail']:
+            wrong.append(f'{name} has {last.get("reason")!r} for {recorded["detail"]!r}')
+    print('PASS I-apply-reason-control: three real failures, each recorded in the phase log', flush=True)
+    if wrong:
+        print(f'FAIL I-apply-reason: {"; ".join(wrong)}', flush=True)
+        sys.exit(1)
+    print('PASS I-apply-reason: each failed event carries the phase log\'s own words', flush=True)
