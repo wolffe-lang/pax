@@ -10,7 +10,9 @@ bytes a second written. The block cache has 512 buffers, so a copy of SRC bytes 
 
   CF-copy-FS    N copies by copy_file_range and N by sendfile, then one more and at once the deletes. Wanted: every
                 call without an error, every copy equal to its source, no `kept, not freed` line, the free blocks as
-                before the first copy, e2fsck -fn clean.
+                before the first copy, e2fsck -fn clean. No reservation waited for the full cache under the kernel lock
+                while the copies ran (/proc/pax-io's `full-wait`; the count after the deletes is printed): the copies
+                wait off the lock.
   CF-delete-FS  the deletes alone, on a quiet disk after write(2) and sync(2): wanted the same.
   CF-map-FS     a file of holes written through a shared mapping, msync and fsync; the machine is ended when both have
                 answered. Wanted: either an error from one of them, or, after the journal's replay on the host, every
@@ -75,6 +77,9 @@ def judge_copy(text, fsck, copies_want=2 * N, last=True):
         out.append("a delete was refused")
     if not re.search(r"^CF umount errno=0$", text, re.M) or not re.search(r"^CF end$", text, re.M):
         out.append("no clean end")
+    m = re.search(r"^CF full-waits copies=(-?\d+)$", text, re.M)
+    if m and int(m[1]) > 0:
+        out.append(f"{m[1]} reservations waited under the kernel lock during the copies")
     if fsck:
         out.append(f"e2fsck -fn exit {fsck}")
     return out
@@ -190,6 +195,9 @@ def run_row(repo, work, name, who, fs, kind):
     else:
         why = judge_copy(text, rc, 2 * N if kind == "copy" else N, kind == "copy")
     shutil.rmtree(out)
+    waits = re.findall(r"^CF full-waits (.*)$", text, re.M)
+    if who == "pax":
+        print(f"NOTE {name} full-waits {' '.join(waits)}", flush=True)
     word = "FAIL" if why else ("CONTROL" if who == "linux" else "PASS")
     print(f"{word} {name}: " + ("; ".join(why) if why else ("waited for the disk, whole and clean" if kind in ("copy", "delete") else
                                                           "no page missing without an error, clean")), flush=True)
@@ -217,14 +225,14 @@ def run(repo, work, named):
 def selftest():
     good = "".join(f"CF copy {k} by={'copy_file_range' if k < N else 'sendfile'} errno=0 bytes=9 of=9 calls=1\n"
                    f"CF compare {k} equal\n" for k in range(2 * N))
-    good += "CF last errno=0 bytes=9 of=9\nCF unlinked refused=0\nCF free before=7 after=7\nCF umount errno=0\nCF end\n"
+    good += "CF last errno=0 bytes=9 of=9\nCF full-waits copies=0\nCF unlinked refused=0\nCF free before=7 after=7\nCF umount errno=0\nCF end\n"
     assert judge_copy(good, 0) == [] and judge_copy(good.replace("\n", "\r\n"), 0) == []
     for old, new in (("CF copy 1 by=copy_file_range errno=0 bytes=9", "CF copy 1 by=copy_file_range errno=5 bytes=0"),
                      (f"CF copy {N} by=sendfile errno=0 bytes=9", f"CF copy {N} by=sendfile errno=0 bytes=8"),
                      ("compare 2 equal", "compare 2 DIFFERENT"), ("after=7", "after=6"),
                      ("last errno=0 bytes=9", "last errno=0 bytes=8"), ("last errno=0", "last errno=5"),
                      ("CF end", "ext2: vda: inode 9 kept, not freed: x\nCF end"), ("refused=0", "refused=1"),
-                     ("CF copy 0 by", "CF cop 0 by"), ("CF end\n", "")):
+                     ("full-waits copies=0", "full-waits copies=3"), ("CF copy 0 by", "CF cop 0 by"), ("CF end\n", "")):
         assert old in good and len(judge_copy(good.replace(old, new), 0)) == 1, old
     assert judge_copy(good, 4)
     said = "CF synced msync=0 fsync=0\n"
