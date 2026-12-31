@@ -74,10 +74,10 @@ def panels(text):
 
 
 def fixture(repo, work, installer, dt, mount, kernel, limine, *, screen="disks", visits=3, paxpart=None,
-            run_prefix='/bin/mount -o ro /dev/sdb1 /mnt\n', extra_paths=(), include_installer=True):
+            run_prefix='/bin/mount -o ro /dev/sdb1 /mnt\n', extra_paths=(), include_installer=True, allow=None):
     work.mkdir(parents=True, exist_ok=False)
     (work/'allow').write_text('model=QEMU HARDDISK serial=paxboot\n' + ''.join(
-        f'model= serial=SCREEN-{name}\n' for name in ('EMPTY', 'DATA', 'MBR', 'DAMAGED', 'MOUNTED')))
+        f'model= serial=SCREEN-{name}\n' for name in ('EMPTY', 'DATA', 'MBR', 'DAMAGED', 'MOUNTED')) if allow is None else allow)
     command = f'/bin/pax-install --{screen}'
     # Keep the scratch directory out of this initramfs on purpose. The
     # read-only preview must not need one to inspect the actual live ESP.
