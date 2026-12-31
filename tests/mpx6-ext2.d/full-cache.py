@@ -30,6 +30,8 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 HOLD_MS. A wait for the disk under the lock holds up every processor that long. `close` and `umount`
                 (the mapping and the file closed, the volume unmounted) still write back under the lock: MEASURED, not
                 judged, unless the call itself fails.
+                `CF before` and `CF after` are the kernel's own counts of its waits for the disk (/proc/pax-io), right around OP:
+                they tell a wait for the disk from work done under the lock.
                 CF-hold-copy-one: the copy into free space in pieces of one block, each write a request of its own.
   CF-late-FS    while one process's fsync of 24 MiB written through a mapping waits for the disk, the last writer changes page
                 0 again and unmaps; then sync(2), and the machine is ended. Wanted, after the replay: page 0 as written
@@ -99,7 +101,7 @@ ROWS += [("CF-hold-copy-one-ext4", "pax", "ext4", "hold-copy", "one", "iops")]
 ROWS += [("CF-again-one-free-linux", "linux", "ext4", "again", "one", "free")]
 # one row of each kind of write with each block awaited as it is written (the fstab's `sync`); every other row writes back
 THROUGH = "-written-through"
-ROWS += [(f"CF-{kind}-ext4{THROUGH}", "pax", "ext4", kind, "whole", "slow" if kind == "worn" else "bps") for kind in ("copy", "map", "next", "worn")]
+ROWS += [(f"CF-{kind}-ext4{THROUGH}", "pax", "ext4", kind, "whole", "slow" if kind == "worn" else "bps") for kind in ("copy", "map", "next", "worn", "hold-sync")]
 PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,"
            "^orphan_file")
 UNTIL = {**{k: r"^CF end$" for k in ("copy", "delete", "again", "shrink", "cut", "offsets", "position", "self", "sibling") + HOLDS + SIZED},
@@ -656,9 +658,9 @@ def selftest():
     assert judge_self(own, 0) == [] and judge_self(own, 4) and judge_self("", 0)
     for old, new in (("errno=0", "errno=5"), ("bytes=9", "bytes=17"), ("from=9", "from=8"), ("to=18", "to=17"), ("length=18", "length=26"), ("wrong=-1", "wrong=3")):
         assert judge_self(own.replace(old, new), 0), old
-    assert len(source(SRC)) == SRC and len(ROWS) == 72
+    assert len(source(SRC)) == SRC and len(ROWS) == 73
     rehearse()
-    print("PASS CF-selftest: the judges, and seventy-two rows from end to end with no machine")
+    print("PASS CF-selftest: the judges, and seventy-three rows from end to end with no machine")
 
 
 if __name__ == "__main__":
