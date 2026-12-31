@@ -33,6 +33,12 @@ for name in "$@"; do
         object=$w/paxpart-probe.o
         "$cc" -std=c11 -O2 -Wall -Wextra -Werror -c "$src/probe.c" -o "$object"
     fi
+    if [ "$name" = paxbtrfs ]; then
+        src=$PAX_ROOT/user/disktools/paxbtrfs
+        cp -R "$src/reader" "$src/wolf.pkg" "$w/$name/"
+        object=$w/paxbtrfs-source.o
+        "$cc" -std=c11 -O2 -Wall -Wextra -Werror -c "$src/source.c" -o "$object"
+    fi
     PATH="$w/bin:$PATH" WOLF_STD="$w/std/std" PAX_DISKTOOLS_OBJECT="$object" \
         "$wolf" build --release --no-cache --deny-warnings "$w/$name/main.lu" -o "$out/$name" >&2
     readelf -hW "$out/$name" | grep -Eq 'Type: +EXEC' || die "$name: not ET_EXEC"
