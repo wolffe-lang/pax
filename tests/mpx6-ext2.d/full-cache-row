@@ -20,7 +20,7 @@ D=$PAX_ROOT/tests/mpx6-ext2.d
 case $mode in
 build)
     need cc readelf
-    cc -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
+    cc -static -no-pie -O1 -pthread -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
         "$D/full-cache.c" -o "$work/full-cache"
     readelf -lW "$work/full-cache" > "$work/full-cache.segments"
     if grep -q INTERP "$work/full-cache.segments"; then die 'the program is not static'; fi
