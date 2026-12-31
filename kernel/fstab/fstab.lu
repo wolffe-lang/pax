@@ -440,9 +440,11 @@ export fn pax_flushd(_arg: u64) {
                     tree.sync_past_pages()
                 }
                 // A `gap` never gives the processor to another thread. So the flusher does, when the disk is still at the
-                // same request, and also when one short request has followed another for some time: hundreds of them
+                // same request (a turn that waits for nothing, `again_soon`, names none, nor does a disk that is idle: the
+                // sync only let others have the lock, every few pages, and a sleep after each would write a mapped file at
+                // 6 MiB/s), and also when one short request has followed another for some time: hundreds of them
                 // kept every other program off a machine's only processor for as long as they all took.
-                if w == 0 || !block.gap(w - 1) || block.handed(w - 1) == was || block.long_since(here) {
+                if w == 0 || !block.gap(w - 1) || (was != 0 && block.handed(w - 1) == was) || block.long_since(here) {
                     nap()
                     here = block.now()
                 }
