@@ -566,7 +566,7 @@ tier=$(echo $tiers | cut -d' ' -f1)
 gk=$images/$tier/kmain_console.elf gw=$PAX_BUILD/mpx6-ext2-giveup
 rm -rf "$gw" && mkdir -p "$gw"
 if ! python3 -I "$D/giveup.py" --selftest > "$gw/selftest.log" 2>&1 || ! python3 -I "$D/mapped.py" --selftest >> "$gw/selftest.log" 2>&1 ||
-    ! python3 -I "$D/readonce.py" --selftest >> "$gw/selftest.log" 2>&1; then
+    ! python3 -I "$D/readonce.py" --selftest >> "$gw/selftest.log" 2>&1 || ! python3 -I "$D/greeting-test.py" >> "$gw/selftest.log" 2>&1; then
     bad "E15 selftest: $(tail -n 6 "$gw/selftest.log" | tr '\n' '|')"
     return
 elif [ ! -f "$gk" ]; then
