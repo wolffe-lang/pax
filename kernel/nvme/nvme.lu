@@ -238,7 +238,7 @@ const W_ADM: u64 = 32 // admin commands made
 const W_SAID: u64 = 33 // error lines said
 const W_ACTIVE: u64 = 34 // active namespaces the controller listed
 const W_ENABLED: u64 = 35 // CC.EN was set when found (1), CSTS.RDY (2)
-const W_NOTAKEN: u64 = 36 // namespaces not given a disk (PAX's four)
+const W_NOTAKEN: u64 = 36 // namespaces not given a disk (past NSMAX or UNITS)
 const W_FRAMES: u64 = 37 // frames held
 const W_SHUT: u64 = 38 // shut down at the end (1)
 const W_SLOT: u64 = 40 // slot s's request record (its kernel address), SLOTS of them
@@ -288,6 +288,15 @@ var unit1: u64 = 0
 var unit2: u64 = 0
 var unit3: u64 = 0
 var nunits: u64 = 0
+
+// What `start` left out: controllers past CTRLS, and namespaces past NSMAX or UNITS.
+var left: u64 = 0
+
+/// How many NVMe disks were left out, a controller PAX did not look at counted as one.
+pub fn left_out() -> u64 {
+    // # Safety: a scalar module var, written at boot with IF clear.
+    unsafe { left }
+}
 
 fn base() -> u64 {
     scratch.word(scratch.NVME)
@@ -618,13 +627,45 @@ pub fn start(pml4: u64, room: u64) -> u64 {
         let r = bring_up(pml4, i, FIRST_WINDOW + c)
         if r == UP {
             give_disks(c, room)
+            say_not_taken()
         }
         i = pci.find_class(CLASS, i + 1)
+    }
+    if i != pci.MAX {
+        let first = pci.bdf(i)
+        var over: u64 = 0
+        while i != pci.MAX {
+            over += 1
+            i = pci.find_class(CLASS, i + 1)
+        }
+        // # Safety: a scalar module var, written at boot with IF clear.
+        unsafe { left = left + over }
+        pci.say_left_out("nvme", over, "controller", "controllers", first, "drives", CTRLS)
     }
     if controllers() == 0 {
         return ABSENT
     }
     if count_disks() != 0 { UP } else { REFUSED }
+}
+
+/// The selected controller's namespaces that got no disk, said and counted: a controller none of whose namespaces is a
+/// disk has no line of its own (`report`), so they are said here.
+fn say_not_taken() {
+    let n = sw(W_NOTAKEN)
+    if n == 0 {
+        return
+    }
+    // # Safety: a scalar module var, written at boot with IF clear.
+    unsafe { left = left + n }
+    log.at(log.ERR)
+    log.put("nvme: nvme")
+    log.dec(sw(W_INST) as int)
+    log.put(": ")
+    log.dec(n as int)
+    log.put(if n == 1 { " namespace" } else { " namespaces" })
+    log.put(" left out: PAX drives ")
+    log.dec(UNITS as int)
+    log.end()
 }
 
 /// The selected controller's namespaces as disks, while there is room.
@@ -839,6 +880,7 @@ fn namespaces(idf: u64) {
             k += 1
         }
         put_sw(W_ACTIVE, seen)
+        put_sw(W_NOTAKEN, seen - n)
     } else {
         // A controller before NVMe 1.1 has no list: namespaces 1 to NSMAX.
         let nn = sw(W_NN)
@@ -848,6 +890,7 @@ fn namespaces(idf: u64) {
         list2 = 3
         list3 = 4
         put_sw(W_ACTIVE, n)
+        put_sw(W_NOTAKEN, nn - n)
     }
     var j: u64 = 0
     while j < n {
@@ -1400,11 +1443,6 @@ pub fn report(u: u64) {
             log.put(", write protected")
         }
         k += 1
-    }
-    if sw(W_NOTAKEN) != 0 {
-        log.put(" (")
-        log.dec(sw(W_NOTAKEN) as int)
-        log.put(" more not taken: PAX drives four disks)")
     }
     log.put("; the I/O queue pair: ")
     log.dec(sw(W_DEPTH) as int)

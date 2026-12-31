@@ -208,6 +208,15 @@ fn base() -> u64 {
     scratch.word(scratch.VBLK)
 }
 
+// The virtio disks `start` found with DISKS of them up already.
+var left: u64 = 0
+
+/// How many virtio disks were left out: DISKS were up already.
+pub fn left_out() -> u64 {
+    // # Safety: a scalar module var, written at boot with IF clear.
+    unsafe { left }
+}
+
 /// px79: how many disks are up.
 pub fn count_disks() -> u64 {
     // # Safety: a scalar module var, written at boot with IF clear.
@@ -348,20 +357,32 @@ fn refuse(what: str, v: u64) -> u64 {
 /// paging structures at `pml4`, up to DISKS. Call after `pci.scan`, IF
 /// clear. Answers UP when at least one is up, ABSENT (silent) when the
 /// bus has none, REFUSED when every one was refused (one line each says
-/// why).
+/// why). A disk past DISKS is not touched, and one line says how many there are.
 pub fn start(pml4: u64) -> u64 {
     if count_disks() != 0 {
         return UP
     }
     var found: u64 = 0
+    var over: u64 = 0
+    var first: u64 = 0
     var i: u64 = 0
-    while i < pci.count() && count_disks() < DISKS {
+    while i < pci.count() {
         let dv = pci.device(i)
         if pci.vendor(i) == virtio.VENDOR && (dv == 0x1001 || dv == 0x1042) {
             found += 1
-            let _r = start_one(pml4, i)
+            if count_disks() < DISKS {
+                let _r = start_one(pml4, i)
+            } else {
+                if over == 0 { first = pci.bdf(i) }
+                over += 1
+            }
         }
         i += 1
+    }
+    if over != 0 {
+        // # Safety: a scalar module var, written at boot with IF clear.
+        unsafe { left = over }
+        pci.say_left_out("blk", over, "virtio disk", "virtio disks", first, "drives", DISKS)
     }
     if found == 0 {
         return ABSENT

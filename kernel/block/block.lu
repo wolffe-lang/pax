@@ -1424,6 +1424,13 @@ pub fn start(pml4: u64) -> u64 {
     st(S_DISKS)
 }
 
+/// The disks the boot found and left out because a table had no more room, for /proc/pax-io (`disks-left-out`): each
+/// driver's, and the storage functions kernel/pci had no record for. A controller nobody looked at counts as one. Each
+/// was said when it was met. USB disks are not in it: they come and go, and each says so when it is refused.
+pub fn left_out() -> u64 {
+    vblk.left_out() + nvme.left_out() + ahci.left_out() + pci.left_storage()
+}
+
 /// Release the pages of an unpublished table, before any DMA or lookup.
 fn release_pages(first: u64, n: u64) {
     var i: u64 = 0

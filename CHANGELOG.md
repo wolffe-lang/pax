@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Disks that PAX cannot take are named at the boot.** PAX drives at most four virtio disks, four NVMe disks and four SATA
+  disks, and knows 64 PCI functions. What a machine has beyond that was left out, mostly without a word. The boot now says
+  how many disks, controllers or functions were left out and where the first one is, and the line `disks-left-out` in
+  `/proc/pax-io` gives the count. No more disks are taken than before.
+
 - **Ctrl+Alt+F1 and on switch between text terminals.** So does Alt+F1 and on. Each keeps its own screen and typing; half a
   typed password never appears on another. A terminal has to be opened by a program first: none has a login yet.
 
