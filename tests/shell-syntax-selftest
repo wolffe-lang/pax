@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""tests/shell-syntax-selftest: every shell script of tools/ and tests/ is one that bash can read. Nothing of them runs.
+
+    python3 -I tests/shell-syntax-selftest
+
+A script that does not parse stops each suite that calls it, after that suite's builds; this says it in a second.
+
+  Y1  the premise: bash refuses a `case` with a list of modes and no body, and takes the same with one.
+  Y2  every tracked file under tools/ and tests/ whose first line names sh or bash, or whose name ends in .sh, parses
+      (`bash -n`).
+
+The scripts are written for bash 4 or later, so an older one is passed over (macOS has 3.2 as /bin/bash).
+Exit 0 when every row held, 1 otherwise.
+"""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+fails = 0
+
+
+def say(ok, text):
+    global fails
+    fails += not ok
+    print(('PASS ' if ok else 'FAIL ') + text, flush=True)
+
+
+def new_enough(bash):
+    p = subprocess.run([bash, '-c', 'echo "${BASH_VERSINFO[0]}"'], capture_output=True, text=True)
+    return p.returncode == 0 and p.stdout.strip().isdigit() and int(p.stdout) >= 4
+
+
+def reads(bash, text):
+    """What bash says of a script it cannot read; '' for one it can."""
+    p = subprocess.run([bash, '-n'], input=text, capture_output=True)
+    return '' if p.returncode == 0 else p.stderr.decode(errors='replace').strip().splitlines()[0]
+
+
+candidates = [Path(d) / 'bash' for d in os.environ.get('PATH', os.defpath).split(os.pathsep) if d]
+BASH = next((str(b) for b in candidates if os.access(b, os.X_OK) and new_enough(b)), None)
+if BASH is None:
+    say(False, 'Y0 no bash of version 4 or later on PATH')
+    sys.exit(1)
+
+whole = b'case $1 in\n    a|b) echo one ;;\n    *) echo two ;;\nesac\n'
+doubled = whole.replace(b'    a|b) echo', b'    a)\n    a|b) echo')
+say(reads(BASH, whole) == '' and reads(BASH, doubled) != '', 'Y1 a case whose list has no body is refused, the same with one is not')
+
+names = subprocess.run(['git', '-C', str(ROOT), 'ls-files', '-z', 'tools', 'tests'], capture_output=True, check=True).stdout.split(b'\0')
+seen, wrong = 0, []
+for name in sorted(n.decode() for n in names if n):
+    path = ROOT / name
+    if path.is_symlink() or not path.is_file():
+        continue
+    text = path.read_bytes()
+    if path.suffix != '.sh' and not re.match(rb'#!\s*(?:/usr/bin/env\s+)?\S*?\b(?:ba)?sh\b', text):
+        continue
+    seen += 1
+    said = reads(BASH, text)
+    if said:
+        wrong.append(f'{name}: {said}')
+say(seen > 100 and not wrong, f'Y2 {seen} shell scripts parse' + ''.join('\n  | ' + w for w in wrong))
+print('shell-syntax-selftest: ' + ('PASS' if fails == 0 else f'FAIL ({fails})'))
+sys.exit(1 if fails else 0)
