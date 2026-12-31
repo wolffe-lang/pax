@@ -6,6 +6,9 @@
  *                            free blocks beside those before the first copy
  *   full-cache FS delete N   N copies of /src by read(2) and write(2), sync(2) and two seconds of quiet, then the
  *                            unlinks alone; the free blocks as above
+ *   full-cache FS again N    /src copied N times by copy_file_range(2) onto /mnt/out, made anew (O_TRUNC) each time,
+ *                            from an offset in /src that moves by 104729 bytes a round, and unlinked after each: how
+ *                            many rounds met an error or a short count, and the first of each
  *   full-cache FS map M      /m made M MiB long by ftruncate(2) (a hole), every page of it written through a shared
  *                            mapping, msync(2), fsync(2), and what they answered; then it waits for the power cut
  *
@@ -136,6 +139,37 @@ static void fill(void) {
     printf("CF filled errno=%d bytes=%lld\n", e, n);
 }
 
+static void again(int n) {
+    struct stat st;
+    long long errors = 0, shorts = 0, calls = 0;
+    if (stat("/mnt/src", &st) != 0) { printf("CF no-source errno=%d\n", errno); return; }
+    sync();
+    long long before = blocks_free();
+    for (int k = 0; k < n; k++) {
+        long long off = (long long)k * 104729 % 1000000, moved = 0, want = st.st_size - off;
+        int in = open("/mnt/src", O_RDONLY), out = open("/mnt/out", O_WRONLY | O_CREAT | O_TRUNC, 0644), e = 0, c = 0;
+        if (in < 0 || out < 0 || lseek(in, off, SEEK_SET) != off) e = errno;
+        while (!e && moved < want) {
+            ssize_t r = copy_file_range(in, NULL, out, NULL, (size_t)(want - moved), 0);
+            c++;
+            if (r < 0) e = errno;
+            else if (r == 0) break;
+            else moved += r;
+        }
+        if (in >= 0) close(in);
+        if (out >= 0) close(out);
+        if (e && errors++ < 8) printf("CF round %d errno=%d start=%lld moved=%lld of=%lld calls=%d\n", k, e, off, moved, want, c);
+        if (!e && (c > 1 || moved != want) && shorts++ < 8)
+            printf("CF round %d short start=%lld moved=%lld of=%lld calls=%d\n", k, off, moved, want, c);
+        calls += c;
+        unlink("/mnt/out");
+    }
+    sync();
+    printf("CF again rounds=%d errors=%lld short=%lld calls=%lld\n", n, errors, shorts, calls);
+    printf("CF full-waits copies=%lld\n", full_waits());
+    printf("CF free before=%lld after=%lld\n", before, blocks_free());
+}
+
 static void mapped(size_t len) {
     int fd = open("/mnt/m", O_RDWR | O_CREAT, 0644);
     if (fd < 0 || ftruncate(fd, (off_t)len) != 0) { printf("CF map-failed errno=%d\n", errno); return; }
@@ -160,7 +194,9 @@ int main(int argc, char **argv) {
     } else {
         int n = atoi(argv[3]);
         if (!strcmp(argv[2], "nospace")) fill();
-        if (!strcmp(argv[2], "map") || !strcmp(argv[2], "nospace")) mapped((size_t)n << 20); else copies(n, !strcmp(argv[2], "delete"));
+        if (!strcmp(argv[2], "map") || !strcmp(argv[2], "nospace")) mapped((size_t)n << 20);
+        else if (!strcmp(argv[2], "again")) again(n);
+        else copies(n, !strcmp(argv[2], "delete"));
         int u = umount("/mnt");
         printf("CF umount errno=%d\nCF end\n", u ? errno : 0);
     }
