@@ -6997,7 +6997,8 @@ fn mount_at(t: u64) -> u64 {
 
 /// px67: MS_REMOUNT of the mount whose root node `t` is: -EINVAL for a
 /// directory that is no mount's root (measured: `/etc`); read-only while
-/// a file of the volume is open for writing -EBUSY (measured); else
+/// a file of the volume is open for writing -EBUSY (measured), or while
+/// one that has lost its last name is still held (as Linux answers); else
 /// kernel/tree's `remount`, the flags MS_NOSUID, MS_NODEV, MS_NOEXEC
 /// kept for /proc/self/mounts' line. The kernel's own trees (/dev,
 /// /proc, /sys) and the memory's root on the ISO way have no read-only
@@ -7019,7 +7020,7 @@ fn remount_at(a: u64, t: u64, fl: u64) -> u64 {
         }
         return 0
     }
-    if ro && writer_on(v + 1) {
+    if ro && (writer_on(v + 1) || tree.nameless(m)) {
         return neg(EBUSY)
     }
     let e = tree.remount(m, ro)
