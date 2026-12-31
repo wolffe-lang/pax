@@ -3,8 +3,8 @@
 # e2fsprogs and root (the images' owners are set). `ci` is the hosted job's: a few points of each kind.
 set -euo pipefail
 . "$(dirname "$0")/../../tools/lib.sh"
-[ $# = 1 ] || { [ $# = 2 ] && { case $2 in done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios|bios-only|bios-today|esp|many|ci) true ;; *) false ;; esac; }; } ||
-    die 'usage: whole WORK [done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios|bios-only|bios-today|esp|many|ci]'
+[ $# = 1 ] || { [ $# = 2 ] && { case $2 in done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios|bios-only|bios-today|esp|many|ci|one-entry) true ;; *) false ;; esac; }; } ||
+    die 'usage: whole WORK [done|first|rerun|borrowed|writes-stick|writes-armed|writes-ext2|writes-kinds|platforms|bios|bios-only|bios-today|esp|many|ci|one-entry]'
 need python3 mke2fs debugfs e2fsck qemu-system-x86_64 xorriso cc clang readelf strip
 mkdir -p "$1"
 if [ "${2:-}" = platforms ]; then
@@ -34,6 +34,22 @@ assert text.count(mark) == 1, 'upgrade.lu has no one place of the decision'
 plant = ('    fs_rename("{TARGET_ROOT}/zz/last.pax-tmp", "{TARGET_ROOT}/zz/last") else |_| {}\n'
          '    fs_sync_dir("{TARGET_ROOT}/zz") else |_| {}\n')
 open(path, 'w').write(text.replace(mark, plant + mark))
+PLANT
+    "$work/plant/tree/tools/mkinstall" "$work/plant/out" install
+    cp "$work/plant/out/pax-install" "$work/bin/pax-install-plant"
+    strip "$work/bin/pax-install-plant"
+fi
+if [ "${2:-}" = one-entry ]; then
+    # The planted control: the finisher is told to put the one-entry menu back.
+    rm -rf "$work/plant"
+    mkdir -p "$work/plant/tree"
+    cp -R "$PAX_ROOT/tools" "$PAX_ROOT/user" "$PAX_ROOT/kernel" "$work/plant/tree/"
+    python3 -I - "$work/plant/tree/user/install/upgrade.lu" <<'PLANT'
+import sys
+path, mark = sys.argv[1], 'durable_text(conf, profile_config_text(uuid, profile))'
+text = open(path).read()
+assert text.count(mark) == 1, 'upgrade.lu has no one place that makes the menu'
+open(path, 'w').write(text.replace(mark, 'durable_text(conf, profile_config_text_single(uuid, profile))'))
 PLANT
     "$work/plant/tree/tools/mkinstall" "$work/plant/out" install
     cp "$work/plant/out/pax-install" "$work/bin/pax-install-plant"
