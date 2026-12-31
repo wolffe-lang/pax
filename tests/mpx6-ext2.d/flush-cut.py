@@ -29,6 +29,10 @@ the control shows it too, `tail` (both systems write a file's zeroed end in plac
 it); no cut goes back from new to old, the last one is new, every call answered 0 and every e2fsck exits 0. A cut
 disk PAX has replayed is mounted by PAX once more, and that may change no byte of it.
 
+Where the plan takes more than one transaction (`wide`), the mount after a cut has work of its own. The first cut that
+reads as new is therefore mounted by PAX on the recording disk again, and each durable point of that mount is a second
+cut, replayed by both: `replayed-by=pax-again` and `linux-again`. Each must read as new.
+
 Of each cut disk, before anything replays it, two marks are read as well: the journal superblock's s_start (not
 zero: the log holds transactions) and needs_recovery in the superblock (ext4's Super Block and Journal documents).
 `marks` counts the four pairs; a log in use without needs_recovery is a disk whose writer let the flag go too soon.
@@ -592,8 +596,57 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
         for k, (cls, why, rc) in enumerate(cuts):
             if cls not in ("old", "new") or rc:
                 print(f"  cut {k}: {cls}, e2fsck {rc}{': ' + why if why else ''}", flush=True)
+        if writer == r == "pax" and "wide" in case["base"]:
+            first = next((k for k, c in enumerate(cuts) if c[0] == "new"), None)
     now.unlink()
+    if writer == "pax" and "wide" in case["base"]:
+        if first is None:
+            print(f"FAIL FC-{cname} written-by=pax replayed-by=pax-again: no cut reads as new", flush=True)
+            rows.append(("FAIL", cname, writer, "pax-again", []))
+        else:
+            recut(rig, cname, case, held.epochs[:first + 1], base, out, one, pool, rows, table)
     shutil.rmtree(out)
+
+
+def apply(image, epoch):
+    with image.open("r+b") as f:
+        for sector, data in epoch:
+            f.seek(sector * 512)
+            f.write(data)
+
+
+def recut(rig, cname, case, epochs, base, out, one, pool, rows, table):
+    """The recovery of the cut that `epochs` leave, itself cut at each of its durable points."""
+    start = copy(base, out / "start.img")
+    for epoch in epochs:
+        apply(start, epoch)
+    disk = copy(start, out / "again.img")
+    held = rig.flushdisk(disk, out / "t")
+    held.start()
+    rig.pax(out / "again-write", disk, read_plan(case), sock=out / "t")
+    held.join(timeout=60)
+    if held.is_alive() or held.error or not held.epochs:
+        raise ToolError(f"{cname}: the recovery on the recording disk: {held.error or held.stats}")
+    disk.unlink()
+    jobs = {"pax": [], "linux": []}
+    for k, epoch in enumerate(held.epochs):
+        apply(start, epoch)
+        for r in jobs:
+            jobs[r].append(pool.submit(one, r, f"again{k}", copy(start, out / f"{r}-again{k}.img"), False))
+        for r in jobs:
+            if k >= 4:
+                jobs[r][k - 4].result()
+    for r in jobs:
+        cuts = [j.result() for j in jobs[r]]
+        ok, _control, said = judge([], cuts)
+        ok = ok and all(c[0] == "new" for c in cuts)
+        rows.append(("PASS" if ok else "FAIL", cname, "pax", r + "-again", cuts))
+        print(f"{'PASS' if ok else 'FAIL'} FC-{cname} written-by=pax replayed-by={r}-again: from cut {len(epochs) - 1}, "
+              f"{said}", flush=True)
+        for k, (cls, why, rc) in enumerate(cuts):
+            table.append(f"{cname}\tpax\t{r}-again\t{k}\t{cls}\t{rc}\t{why}")
+            if cls != "new" or rc:
+                print(f"  cut {k}: {cls}, e2fsck {rc}{': ' + why if why else ''}", flush=True)
 
 
 def run(repo, work, named):
