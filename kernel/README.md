@@ -782,7 +782,11 @@ cells, rounding up. At 160 by 50 cells a line takes 34 frames, or 136 KiB. There
 The terminal handle is pinned by its controlling session or an open file, never exposed as a device number.
 Releasing the session retires that handle; an inherited descriptor then hangs up rather than following the name.
 
-The keyboard, pointer and serial port still feed the first line. The other lines are root’s, mode 0600; neither
+One line is on the screen, and the keyboard and pointer are its own; COM1 stays with the first line. Alt and a
+function key, with Ctrl or without, puts another open line there (`console/`'s `go_to`, `screen/`'s `show_line`): taken
+before a byte is made of it, on both keyboards. The shown line's parser words are the ones in `screen/`'s record;
+the first line's wait in the shown line's own page. A key, a modifier or a button held across the switch belongs to
+neither side until it is let go. A fault takes the first line's screen back. The other lines are root’s, mode 0600; neither
 a display grant nor a forced takeover of an occupied terminal is available there. They answer cursor queries
 through their own line discipline. Numbered nodes use major 4 and their line number before the serial range,
 then major 60 with the same minor so tty64 is not ttyS0.

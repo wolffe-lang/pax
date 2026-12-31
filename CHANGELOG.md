@@ -7,6 +7,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Ctrl+Alt+F1 and on switch between text terminals.** So does Alt+F1 and on. Each keeps its own screen and typing; half a
+  typed password never appears on another. A terminal has to be opened by a program first: none has a login yet.
+
 - **Numbered text terminals.** A session on `/dev/tty2` can change its modes, write and ask its cursor position
   without moving the cursor or changing the picture on `/dev/tty1`. The extra grids are allocated on demand.
 
