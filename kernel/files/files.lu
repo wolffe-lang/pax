@@ -3427,7 +3427,7 @@ fn node_poll(k: u64, n: u64, acc: u64) -> (u64, u64, u64) {
 
 fn line_poll(i: u64) -> (u64, u64, u64) {
     let t = ofw(i, O_LINE)
-    if !vterm.live(t) { return (POLLIN | POLLOUT | POLLERR | POLLHUP, 0, 0) } // as a pty's slave hung up
+    if !vterm.live(t) { return (POLLHUP | POLLERR, 0, 0) }
     sched.wait_key(sched.KEY_CON, vterm.number(t))
     (if console.readable(t) { POLLIN | POLLOUT } else { POLLOUT }, 0, 0)
 }
@@ -6117,7 +6117,7 @@ pub fn read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
         // px48: a background reader of its controlling terminal is sent
         // SIGTTIN (or told -EIO): kernel/console's `job`.
         let t = console_line(a, fd)
-        if t == 0 { return 0 } // hung up: end of file, again and again, as a pty's slave
+        if t == 0 { return neg(EIO) }
         let j = console.job(t, console.J_READ)
         if j != 0 {
             return j
