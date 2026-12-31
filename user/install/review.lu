@@ -1,0 +1,265 @@
+//! The review list (docs/INSTALL-REVIEW.md): what an install would erase,
+//! keep and write, one JSON object a line, for a person through a second
+//! face. Read only. The same facts name the disk that was reviewed.
+
+use diskio
+use reader
+use std.x.crypto.sha2
+
+struct PartFacts { slot: int, first: int, last: int, kind: str, id: str, system: str, label: str }
+
+struct DiskFacts {
+    name: str,
+    model: str,
+    serial: str,
+    bytes: int,
+    sector: int,
+    table: str,
+    table_id: str,
+    parts: List[PartFacts],
+}
+
+/// A name read from a disk is someone else's text: printable ASCII stays,
+/// every other byte is written out, so none of it can act on a terminal.
+fn safe_name(raw: List[byte]) -> str {
+    var end = raw.len
+    while end > 0 &&
+        (raw[end - 1] == 32 as byte || raw[end - 1] == 10 as byte || raw[end - 1] == 0 as byte) {
+        end -= 1
+    }
+    var out = ""
+    for i in 0..end {
+        let n = raw[i] as int
+        if n == 92 {
+            out += "\\\\"
+        } else if n >= 32 && n <= 126 {
+            out += n as char
+        } else {
+            out += "\\x{diskio.hex_byte(raw[i]).lower()}"
+        }
+    }
+    out
+}
+
+fn sys_name(path: str) -> str {
+    let raw = fs_read_bytes(path) else |_| { return "" }
+    safe_name(raw)
+}
+
+/// A size for a person, in the installer's own units.
+fn review_size(bytes: int) -> str {
+    if bytes < 100000000 { return "less than 0.1 GB" }
+    size_text(bytes)
+}
+
+fn read_table(fd: int, mut d: DiskFacts) {
+    let mbr = diskio.exact(fd, 0, reader.SECTOR) else |_| {
+        d.table = "unreadable"
+        return
+    }
+    let table = reader.recognize(fd, d.bytes / reader.SECTOR, mbr, false) else |e| {
+        match e {
+            no_table => { d.table = "none" },
+            _ => { d.table = "unreadable" },
+        }
+        return
+    }
+    d.table = table.kind
+    d.table_id = table.id
+    for p in table.parts {
+        let v = reader.volume(fd, p) else |_| {
+            reader.Volume { kind: "filesystem unreadable", label: "" }
+        }
+        // The reader's label is quoted and ASCII already; the quotes go.
+        let label = if v.label.len < 2 then "" else v.label[1..v.label.len - 1]
+        let system = if v.kind == "filesystem not recognized" then "not recognized" else v.kind
+        (mut d.parts).push(
+            copy PartFacts {
+                slot: p.slot,
+                first: p.first,
+                last: p.last,
+                kind: p.kind,
+                id: p.id,
+                system: system,
+                label: label,
+            },
+        )
+    }
+}
+
+fn disk_facts(t: Target) -> DiskFacts {
+    var serial = sys_name("/sys/block/{t.name}/device/serial")
+    if serial.len == 0 { serial = sys_name("/sys/block/{t.name}/serial") }
+    var d = DiskFacts {
+        name: t.name,
+        model: sys_name("/sys/block/{t.name}/device/model"),
+        serial: serial,
+        bytes: t.bytes,
+        sector: t.sector,
+        table: "unreadable",
+        table_id: "",
+        parts: List[PartFacts](),
+    }
+    if t.sector != reader.SECTOR { return d }
+    let raw = raw_open("/dev/{t.name}", 657408) else |_| { return d }
+    let adopted = fs_adopt(raw) else |_| -1
+    defer { if adopted < 0 { raw_close(raw) } }
+    let fd = if adopted >= 0 then adopted else (fs_open_mode("/dev/fd/{raw}", 5) else |_| -1)
+    if fd < 0 { return d }
+    defer fs_close(fd) else |_| {}
+    read_table(fd, mut d)
+    d
+}
+
+/// What makes it the same disk. Not the kernel's name or attach order.
+fn review_id(d: DiskFacts) -> str {
+    var text = "model {d.model}\nserial {d.serial}\nbytes {d.bytes}\nsector {d.sector}\ntable {d.table} {d.table_id}\n"
+    for p in d.parts { text += "part {p.slot} {p.first} {p.last} {p.kind} {p.id}\n" }
+    sha2.to_hex(sha2.sum256(text.bytes()))
+}
+
+/// Why the disk under `target` may not be written on the strength of this
+/// review, "" when it is the reviewed disk and no other can be taken for it.
+fn review_refusal(disks: List[Disk], reviewed: str, target: str) -> str {
+    var found = List[str]()
+    for d in disks {
+        if review_id(disk_facts(d.target)) == reviewed { (mut found).push(d.target.name) }
+    }
+    if found.len > 1 { return "two disks have the same facts and cannot be told apart" }
+    if found.len == 0 { return "the disk /dev/{target} has changed since it was reviewed" }
+    if found[0] != target { return "the reviewed disk is now /dev/{found[0]}, not /dev/{target}" }
+    ""
+}
+
+fn kept_because(d: Disk) -> str {
+    if d.live { return "the boot stick" }
+    if d.reason.len == 0 { return "not the disk chosen" }
+    d.reason
+}
+
+fn print_disk(d: DiskFacts, erased: bool, because: str) {
+    let q = reader.quoted
+    let fate = if erased then "erased" else "kept"
+    print(
+        "{{\"v\":1,\"record\":\"disk\",\"disk\":{q(d.name)},\"model\":{q(d.model)},\"serial\":{q(d.serial)}," +
+            "\"bytes\":\"{d.bytes}\",\"size\":{q(review_size(d.bytes))},\"table\":{q(d.table)}," +
+            "\"table_id\":{q(d.table_id)},\"fate\":\"{fate}\",\"because\":{q(because)}}}",
+    )
+    let lost = if erased then "lost" else "kept"
+    for p in d.parts {
+        let bytes = (p.last - p.first + 1) * reader.SECTOR
+        print(
+            "{{\"v\":1,\"record\":\"volume\",\"disk\":{q(d.name)},\"slot\":{p.slot},\"bytes\":\"{bytes}\"," +
+                "\"size\":{q(review_size(bytes))},\"system\":{q(p.system)},\"name\":{q(p.label)},\"fate\":\"{lost}\"}}",
+        )
+    }
+}
+
+fn print_write(entry: int, phase: str, disk: str, what: str, ranges: List[List[int]]) {
+    var list = ""
+    var bytes = 0
+    for r in ranges {
+        if list.len != 0 { list += "," }
+        list += "[\"{r[0]}\",\"{r[1]}\"]"
+        bytes += r[1]
+    }
+    let q = reader.quoted
+    print(
+        "{{\"v\":1,\"record\":\"write\",\"entry\":{entry},\"phase\":{q(phase)},\"disk\":{q(disk)}," +
+            "\"what\":{q(what)},\"ranges\":[{list}],\"size\":{q(review_size(bytes))}}}",
+    )
+}
+
+/// The steps the apply runs, from the same actions and clears, with where
+/// each may write. Steps that only read back have no record.
+fn print_writes(p: Plan, tools: str) -> int ! {io} {
+    let disk = p.target.name
+    let start = root_start(p.profile)
+    let esp = [[ESP_START, start - ESP_START]]
+    print_write(1, "log", disk, "the install record", [[LOG_OFFSET, LOG_CAPACITY]])
+    var entry = 1
+    for a in actions(p, "", "", tools)? {
+        if a.phase.starts_with("verify") { continue }
+        entry += 1
+        if a.phase == "gpt" {
+            let ranges = [[0, 34 * 512], [p.target.bytes - 33 * 512, 33 * 512]]
+            print_write(entry, a.phase, disk, "a new partition table", ranges)
+            for w in wipes(p) {
+                entry += 1
+                print_write(entry, w.phase, disk, "old data cleared: {w.why}", w.ranges)
+            }
+        } else if a.phase == "fat" {
+            print_write(entry, a.phase, disk, "a new EFI partition", esp)
+        } else if a.phase.starts_with("mkdir-") {
+            print_write(entry, a.phase, disk, "a folder on the EFI partition", esp)
+        } else if a.phase.starts_with("copy-boot-") {
+            print_write(entry, a.phase, disk, "a boot file", esp)
+        } else if a.phase == "root" {
+            print_write(entry, a.phase, disk, "the new system", [[start, p.root_bytes]])
+        } else if a.phase == "limine" {
+            // Everything before the EFI partition but the install record.
+            let ranges = [
+                [0, LOG_OFFSET],
+                [LOG_OFFSET + LOG_CAPACITY, ESP_START - LOG_OFFSET - LOG_CAPACITY],
+            ]
+            print_write(entry, a.phase, disk, "the boot loader for BIOS starts", ranges)
+        } else {
+            print_write(entry, a.phase, disk, a.phase, [[0, p.target.bytes]])
+        }
+    }
+    entry
+}
+
+/// `--review`: the list for one choice, or the one line that says why not.
+fn review_main(
+    disks: List[Disk],
+    target: str,
+    seed: str,
+    user: str,
+    games: str,
+    profile: str,
+    tools: str,
+) -> int {
+    var chosen = Target {
+        name: "",
+        identity: "",
+        bytes: 0,
+        sector: 0,
+        readonly: false,
+        mounted: false,
+        running_root: false,
+    }
+    var why = "no such disk"
+    for d in disks {
+        if d.target.name == target {
+            why = d.reason
+            chosen = copy d.target
+        }
+    }
+    if why.len != 0 { return review_refused("disk", why) }
+    let p = make_plan(chosen, seed, user, games, profile) else |e| {
+        return review_refused("plan", "{e}")
+    }
+    let facts = disk_facts(chosen)
+    let q = reader.quoted
+    print(
+        "{{\"v\":1,\"record\":\"review\",\"id\":\"{review_id(facts)}\",\"profile\":{q(p.profile)},\"games\":{p.games}}}",
+    )
+    print_disk(facts, true, "the disk chosen")
+    for d in disks {
+        if d.target.name == target { continue }
+        print_disk(disk_facts(d.target), false, kept_because(d))
+    }
+    let writes = print_writes(p, tools) else |_| {
+        return review_refused("writes", "the steps could not be listed")
+    }
+    print("{{\"v\":1,\"record\":\"end\",\"writes\":{writes}}}")
+    0
+}
+
+fn review_refused(code: str, reason: str) -> int {
+    print(
+        "{{\"v\":1,\"record\":\"refused\",\"code\":\"{code}\",\"reason\":{reader.quoted(reason)}}}",
+    )
+    1
+}
