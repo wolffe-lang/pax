@@ -188,6 +188,12 @@ def frozen_case(name, opts, keys, want, status, *, tty=False):
     else:
         p = subprocess.run([program, *opts], input=keys, capture_output=True, timeout=5)
         got = p.returncode, p.stdout, p.stderr
+    if records := os.environ.get('PAX_UI_GOLDEN_RECORDS'):
+        save = Path(records)
+        save.mkdir(parents=True, exist_ok=True)
+        (save / f'{name}.stdout').write_bytes(got[1])
+        (save / f'{name}.stderr').write_bytes(got[2])
+        (save / f'{name}.exit').write_text(f'{got[0]}\n', encoding='ascii')
     if got != (status, want, b''):
         common = next((i for i, (a, b) in enumerate(zip(got[1], want)) if a != b), min(len(got[1]), len(want)))
         print(f'FAIL I-ui-golden-{name}: exit {got[0]} expected {status}; first stdout difference at {common}; '
