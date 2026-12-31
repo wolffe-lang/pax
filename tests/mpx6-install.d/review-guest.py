@@ -20,6 +20,13 @@ I-progress-file   an install told to report writes its events to a new file that
 I-progress-moved, I-progress-twin
                   a refused install says so in that file, with its code.
 I-progress-taken  a file that is there already refuses the install.
+I-person-plain    on a stick whose list names no disk, a person who agreed to
+                  the review installs, and every other guard still refuses.
+I-person-unsaid   without that word the same install is refused, as is one with
+                  a typed line; the word for another review is no word.
+I-person-listed   a list that names another disk still binds.
+I-person-damaged  so does a list with a line that cannot be read.
+I-person-serial   a disk that reports no serial number, and two such disks.
 I-review-refused  a disk that cannot be used, and a choice no plan can be made
                   from, are each also said to the person in one line.
 """
@@ -89,21 +96,21 @@ for root, tree in (('source', source), ('payload', payload)):
     extra.extend(f'/{root}{name}={path}:644' for name, path in tree.items())
 
 
-def stick_for(label, commands):
+def stick_for(label, commands, allow=None):
     """A live stick whose run list is COMMANDS, and the fixture's disks."""
     here = work / label
     disks = D['fixture'](repo, here, packed, packed, mount, kernel, limine, visits=0,
-                         paxpart=packed / 'paxpart',
+                         paxpart=packed / 'paxpart', allow=allow,
                          run_prefix='/bin/mount -t tmpfs tmpfs /tmp\n' + commands, extra_paths=extra)
     return here, disks
 
 
 def boot(here, stick, drives, extra_qemu=()):
-    """Boot STICK with DRIVES [(image, serial)] as virtio disks vda, vdb, ..."""
+    """Boot STICK with DRIVES [(image, serial)] as virtio disks vda, vdb, ...; a serial of None is not reported."""
     log = here / 'session.log'
     args = []
     for image, serial in drives:
-        args += ['--drive', f'{image};serial={serial}']
+        args += ['--drive', str(image) if serial is None else f'{image};serial={serial}']
     with (here / 'halt.log').open('wb') as halt:
         booted = subprocess.run([str(repo / 'tools/qemu-halt'), '--firmware', 'bios', '--elf', str(kernel),
                                  '--accel', 'auto', '--serial', str(log), '--timeout', '1200', '--marker', 'halt',
@@ -456,6 +463,88 @@ def progress_taken():
     return line
 
 
+SHIPPED = (repo / 'boot/install-targets').read_text()
+AGREED = INSTALL.rstrip('\n') + ' --person-agreed {id}\n'
+DONE = 'phase result: complete'
+
+
+def person_plain():
+    # The stick as it is shipped. vdb is mounted and vdc can only be read; the stick is the fourth guard.
+    target = work / 'person.img'
+    shutil.copyfile(pristine, target)
+    commands = (f'/bin/mount -o ro /dev/vdb1 /mnt\n{CHOICES}' + REVIEW.format(disk='vda') + REVIEW.format(disk='vdb')
+                + REVIEW.format(disk='vdc') + REVIEW.format(disk='sda') + AGREED.format(disk='vda', id=review_id()))
+    there, (stick2, empty2, _two, _mbr, _damaged, mounted2) = stick_for('person', commands, SHIPPED)
+    before = [D['sha'](p) for p in (mounted2, empty2)]
+    drives = [(target, 'SCREEN-DATA'), (mounted2, 'SCREEN-MOUNTED'), (Path(f'{empty2},ro'), 'SCREEN-EMPTY')]
+    text = boot(there, stick2, drives)
+    assert [D['sha'](p) for p in (mounted2, empty2)] == before, 'another disk was written'
+    got = records(text)
+    can = {r['disk']: (r['can'], r['because']) for r in got if r['record'] == 'disk' and 'can' in r}
+    assert can == {'vda': (True, 'the install allow-list names no disk, so a person can confirm it'), 'vdb': (False, 'mounted'),
+                   'vdc': (False, 'read-only'), 'sda': (False, 'a PAX live medium (the boot stick, or a copy of it)')}, can
+    heads = [(r['record'], r.get('confirm'), r.get('reason')) for r in got if r['record'] in ('review', 'refused')]
+    assert heads == [('review', 'person', None), ('refused', None, 'mounted'), ('refused', None, 'read-only'),
+                     ('refused', None, 'a PAX live medium (the boot stick, or a copy of it)')], heads
+    assert any(line.startswith(DONE) for line in text.split('\n')), f'the install did not finish: {said(text)}'
+    return 'installed with the shipped list; a mounted disk, a read-only disk and the stick are refused'
+
+
+def person_unsaid():
+    typed = ('/bin/pax-install --install --target vda --confirm yes --seed transcript --user pax --games no '
+             '--source /source --payload /payload\n')
+    other = AGREED.format(disk='vda', id=review_id()).replace(f'--person-agreed {review_id()}', '--person-agreed ' + '0' * 64)
+    there, (stick2, *_rest) = stick_for('unsaid', INSTALL.format(disk='vda', id=review_id()) + other + typed, SHIPPED)
+    before = D['sha'](two)
+    text = boot(there, stick2, [(two, 'SCREEN-DATA')])
+    assert D['sha'](two) == before, 'the disk was written'
+    lines = [line for line in text.split('\n') if line.startswith(('pax-install: ', 'usage: pax-install'))]
+    want = 'pax-install: refused: no usable install allow-list ('
+    assert len(lines) == 3 and lines[0].startswith(want) and lines[1].startswith('usage: ') and lines[2].startswith(want), lines
+    return 'a review alone, the word for another review and a typed line are refused'
+
+
+def person_bound(label, allow, reason):
+    there, (stick2, *_rest) = stick_for(label, CHOICES + AGREED.format(disk='vda', id=review_id()), allow)
+    before = D['sha'](two)
+    text = boot(there, stick2, [(two, 'SCREEN-DATA')])
+    assert D['sha'](two) == before, 'the disk was written'
+    can = {r['disk']: r['can'] for r in records(text) if r['record'] == 'disk'}
+    assert can == {'vda': False, 'sda': False}, can
+    lines = said(text)
+    assert len(lines) == 1 and lines[0].startswith('pax-install: refused: ') and reason in lines[0], lines
+    return lines[0]
+
+
+def person_listed():
+    return person_bound('listed', SHIPPED + 'model= serial=SCREEN-OTHER\n', 'not on the install allow-list: /dev/vda')
+
+
+def person_damaged():
+    return person_bound('damaged-list', SHIPPED + 'serial=SCREEN-DATA\n', 'the list refuses every disk')
+
+
+def person_serial():
+    # No serial number: the id is another one, so it is asked for first.
+    there, (stick2, *_rest) = stick_for('no-serial', REVIEW.format(disk='vda'), SHIPPED)
+    text = boot(there, stick2, [(two, None)])
+    got = [r for r in records(text) if r['record'] == 'review']
+    assert len(got) == 1 and got[0]['confirm'] == 'person' and got[0]['id'] != review_id(), said(text)
+    agreed = AGREED.format(disk='vda', id=got[0]['id'])
+    target, first, second = (work / f'no-serial-{n}.img' for n in 'abc')
+    for path in (target, first, second):
+        shutil.copyfile(pristine, path)
+    there, (stick2, *_rest) = stick_for('no-serial-install', agreed, SHIPPED)
+    text = boot(there, stick2, [(target, None)])
+    assert any(line.startswith(DONE) for line in text.split('\n')), f'the install did not finish: {said(text)}'
+    there, (stick2, *_rest) = stick_for('no-serial-twin', agreed, SHIPPED)
+    before = D['sha'](first), D['sha'](second)
+    text = boot(there, stick2, [(first, None), (second, None)])
+    assert (D['sha'](first), D['sha'](second)) == before, 'a disk was written'
+    assert any('cannot be told apart' in line for line in said(text)), said(text)
+    return 'one is installed after the person agreed; of two that look alike neither is written'
+
+
 row('I-review-choices', choices)
 row('I-review-list', listed)
 row('I-review-starts', starts)
@@ -469,6 +558,11 @@ row('I-progress-file', progress_file)
 row('I-progress-moved', progress_moved)
 row('I-progress-twin', progress_twin)
 row('I-progress-taken', progress_taken)
+row('I-person-plain', person_plain)
+row('I-person-unsaid', person_unsaid)
+row('I-person-listed', person_listed)
+row('I-person-damaged', person_damaged)
+row('I-person-serial', person_serial)
 row('I-review-refused-disk', refused_disk)
 row('I-review-refused-plan', refused_plan)
 sys.exit(1 if failures else 0)
