@@ -3,10 +3,19 @@
 //! description. Only a live handle can be acquired by number. Session loss
 //! drops the grids and input immediately; an old open file pins just its
 //! retired handle and can never name a replacement. All under the kernel lock.
+//!
+//! A line's two grids are frames mapped as one range, at an address made from
+//! its number, so that a cell of any line is found as the console's is:
+//! `kernel/screen` keeps one address, not a rule for each kind of line. The
+//! ranges hold every number a device can have. One costs its cells' frames and
+//! a page table, all given back when the line ends.
 
 use boot_info
 use frames
+use paging
+use panic
 use screen
+use tlb
 
 extern "c" let pax_con_state: *u64
 
@@ -16,11 +25,18 @@ const HEAD: u64 = 96
 const COUNT: u64 = 97
 
 // In a state frame: 128 words of line discipline, then the screen's 96
-// words, then two arrays of grid frame addresses. At the renderer's largest
-// geometry these need 160 words. The directory and lifetime occupy the tail.
+// words. The directory and lifetime occupy the tail.
 pub const SCREEN: u64 = 1024
 
-const GRIDS: u64 = 224
+// PML4 slots 418 to 421: 2 MiB, one page table's reach, for each of the 2^20
+// numbers. The visible grid lies at the start, the alternate GRID_BYTES on.
+const WINDOW: u64 = 0xffffd10000000000
+
+const SPAN: u64 = 2097152
+
+const SLOT: u64 = 549755813888 // what one PML4 entry covers
+
+const PAGE: u64 = 4096
 
 const NAME: u64 = 504
 
@@ -67,8 +83,19 @@ fn configured() -> u64 {
     if v == 0 { 6 } else { v }
 }
 
+fn grids(n: u64) -> u64 { WINDOW + n * SPAN }
+
+/// Before the first process: its space copies the kernel's top entries, so
+/// those of every configured line's range are made here, two frames for each.
 pub fn start() {
     put(control(), COUNT, configured())
+    var at = WINDOW
+    while at <= grids(count()) {
+        if !paging.kernel_upper(paging.live(), at) {
+            panic.fail("vterm: no frame for the grids' tables at", at)
+        }
+        at += SLOT
+    }
 }
 
 pub fn count() -> u64 { get(control(), COUNT) }
@@ -100,6 +127,48 @@ pub fn find(n: u64) -> u64 {
     item
 }
 
+/// Page `i` of line `n`'s two grids, `per` pages each.
+fn grid_page(n: u64, per: u64, i: u64) -> u64 {
+    grids(n) + i / per * screen.GRID_BYTES + i % per * PAGE
+}
+
+/// The promised frames of line `n`'s grids mapped. False, and the promises
+/// given back, when there is no frame for the page table.
+fn map_grids(n: u64, per: u64) -> bool {
+    var i: u64 = 0
+    while i < per * 2 {
+        let pa = frames.alloc_promised()
+        let made = paging.map(paging.live(), grid_page(n, per, i), pa, paging.RW | paging.NX) else 99
+        if made == 99 {
+            if i != 0 { panic.fail("vterm: a grid's page was refused at", grid_page(n, per, i)) }
+            frames.free(pa)
+            frames.uncharge(per * 2 - 1)
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+/// Line `n`'s grids unmapped on every processor, then their frames and their
+/// page table freed.
+fn free_grids(n: u64, per: u64) {
+    let pml4 = paging.live()
+    tlb.batch_begin(pml4)
+    var i: u64 = 0
+    while i < per * 2 {
+        let pa = paging.unmap_batch(pml4, grid_page(n, per, i)) else 0
+        if pa == 0 { panic.fail("vterm: a grid's page was not mapped", grid_page(n, per, i)) }
+        tlb.batch_free(pml4, pa)
+        i += 1
+    }
+    tlb.batch_end(pml4)
+    paging.drop_kernel_table(pml4, grids(n))
+}
+
+/// Where the cells of line `t` are, for `screen.start_line`.
+pub fn cells(t: u64) -> u64 { grids(number(t)) }
+
 /// Acquire one open description. Only first open needs storage. Reserve
 /// everything before publishing a handle so failure leaves no partial line.
 pub fn open(n: u64, cols: u64, rows: u64, root: bool) -> (u64, bool) {
@@ -109,11 +178,11 @@ pub fn open(n: u64, cols: u64, rows: u64, root: bool) -> (u64, bool) {
         return (item, false)
     }
     let per = (cols * rows + 511) / 512
-    if per == 0 || GRIDS + per * 2 > NAME || !frames.charge_for(2 + per * 2, root) {
+    // The state, the input ring, the grids and the page table that maps them.
+    if per == 0 || !frames.charge_for(3 + per * 2, root) {
         return (0, false)
     }
-    let base = frames.hhdm()
-    let t = base + frames.alloc_promised()
+    let t = frames.hhdm() + frames.alloc_promised()
     var i: u64 = 0
     while i < 512 {
         put(t, i, 0)
@@ -122,11 +191,12 @@ pub fn open(n: u64, cols: u64, rows: u64, root: bool) -> (u64, bool) {
     put(t, NAME, n)
     put(t, OPENS, 1)
     put(t, RING, frames.alloc_promised())
-    put(t, PAGES, per * 2)
-    i = 0
-    while i < per * 2 {
-        put(t, GRIDS + i, base + frames.alloc_promised())
-        i += 1
+    put(t, PAGES, per)
+    frames.uncharge(1) // kernel/paging takes the table itself, at the first page
+    if !map_grids(n, per) {
+        frames.free(ring(t))
+        frames.free(t - frames.hhdm())
+        return (0, false)
     }
     put(t, NEXT, get(control(), HEAD))
     put(control(), HEAD, t)
@@ -147,11 +217,7 @@ pub fn retire(t: u64) {
         if prev == 0 { put(control(), HEAD, get(t, NEXT)) } else { put(prev, NEXT, get(t, NEXT)) }
         put(t, DEAD, 1)
         frames.free(ring(t))
-        var i: u64 = 0
-        while i < get(t, PAGES) {
-            frames.free(get(t, GRIDS + i) - frames.hhdm())
-            i += 1
-        }
+        free_grids(number(t), get(t, PAGES))
     }
     if get(t, OPENS) == 0 { frames.free(t - frames.hhdm()) }
 }

@@ -267,6 +267,10 @@ const S_COLON: u64 = 82 // bit i set when the CSI's parameter i followed a colon
 const S_HELD: u64 = 83 // 1 while a process holds the display: nothing here draws
 const S_KEPT: u64 = 84 // bytes written while held and busy, kept in the early buffer for `release`
 
+const S_GRID: u64 = 85 // the address of the grid being written: the line's own, main or alternate
+
+const S_WAS: u64 = 86 // while a hidden line is selected: S_HELD as it was, and 2 when marks were left undrawn
+
 const S_SWITCHES: u64 = 92 // text terminals put on the screen since boot
 
 const S_HIDDEN: u64 = 93 // 1 while the words here are those of a line that is not on the screen
@@ -277,6 +281,11 @@ const RQ_BYTES: u64 = 32
 
 const MAX_COLS: u64 = 320 // px129: 2560 pixels at scale 1 (pax#357); was 256
 const MAX_ROWS: u64 = 128
+
+/// One grid's bytes at the largest geometry: a line's alternate grid begins
+/// this far past its main one (80 pages).
+pub const GRID_BYTES: u64 = 327680
+
 const EARLY: u64 = 16384
 const GW: u64 = 8 // a cell's width in pixels
 const GH: u64 = 16 // and height
@@ -296,15 +305,25 @@ const UL_ROW: u64 = 15 // the underline row: below Spleen's descenders (rows to 
 const UL_ROW_BITS: u64 = 0xff00000000000000 // row 15 of a glyph's 16 bytes, in its second 64-bit word
 const UL_ROW_BYTE: u64 = 0xff // the row itself, all eight pixels
 
-// One parser handles both visible and hidden writes, always in the record
-// below, so a visible byte pays nothing for the other lines. At rest the
+// One parser handles every line, always in the record below. At rest the
 // words there are the shown line's. Around a hidden write they are exchanged
 // with that line's own. The console has no second record: its words wait in
 // the record of whichever other line's are here. Only the kernel lock's
 // holder does this, with interrupts off, and it neither sleeps nor calls a
-// file operation until the shown line's are back (`rest`). The framebuffer, the geometry, the holds and the early
-// bytes are the console's alone and never leave this record; so what a fault
-// on another processor can find half exchanged is what `emergency` sets anew.
+// file operation until the shown line's are back (`rest`). The framebuffer,
+// the geometry, the holds and the early bytes are the console's alone and
+// never leave this record; so what a fault on another processor can find half
+// exchanged is what `emergency` sets anew.
+//
+// Whose words these are is asked here, when they change hands, and by nothing
+// a byte or a cell passes through (tests/mpx3-conspeed's C12):
+//   - where the cells are is a word of the record, S_GRID;
+//   - a hidden line is written with the display held (S_HELD), the state in
+//     which this module takes bytes and draws nothing;
+//   - S_BUSY is OTHER while the words are not the console's. A kernel line
+//     finds the screen busy, and `keep` takes it to the console.
+
+const OTHER: u64 = 2 // S_BUSY at rest with a numbered line's words in the record; 1 is this module at work
 
 /// The line whose words are in the record (its own record's address), or 0.
 fn selected() -> u64 {
@@ -330,17 +349,53 @@ fn exchange(state: u64) {
     exchange_words(state, S_VISIBLE, S_FORMAT) // saved cursors, answers, the grid shown, the region
     exchange_words(state, S_MPROTO, S_PTR) // the mouse modes; the pointer is the person's, not a line's
     exchange_words(state, S_COLON, S_HELD)
+    exchange_words(state, S_GRID, S_WAS)
 }
+
+/// The shown line's words are about to leave the record. What it has left to
+/// draw is drawn; from here the display counts as held.
+fn leave_shown() {
+    drain()
+    // Marks are left when a process holds the display, or when a kernel line
+    // came from inside the screen's own work.
+    put_sv(S_WAS, sv(S_HELD) | (if sv(S_DLO) <= sv(S_DHI) { 2 } else { 0 }))
+    put_sv(S_HELD, 1)
+}
+
+/// The shown line's words are back. The marks are of cells nobody sees.
+fn back_to_shown() {
+    let was = sv(S_WAS)
+    put_sv(S_HELD, was & 1)
+    if was & 2 != 0 {
+        touch_all()
+        return
+    }
+    var y = sv(S_DLO)
+    while y <= sv(S_DHI) {
+        put_dirty(y, CLEAN)
+        y += 1
+    }
+    put_sv(S_DLO, CLEAN)
+    put_sv(S_DHI, 0)
+}
+
+/// S_BUSY when this module is not at work.
+fn idle() -> u64 { if selected() != 0 { OTHER } else { 0 } }
 
 /// From here bytes go to the line whose record is at `state`; 0: the console.
 pub fn select_line(state: u64) {
     let now = selected()
     if now == state { return }
+    let was = hidden()
+    let away = state != sv(S_SHOWN)
+    if away && !was { leave_shown() }
     if now != 0 { exchange(now) }
     if state != 0 { exchange(state) }
     // # Safety: as selected.
     unsafe { ((pax_screen_state as u64 + 95 * 8) as *u64).write_volatile(state) }
-    put_sv(S_HIDDEN, if state == sv(S_SHOWN) { 0 } else { 1 })
+    put_sv(S_HIDDEN, if away { 1 } else { 0 })
+    if was && !away { back_to_shown() }
+    put_sv(S_BUSY, idle())
 }
 
 /// The shown line's words back in the record.
@@ -422,33 +477,32 @@ fn answer_cpr() {
     answer_byte(82)
 }
 
-/// Two independent 64-bit-cell buffers, main then alternate.
-/// Bit 62 records blink; it remains steady until the timer hook (px71)
-/// exists.
-fn cells_base() -> u64 {
-    // # Safety: assembly-owned storage for two MAX_COLS * MAX_ROWS grids.
-    unsafe { pax_screen_cells as u64 + sv(S_ALT) * MAX_COLS * MAX_ROWS * 8 }
+/// Two independent 64-bit-cell buffers, main then alternate, GRID_BYTES apart
+/// for every line; the one being written.
+fn cells_base() -> u64 { sv(S_GRID) }
+
+/// From here the main grid is written, or the alternate one.
+fn use_grid(alt: u64) {
+    let main = sv(S_GRID) - sv(S_ALT) * GRID_BYTES
+    put_sv(S_ALT, alt)
+    put_sv(S_GRID, main + alt * GRID_BYTES)
 }
 
-/// A private grid is a vector of directly mapped frames after the parser
-/// state. The visible boot grids are contiguous, as before.
-fn cell_address(i: u64) -> u64 {
-    let state = selected()
-    if state == 0 { return cells_base() + i * 8 }
-    let page = sv(S_ALT) * sv(S_GRID_PAGES) + i / 512
-    // # Safety: i < cols * rows; vterm allocated exactly two such vectors.
-    let base = unsafe { ((state + (96 + page) * 8) as *u64).read_volatile() }
-    base + i % 512 * 8
+/// The console's own grid, the main one.
+fn console_grid() {
+    put_sv(S_ALT, 0)
+    // # Safety: address only: assembly-owned storage for two grids.
+    put_sv(S_GRID, unsafe { pax_screen_cells as u64 })
 }
 
 fn cell(i: u64) -> u64 {
     // # Safety: i < cols * rows <= MAX_COLS * MAX_ROWS.
-    unsafe { (cell_address(i) as *u64).read_volatile() }
+    unsafe { ((cells_base() + i * 8) as *u64).read_volatile() }
 }
 
 fn put_cell(i: u64, v: u64) {
     // # Safety: as cell; the inactive grid is at a different base.
-    unsafe { (cell_address(i) as *u64).write_volatile(v) }
+    unsafe { ((cells_base() + i * 8) as *u64).write_volatile(v) }
 }
 
 /// Row `r` of glyph `g` (g < pax_font_glyphs, r < 16).
@@ -702,7 +756,6 @@ fn put_dirty(y: u64, v: u64) {
 
 /// Cell (x, y) may show something else now: the next `flush` looks at it.
 fn touch(x: u64, y: u64) {
-    if hidden() { return }
     let d = dirty(y)
     let lo = d & 0xffffffff
     let hi = d >> 32
@@ -719,7 +772,6 @@ fn touch(x: u64, y: u64) {
 
 /// Every cell of the grid, as `touch` each.
 fn touch_all() {
-    if hidden() { return }
     let cols = sv(S_COLS)
     let rows = sv(S_ROWS)
     var y: u64 = 0
@@ -753,7 +805,6 @@ fn front_reset(v: u64) {
 /// CUR_BIT where the cursor is drawn and PTR_BIT where the arrow is. A run of such cells is drawn a pixel row at a time
 /// (`blit`); the arrow's cell alone (`draw_arrow`). Nothing while the display is held: what is touched stays touched.
 fn flush() {
-    if hidden() { return }
     if sv(S_HELD) != 0 {
         return
     }
@@ -1072,43 +1123,8 @@ fn add_spent(c: u64) {
 /// px19's pixel copy (REP MOVSQ of the framebuffer onto itself, about
 /// 23 MB of reads a line through the write-combining mapping of kasumi's
 /// GPU) runs only under the `fbread` word.
-// Move complete eight-byte cells upward. Split at both page boundaries. On
-// the screen the pass compares the region's rows with what is drawn there.
-fn scroll_private() {
-    hide()
-    let cols = sv(S_COLS)
-    var dst = sv(S_TOP) * cols
-    let last = (sv(S_END) - 1) * cols
-    while dst < last {
-        let src = dst + cols
-        var n = last - dst
-        if n > 512 - dst % 512 { n = 512 - dst % 512 }
-        if n > 512 - src % 512 { n = 512 - src % 512 }
-        // # Safety: both ranges fit their frames. The forward copy always
-        // consumes a cell before overwriting it, even for overlapping rows.
-        unsafe { pax_fb_copy(cell_address(dst), cell_address(src), n * 8) }
-        dst += n
-    }
-    let c = blank()
-    while dst < last + cols {
-        put_cell(dst, c)
-        dst += 1
-    }
-    var y = sv(S_TOP)
-    while y < sv(S_END) {
-        touch(0, y)
-        touch(cols - 1, y)
-        y += 1
-    }
-    bump(S_SCROLLS)
-}
-
 fn scroll() {
-    if selected() != 0 {
-        scroll_private()
-        return
-    }
-    if get_readback() && sv(S_HELD) == 0 && !hidden() {
+    if get_readback() && sv(S_HELD) == 0 {
         scroll_readback()
         return
     }
@@ -1541,10 +1557,10 @@ fn alternate(on: bool) {
     hide()
     if on {
         save_to(S_MAIN_POS, S_MAIN_ATTR)
-        put_sv(S_ALT, 1)
+        use_grid(1)
         erase(0, sv(S_COLS) * sv(S_ROWS))
     } else {
-        put_sv(S_ALT, 0)
+        use_grid(0)
         restore_from(S_MAIN_POS, S_MAIN_ATTR)
         touch_all()
     }
@@ -1782,20 +1798,8 @@ fn feed(b: u64) {
 /// One byte the console wrote (kernel/serial's `put`): drawn when the
 /// screen is attached, kept for the replay before.
 ///
-/// A kernel line written from inside a hidden line's byte run (a fault's
-/// report) belongs to the physical console, never to the private grid.
+/// While another line's words are here the screen is busy: see `keep`.
 pub fn put(b: u8) {
-    let other = selected()
-    if other != 0 {
-        select_line(0)
-        put_shown(b)
-        select_line(other)
-        return
-    }
-    put_shown(b)
-}
-
-fn put_shown(b: u8) {
     if sv(S_ON) == 0 || sv(S_BOOT) != 0 {
         let n = sv(S_EARLY)
         if n < EARLY {
@@ -1843,7 +1847,19 @@ fn put_shown(b: u8) {
 /// line. While the display is held it is kept for `release`; else it goes to
 /// the serial line and the log alone, as ever. The early buffer is free for
 /// it: its bytes were replayed at the attach.
+///
+/// The screen is busy too while a numbered line's words are here. A kernel
+/// line belongs to the console, and goes there.
 fn keep(b: u8) {
+    let other = selected()
+    if other != 0 {
+        let was = sv(S_BUSY)
+        select_line(0)
+        put(b)
+        select_line(other)
+        put_sv(S_BUSY, was)
+        return
+    }
     let n = sv(S_KEPT)
     if sv(S_HELD) != 0 && n < EARLY {
         // # Safety: n < 16384, inside boot/screen.S's pax_screen_early.
@@ -1912,7 +1928,10 @@ pub fn release() {
 }
 
 /// Whether a process holds the display (`hold`).
-pub fn held() -> bool { sv(S_HELD) != 0 }
+pub fn held() -> bool {
+    // A hidden write holds the drawing too, and is no process.
+    (if hidden() { sv(S_WAS) & 1 } else { sv(S_HELD) }) != 0
+}
 
 /// From here a process draws and this module does not (the header, **Held**).
 /// The arrow is taken off first; the rest of the console's last picture stays
@@ -1958,7 +1977,7 @@ pub fn give_back() {
         front_reset(UNKNOWN)
         touch_all()
         flush()
-        put_sv(S_BUSY, 0)
+        put_sv(S_BUSY, idle())
     }
     // # Safety: as `put`.
     unsafe { pax_irq_restore(flags) }
@@ -1988,10 +2007,11 @@ fn margins() {
 
 /// The pass, when the screen is attached and not already drawing. IF clear.
 fn drain() {
-    if sv(S_ON) != 0 && sv(S_BUSY) == 0 {
+    let was = sv(S_BUSY)
+    if sv(S_ON) != 0 && was != 1 {
         put_sv(S_BUSY, 1)
         flush()
-        put_sv(S_BUSY, 0)
+        put_sv(S_BUSY, was)
     }
 }
 
@@ -2049,7 +2069,7 @@ pub fn attach(va: u64, w: u64, full_h: u64, pitch: u64, rs: u64, gs: u64, bs: u6
     put_sv(S_ESC, 0)
     put_sv(S_UN, 0)
     put_sv(S_CUR, 0)
-    put_sv(S_ALT, 0)
+    console_grid()
     put_sv(S_VISIBLE, 1)
     put_sv(S_SHAPE, 0)
     put_sv(S_REPLY, 0)
@@ -2165,7 +2185,7 @@ pub fn mouse_reset() {
 pub fn pointer(x0: u64, y0: u64) {
     // # Safety: as `put`.
     let flags = unsafe { pax_irq_save() }
-    if sv(S_ON) != 0 && sv(S_BOOT) == 0 && sv(S_BUSY) == 0 && sv(S_COLS) != 0 && sv(S_ROWS) != 0 {
+    if sv(S_ON) != 0 && sv(S_BOOT) == 0 && sv(S_BUSY) != 1 && sv(S_COLS) != 0 && sv(S_ROWS) != 0 {
         let x = if x0 < sv(S_COLS) { x0 } else { sv(S_COLS) - 1 }
         let y = if y0 < sv(S_ROWS) { y0 } else { sv(S_ROWS) - 1 }
         if sv(S_PTR) == 0 || sv(S_PTRX) != x || sv(S_PTRY) != y {
@@ -2191,7 +2211,7 @@ pub fn pointer(x0: u64, y0: u64) {
             if sv(S_PLEAST) == 0 || dt < sv(S_PLEAST) {
                 put_sv(S_PLEAST, dt)
             }
-            put_sv(S_BUSY, 0)
+            put_sv(S_BUSY, idle())
         }
     }
     // # Safety: as `put`.
@@ -2371,7 +2391,7 @@ pub fn emergency(first: u64) {
     put_sv(S_KEPT, 0)
     put_sv(S_CUR, 0)
     put_sv(S_PTR, 0)
-    put_sv(S_ALT, 0)
+    console_grid()
     put_sv(S_CX, 0)
     put_sv(S_CY, 0)
     put_sv(S_WRAP, 0)
@@ -2408,32 +2428,22 @@ pub fn emergency(first: u64) {
     give_back()
 }
 
-const S_GRID_PAGES: u64 = 85 // of one grid of a numbered line: the same for each
-
-/// A new line's record, all zero, and its two grids: a terminal at rest.
-pub fn start_line(state: u64) {
-    let w = sv(S_COLS)
-    let h = sv(S_ROWS)
-    put_sv(S_GRID_PAGES, (w * h + 511) / 512)
+/// A new line's record, all zero, and its two grids at `grids` (kernel/vterm's
+/// mapping, GRID_BYTES apart): a terminal at rest.
+pub fn start_line(state: u64, grids: u64) {
+    let n = sv(S_COLS) * sv(S_ROWS)
     select_line(state)
-    put_sv(S_END, h)
+    put_sv(S_GRID, grids)
+    put_sv(S_END, sv(S_ROWS))
     put_sv(S_FG, 7)
     put_sv(S_VISIBLE, 1)
     reset_palette()
     save_cursor()
-    var grid: u64 = 0
-    while grid < 2 {
-        put_sv(S_ALT, grid)
-        var i: u64 = 0
-        while i < w * h {
-            let n = if w * h - i < 512 { w * h - i } else { 512 }
-            // # Safety: one page of the new line; only whole cells.
-            unsafe { pax_fb_fill(cell_address(i), BLANK, n) }
-            i += n
-        }
-        grid += 1
+    // # Safety: n cells of each grid, inside the pages kernel/vterm mapped.
+    unsafe {
+        pax_fb_fill(grids, BLANK, n)
+        pax_fb_fill(grids + GRID_BYTES, BLANK, n)
     }
-    put_sv(S_ALT, 0)
     rest()
 }
 
@@ -2464,8 +2474,24 @@ pub fn show_line(state: u64) {
 }
 
 /// A byte of the numbered line selected, under the kernel lock: to its own
-/// cells, and drawn when it is the line on the screen. Never to COM1.
+/// cells, and drawn when it is the line on the screen (a hidden one is held).
+/// Never to COM1. Inside a held write with IF clear, as `put`; an echo alone.
 pub fn line_byte(b: u64) {
-    if selected() == 0 { return }
-    if hidden() { feed(b) } else { put_shown((b & 0xff) as u8) }
+    if sv(S_BATCH) != 0 {
+        line_feed(b)
+        return
+    }
+    // # Safety: as `put`.
+    let flags = unsafe { pax_irq_save() }
+    line_feed(b)
+    flush()
+    // # Safety: as `put`.
+    unsafe { pax_irq_restore(flags) }
+}
+
+fn line_feed(b: u64) {
+    put_sv(S_BUSY, 1)
+    feed(b)
+    show()
+    put_sv(S_BUSY, OTHER)
 }
