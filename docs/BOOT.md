@@ -1980,10 +1980,12 @@ client's own record, `/var/lib/paxage/client`, and not by the installed manifest
 | a record that the image's client, by its SHA-256 or its release, failed its trial on this system | changes neither, and says how to try it again |
 | a client on trial | is refused: start the installed system once, then upgrade |
 | package work that was not finished (`/var/lib/paxage/transactions`) | is refused in the same way |
+| a copy that cannot be read | is refused, and names it |
 | the record of a later client, or one that cannot be read | changes neither |
 
 A line that begins with `client:` says which it was, on the screen and in both logs. The image's own client says whether it
-is newer (`pxg compare`). A client that an image brings has no trial. Neither copy ever gets a `.pax-new`, and the new
+is newer (`pxg compare`). A client that an image brings has no trial. An upgrade sent over the network is held to more before
+it starts: `pax-upgrade arm` also refuses a record that cannot be read. Neither copy ever gets a `.pax-new`, and the new
 manifest records what the image ships.
 
 The client writes its record when it first replaces itself, not at a start. So a system whose packages were never used has
