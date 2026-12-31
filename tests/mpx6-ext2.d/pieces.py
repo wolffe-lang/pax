@@ -2,6 +2,7 @@
 """pieces.py: the FP rows: what a copy costs when the volume's free space lies in pieces.
 
     pieces.py run REPO WORK [ROW...]   every row, or those named; exit 1 when a row fails, 2 when a tool or a guest did not run
+    pieces.py images REPO WORK [ROW...]  the rows' disks made and looked at, as `run` makes them, and no guest: is the free space as the row says?
     pieces.py selftest                 the judge on lines made up here, each planted fault seen
 
 Each row is one boot of tests/mpx6-ext2.d/pieces.c on an ext4 volume whose free space is cut into pieces of P blocks, one used
@@ -73,6 +74,16 @@ def free_runs(out, image):
     return runs
 
 
+def laid(runs, piece, most=None):
+    """Whether free space of these runs is in pieces of `piece`: nine blocks of ten in runs no longer, or, of `most` pieces, all but one there
+    (the pad's own tree takes a block or two of the last), and nowhere a run of 128."""
+    if max(runs) >= 128:
+        return False
+    if most is None:
+        return sum(r for r in runs if r <= piece) * 10 >= sum(runs) * 9
+    return sum(1 for r in runs if piece // 2 < r <= piece) >= most - 1
+
+
 def in_pieces(out, image, piece, most=None):
     """The free space cut into pieces of `piece` blocks (`most` of them at most): a file over all of it but 100 blocks, holes punched in it."""
     n = sum(free_runs(out, image)) - 100
@@ -87,8 +98,7 @@ def in_pieces(out, image, piece, most=None):
     cf.tool(out, "debugfs", "-w", "-f", cmds, image)
     cf.tool(out, "e2fsck", "-fn", image)
     runs = free_runs(out, image)
-    small = sum(r for r in runs if r <= piece)
-    if max(runs) >= 128 or (small * 10 < sum(runs) * 9 if most is None else small < most * piece):
+    if not laid(runs, piece, most):
         raise cf.ToolError(f"free space not in pieces of {piece}: the longest run {max(runs)}, {sum(runs)} blocks in {len(runs)} runs")
     return sum(runs), len(runs)
 
@@ -255,9 +265,9 @@ def lookups(text):
     return int(c[1][1]) + int(c[1][2]) - int(c[0][1]) - int(c[0][2]) if all(c) else None
 
 
-def run_row(repo, work, name, who, piece, mib, size, on):
+def make_image(work, name, piece, mib, size):
+    """The row's directory and disk: (both, its free blocks, in how many runs, the blocks the disk is to refuse)."""
     out = work / "fp" / name
-    on, _, queue = on.partition(":")
     shutil.rmtree(out, ignore_errors=True)
     (out / "tree").mkdir(parents=True)
     (out / "tree/src").write_bytes(cf.source(size << 20))
@@ -266,11 +276,35 @@ def run_row(repo, work, name, who, piece, mib, size, on):
             "lazy_itable_init=0,lazy_journal_init=0", "-d", out / "tree", image, f"{mib}M")
     full, badw = name.startswith("FP-full"), name.startswith("FP-badw")
     free, runs = in_pieces(out, image, piece, 5 if full else None) if piece else (sum(free_runs(out, image)), len(free_runs(out, image)))
-    bad = name.startswith("FP-bad-")
-    call = re.search(r"-write-(\d+)", name)
-    each = str(int(call[1]) * 1024) if call else ""
     tenth = [int(lo) + 10 for line in re.findall(r"^\s+Free blocks: (.*)$", cf.tool(out, "dumpe2fs", image)[1], re.M)
              for lo, hi in re.findall(r"(\d+)-(\d+)", line) if int(hi) - int(lo) >= 10] if badw else []
+    if badw and len(tenth) < 64:
+        raise cf.ToolError(f"{name}: only {len(tenth)} blocks to refuse")
+    return out, image, free, runs, tenth
+
+
+def images(work, named):
+    """Every row's disk (or those named) made, looked at and thrown away."""
+    work, broken = Path(work).resolve(), 0
+    for name, _who, piece, mib, size, _on in [r for r in ROWS if not named or r[0] in named]:
+        try:
+            out, image, free, runs, tenth = make_image(work, name, piece, mib, size)
+            longest = max(free_runs(out, image))
+            print(f"PASS FP-image {name}: {free} blocks free in {runs} runs, the longest {longest}, {len(tenth)} to be refused; e2fsck clean", flush=True)
+            shutil.rmtree(out)
+        except cf.ToolError as e:
+            broken += 1
+            print(f"FAIL FP-image {name}: {e}", flush=True)
+    print(f"FP-IMAGES broken={broken}", flush=True)
+    return 1 if broken else 0
+
+
+def run_row(repo, work, name, who, piece, mib, size, on):
+    on, _, queue = on.partition(":")
+    full, badw, bad = (name.startswith(f"FP-{w}") for w in ("full", "badw", "bad-"))
+    call = re.search(r"-write-(\d+)", name)
+    each = str(int(call[1]) * 1024) if call else ""
+    out, image, free, runs, tenth = make_image(work, name, piece, mib, size)
     text = boot(repo, work, out / "guest", who, image, on, failing(out, image, BAD) if bad else refusing(out, image, tenth) if badw else None, queue, each)
     (work / "results" / f"{name}.serial.txt").write_text(text)
     cf.tool(out, "e2fsck", "-fy", "-E", "journal_only", image, ok=None)  # a guest we had to end left a journal to replay
@@ -355,6 +389,9 @@ def selftest():
     assert len(judge_bad(bad.replace("queue 26", "queue 49"), 0, src[:BAD * 4096], src)) == 1
     assert len(judge_bad(bad, 4, src[:BAD * 4096], src)) == 1 and len(judge_bad(bad, 0, src[:BAD * 4096 + 4096], src)) == 1
     assert len(ROWS) == 51 and len({r[0] for r in ROWS}) == 51
+    was = [100, 64, 64, 64, 64, 63]  # what the full rows' disk has: 419 blocks in 6 runs, and a check that wanted all 320 refused it, twice
+    assert laid(was, 64, 5) and laid([99, 64, 64, 64, 30, 33, 64], 64, 5) and not laid(was, 64) and not laid([164] + was[1:], 64, 5) and not laid([100, 64, 64, 64], 64, 5)
+    assert laid([64] * 1339 + [100], 64) and not laid([64] * 1339 + [130], 64)
     print("PASS FP-selftest: the judges, and fifty-one rows")
 
 
@@ -364,6 +401,8 @@ if __name__ == "__main__":
             selftest()
         elif len(sys.argv) >= 4 and sys.argv[1] == "run":
             sys.exit(run(sys.argv[2], sys.argv[3], sys.argv[4:]))
+        elif len(sys.argv) >= 4 and sys.argv[1] == "images":
+            sys.exit(images(sys.argv[3], sys.argv[4:]))
         else:
             sys.exit(__doc__)
     except cf.ToolError as e:
