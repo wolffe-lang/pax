@@ -861,9 +861,13 @@ it was. A staged upgrade cannot be asked about over ssh while this runs, since n
 **Other stops, before anything is written.** `... are one file that counts one name` means a power cut left an ext2
 root with a damaged directory entry: run `e2fsck -f` from other media, then upgrade again.
 
-**What this does not cover.** On a machine that boots by BIOS, rewriting the loader's own boot sectors is not a single
-write: a power cut in that moment can leave a disk that does not boot, and the stick then puts it right. UEFI machines
-have no such step. A disk that reports writes as saved and then loses them is beyond what the upgrade can see.
+**A BIOS machine and a new boot loader.** When an upgrade changes the boot loader on a machine that boots by BIOS,
+there is a short time, from the loader's file being saved until its boot sectors are written, when a power cut leaves
+the machine unable to start by itself. Start it from the upgrade stick and run `pax-install --upgrade`: it finishes,
+and the machine starts again. UEFI machines have no such time.
+
+**What this does not cover.** A disk that reports writes as saved and then loses them is beyond what the upgrade can
+see.
 
 ### Upgrading over ssh
 
