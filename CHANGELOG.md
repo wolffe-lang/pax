@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Writing to an ext4 volume whose free space is scattered no longer takes minutes.** For each new piece of a file PAX looked
+  through the whole volume for 128 free blocks in a row, and on a volume with none it did so again for every piece, while all
+  other programs waited. It now remembers which parts of the volume have no such run, until something there is deleted. The
+  blocks a file gets are the same as before.
+
 - **Ctrl+Alt+F1 and on switch between text terminals.** So does Alt+F1 and on. Each keeps its own screen and typing; half a
   typed password never appears on another. A terminal has to be opened by a program first: none has a login yet.
 
