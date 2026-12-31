@@ -54,6 +54,10 @@ python3 -I -B "$here/mpx6-ext2-cache.d/fetch-fault.py" --selftest || { echo "mpx
 # Whether the cache gives way to a program: the judge of user/elf/gives.c's rows on canned logs. The rows are booted
 # by rows.py's `gives`.
 python3 -I -B "$here/mpx6-ext2-cache.d/gives.py" --selftest || { echo "mpx6-ext2-cache: FAIL gives.py --selftest"; exit 1; }
+# and that a page which comes free after a refusal is had by the next one that asks (user/elf/letgo.c)
+python3 -I -B "$here/mpx6-ext2-cache.d/letgo.py" --selftest || { echo "mpx6-ext2-cache: FAIL letgo.py --selftest"; exit 1; }
+# and that the kernel's count of such pages is what a look at every file finds (user/elf/cover.c)
+python3 -I -B "$here/mpx6-ext2-cache.d/cover.py" --selftest || { echo "mpx6-ext2-cache: FAIL cover.py --selftest"; exit 1; }
 # pax#957: expected-red rows, each tied to an open issue (FLUSH-HOLD-klockhold among them): the table well formed
 python3 -I -B "$here/expected-red.py" --check || { echo "mpx6-ext2-cache: FAIL tests/expected-red.py --check"; exit 1; }
 exec python3 -B "$here/mpx6-ext2-cache.d/rows.py" ${args[@]+"${args[@]}"}

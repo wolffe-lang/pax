@@ -145,6 +145,8 @@ use sched
 use timer
 use volume
 use block
+use testwords
+use log
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
@@ -671,17 +673,22 @@ fn inode_free(i: u64) {
 
 /// One more holder of inode `i` (an open file, a working directory).
 pub fn hold(i: u64) {
-    ip(i, I_REFS, ig(i, I_REFS) + 1)
+    let a = iaddr(i) // looked up once for what is read: this runs for every open, mapping and program
+    let r = rd(a + I_REFS * 8)
+    ip(i, I_REFS, r + 1)
+    if r == 0 && rd(a + I_BLOCKS * 8) != 0 { moved(loose(i, a), 0) }
 }
 
 /// One holder fewer; the last one of an inode with no name left frees
 /// it, and its frames go back.
 pub fn release(i: u64) {
-    let r = ig(i, I_REFS)
+    let a = iaddr(i) // as `hold`
+    let r = rd(a + I_REFS * 8)
     if r > 0 {
         ip(i, I_REFS, r - 1)
     }
-    if r <= 1 && ig(i, I_NLINK) == 0 {
+    if r == 1 && rd(a + I_BLOCKS * 8) != 0 { moved(0, loose(i, a)) }
+    if r <= 1 && rd(a + I_NLINK * 8) == 0 {
         if on_volume(i) {
             vgone(i) // px63: off the disk with its last holder
         } else {
@@ -948,7 +955,7 @@ fn data_frame(i: u64, pg: u64) -> u64 {
             bcopy(pa + hh(), ig(i, I_BACK) + pg * PAGE, n)
         }
     }
-    ip(i, I_BLOCKS, ig(i, I_BLOCKS) + 1)
+    more_pages(i, 1)
     pa
 }
 
@@ -1041,6 +1048,7 @@ fn free_leaves(i: u64, tbl: u64, lo: u64) {
 /// goes back (an index frame with its last pointer), the page that
 /// stays is zeroed past them, and the archive is read no further.
 fn cut(i: u64, size: u64) {
+    let was = share(i)
     let keep = (size + PAGE - 1) / PAGE
     let d = ig(i, I_DEPTH)
     let root = ig(i, I_ROOT)
@@ -1092,6 +1100,7 @@ fn cut(i: u64, size: u64) {
     if ig(i, I_BACKLEN) > size {
         ip(i, I_BACKLEN, size)
     }
+    moved(was, share(i))
 }
 
 /// Where up to `want` bytes of file `i` at offset `off` are, in kernel
@@ -1516,7 +1525,7 @@ fn install_run(i: u64, pg: u64, n: u64, list: u64) {
     ip_now(i, I_ROOT, root)
     ip(i, I_DEPTH, depth)
     unbar_readers(i)
-    ip(i, I_BLOCKS, ig(i, I_BLOCKS) + n)
+    more_pages(i, n)
     j = used
     while j < RUN_INDEX {
         give(run_index(list, j))
@@ -2571,7 +2580,9 @@ fn put_side(i: u64, v: u64) {
         if was != v & SD_SHARED {
             put_st(S_SHARED, if was == 0 { st(S_SHARED) + 1 } else { st(S_SHARED) - 1 })
         }
+        let gave = if was != v & SD_SHARED { share(i) } else { 0 }
         wr_now(a, v)
+        if was != v & SD_SHARED { moved(gave, share(i)) }
     }
 }
 
@@ -3035,9 +3046,65 @@ fn gives(i: u64, whole: bool) -> bool {
     on_volume(i) && ig(i, I_REFS) == 0 && ig(i, I_BLOCKS) != 0 && is_regular(i) && (!whole || side(i) & SD_SHARED == 0)
 }
 
+/// The pages file `i` adds to those that give way (kernel/frames' `cover`): all it has, or none. Whatever changes the
+/// answer (its holders, its pages, whether some wait to be written) tells `moved`, here in kernel/tree and nowhere else;
+/// what kind of file it is and on which volume changes only while it has no page.
+fn share(i: u64) -> u64 {
+    let a = iaddr(i)
+    if rd(a + I_REFS * 8) == 0 { loose(i, a) } else { 0 }
+}
+
+/// `share` of file `i` with nobody holding it, its record at `a`: `gives` by the words themselves, each looked up once.
+fn loose(i: u64, a: u64) -> u64 {
+    let s = side(i)
+    if (s >> SD_VOL_SHIFT) & 0xf == 0 || s & SD_SHARED != 0 || rd(a + I_MODE * 8) & S_IFMT != S_IFREG { return 0 }
+    rd(a + I_BLOCKS * 8)
+}
+
+/// A file's share was `was` and is `is`. Under the kernel lock. The count is an aid to a decision, so a wrong one does not
+/// stop the machine: when it would fall below 0 it is set aside for good, and every file is looked at again as before
+/// there was a count. (A test kernel given `pax.givescheck` stops.)
+fn moved(was: u64, is: u64) {
+    let n = frames.cover()
+    if was == is || n == frames.NO_COUNT { return }
+    if n + is < was {
+        frames.set_cover(frames.NO_COUNT)
+        count_lost(n + is, was)
+        return
+    }
+    frames.set_cover(n + is - was)
+}
+
+/// Said once, for the count is not used again.
+fn count_lost(n: u64, was: u64) {
+    if testwords.gives_on() { testwords.gives_compare(n, was) }
+    log.at(log.ERR)
+    log.put("tree: the count of the disk cache's pages that can be given back is wrong (")
+    log.dec(n as int)
+    log.put(", less ")
+    log.dec(was as int)
+    log.put("): it is not used again, every file is looked at instead")
+    log.end()
+}
+
+/// `n` pages more in file `i`.
+fn more_pages(i: u64, n: u64) {
+    ip(i, I_BLOCKS, ig(i, I_BLOCKS) + n)
+    if gives(i, true) { moved(0, n) }
+}
+
 /// Pages `give_back` could take now. The index frames that would come with
-/// them are not counted.
+/// them are not counted. One word is read, while the count is right; a test kernel given
+/// `pax.givescheck` (kernel/testwords) looks at every file too and compares.
 pub fn cache_free() -> u64 {
+    let n = frames.cover()
+    if n == frames.NO_COUNT { return gives_walk() }
+    if testwords.gives_on() { testwords.gives_compare(n, gives_walk()) }
+    n
+}
+
+/// Without the count: a look at every file of a disk, chain by chain.
+fn gives_walk() -> u64 {
     if st(S_VOLF) == 0 || st(S_VLIVE) == 0 {
         return 0
     }
@@ -3090,6 +3157,9 @@ pub fn give_back(n: u64) -> u64 {
 /// two rounds together look at 5 `n` + 2048 clean leaves at the most.
 fn back(n: u64, whole: bool, keep: bool) -> u64 {
     if st(S_VOLF) == 0 || st(S_VLIVE) == 0 { return 0 }
+    if whole && n > frames.cover() { // what there is, then, and no walk to find that there is no more
+        return if frames.cover() == 0 { 0 } else { back(frames.cover(), true, keep) }
+    }
     var b = vf(VF_HAND)
     var pg = vf(VF_PAGE)
     // the record it stopped at may have gone since, or stand for another file: the chain then begins anew
@@ -3122,6 +3192,8 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
             pg = 0
             continue
         }
+        let counted = gives(i, true)
+        let before = got
         bar_readers(i)
         while got < n && ig(i, I_BLOCKS) != 0 && pg < cap_pages(ig(i, I_DEPTH)) {
             let at = leaf_at(i, pg)
@@ -3145,6 +3217,7 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
             ip(i, I_BLOCKS, ig(i, I_BLOCKS) - 1)
             got += 1
         }
+        if counted { moved(got - before, 0) }
         if ig(i, I_BLOCKS) == 0 { cut(i, 0) }
         unbar_readers(i)
     }

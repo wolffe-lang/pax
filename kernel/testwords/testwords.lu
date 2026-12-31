@@ -8,7 +8,8 @@
 //! `pax.panicat=STAGE` (B4: a panic once kernel/bootmark's stage of that name
 //! is recorded, `devices`, `root` or `init`: the planted bad kernel of the
 //! counted trial's rows), `pax.rsscheck` (kernel/paging's resident count
-//! walked and compared at every read and free: the rsscheck kind's),
+//! walked and compared at every read and free: the rsscheck kind's), `pax.givescheck` (kernel/tree's count of the pages
+//! that give way, compared with a look at every file at each read: tests/mpx6-ext2-cache's CACHE-COUNT),
 //! `pax.tscafter`, `pax.tscinvariant` and `pax.tscfallback` (kernel/timer's
 //! relative waits reckoned by the clock and the TSC: the tscwait kind's),
 //! `pax.patwrong` (one application processor given the power-on IA32_PAT
@@ -104,6 +105,9 @@ pub fn start() {
         log.line("testwords: pax.patwrong ignored (not a test kernel)")
     }
     // the zeroing check
+    if boot_info.cmdline_has("pax.givescheck") {
+        log.line("testwords: pax.givescheck ignored (not a test kernel)")
+    }
     if boot_info.cmdline_has("pax.zerocheck") {
         log.line("testwords: pax.zerocheck ignored (not a test kernel)")
     }
@@ -119,6 +123,15 @@ pub fn rss_compare(_count: u64, _walk: u64, _space: u64) {}
 
 /// kernel/paging's `free_user`, given the count and the leaves found: nothing as shipped (never called: `rss_on`).
 pub fn rss_freed(_count: u64, _found: u64, _space: u64) {}
+
+/// kernel/tree: whether each read of the count of pages that give way is compared with a look at every file
+/// (`pax.givescheck`): never as shipped.
+pub fn gives_on() -> bool {
+    false
+}
+
+/// kernel/tree's `cache_free`, given the count and the look: nothing as shipped (never called: `gives_on`).
+pub fn gives_compare(_count: u64, _walk: u64) {}
 
 /// `zeroing`'s site: kernel/vm's anonymous pages (mmap, brk, mremap, mprotect's backing, a MAP_NORESERVE page's first
 /// touch). The sites are the test build's (tests/mpx6-smp.d/testwords.lu), number for number.

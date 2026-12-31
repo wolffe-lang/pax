@@ -430,8 +430,43 @@ fn here() -> u64 {
     if s < ASKERS { s } else { ASKERS }
 }
 
+/// Pages of disks' files that would give way for a program now (kernel/tree's rule, `gives`). kernel/tree keeps the count
+/// true at every change, so that nobody has to look for them. At boot there is no cache. NO_COUNT: it was found wrong and
+/// is not used again; kernel/tree looks at every file instead.
+var covers: u64 = 0
+
+/// `cover`'s answer once the count was found wrong. Larger than any count, so nothing is refused by it.
+pub const NO_COUNT: u64 = 0xffffffffffffffff
+
+/// The pages that give way, or NO_COUNT. Exact under the kernel lock; without it, as it was a moment ago.
+pub fn cover() -> u64 {
+    // # Safety: the module's own `var`, one word; a refusal at the same moment as a change came before it or after it.
+    unsafe { covers }
+}
+
+/// Under the kernel lock, by kernel/tree alone.
+pub fn set_cover(n: u64) {
+    // # Safety: as `cover`.
+    unsafe { covers = n }
+}
+
+/// Whether an ordinary request for `n` frames could be met with what is free for it and `more` that gives way. A look
+/// ahead, as `room`.
+pub fn reach(n: u64, more: u64) -> bool {
+    let a = available()
+    let spare: u64 = if a > ROOT_FLOOR { a - ROOT_FLOOR } else { 0 }
+    spare + more >= n
+}
+
+/// Whether an ordinary request that found no memory is over with that: nothing gives way for it, and no thread has frames
+/// kept or a call that runs again. It is not written down then, and costs its call nothing more.
+fn final() -> bool {
+    cover() == 0 && ms(MS_HOLDERS) == 0
+}
+
 /// A request found no memory on this processor; `root`: it was root's. Under the frames word.
 fn note(root: bool) {
+    if !root && final() { return }
     let bit: u64 = 1 << percpu.index()
     if root { put_ms(MS_ROOT, ms(MS_ROOT) | bit) }
     put_ms(MS_ANY, ms(MS_ANY) | bit)
@@ -469,7 +504,7 @@ pub fn forget_as_root() {
     let s = sync.acquire(sync.frames())
     let bit: u64 = 1 << percpu.index()
     put_ms(MS_ROOT, ms(MS_ROOT) & !bit)
-    put_ms(MS_ANY, ms(MS_ANY) | bit)
+    put_ms(MS_ANY, if final() { ms(MS_ANY) & !bit } else { ms(MS_ANY) | bit })
     sync.release(sync.frames(), s)
 }
 
