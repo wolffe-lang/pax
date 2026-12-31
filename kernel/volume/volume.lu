@@ -194,6 +194,11 @@ pub fn live_journal_on(d: u64) -> u64 {
     ext2.live_journal_on(d)
 }
 
+/// kernel/ext2's `lists_left`, as it is there.
+pub fn lists_left() -> u64 {
+    ext2.lists_left()
+}
+
 /// kernel/ext2's `lookup`, as it is there.
 pub fn lookup(v: u64, d: u64, name: u64, len: u64) -> u64 {
     ext2.lookup(v, d, name, len)
