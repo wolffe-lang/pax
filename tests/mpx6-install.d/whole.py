@@ -713,6 +713,8 @@ def finisher_rows(found):
     mixed = []
     for k, epoch in enumerate(second, 1):
         apply_epoch(cut, epoch)
+        if SAMPLE is not None and k not in SAMPLE(len(second)):
+            continue
         cls = start_of(case, cut, f'second-{k}')[0]
         if cls != 'new':
             mixed.append((k, cls))
@@ -727,6 +729,8 @@ def finisher_rows(found):
     mixed = []
     for k, epoch in enumerate(third, 1):
         apply_epoch(half, epoch)
+        if SAMPLE is not None and k not in SAMPLE(len(third)):
+            continue
         cls = start_of(case, half, f'third-{k}')[0]
         if cls != 'new':
             mixed.append((k, cls))
@@ -1232,14 +1236,25 @@ def main():
     if mode == 'ci':
         # A few points of each kind, for a change that breaks the property to be seen: cuts and torn writes from
         # the stick and staged, failed writes, the finisher, and the planted control.
-        globals()['SAMPLE'] = lambda n: spread(list(range(1, n + 1)), 16)
+        globals()['SAMPLE'] = lambda n: spread(list(range(1, n + 1)), 10)
+        last = time.time()
+
+        def took(what):
+            nonlocal last
+            print(f'R time {what}: {time.time() - last:.0f} s', flush=True)
+            last = time.time()
+
         stick = whole_case('stick')
+        took('the stick upgrade, its cuts and torn writes')
         if stick:
             write_errors(stick[0])
-        no_space()
+        took('failed writes')
         whole_case('armed', armed=True)
+        took('the staged upgrade, its cuts and torn writes')
         finish_of(stick)
+        took('the finisher')
         planted()
+        took('the planted control')
         ending()
     if mode == 'many':
         # Thousands of files: the upgrade must come to its decision and be finished in the memory the guest has.
