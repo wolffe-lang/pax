@@ -3574,6 +3574,14 @@ case('memory (forced): a child started and did not finish: red, named', mem_text
 case('memory (forced): no child started: red, named', mem_text(16, forced=True,
      guards=dict(vfork=(6, 0, 0, 0), started=0, moved=0)), M16, MEM | {'MEM-EXEC-WAIT'}, {'MEM-VFORK-WAIT'},
      why=r'0 of 6 vfork children finished \(0 started: a round\'s group ended before its child existed\)')
+case('exec window: a failed first child has no sixth sample yet',
+     mem_text(4, forced=True, guards=dict(exec=(1, 0, 11), first=-1, refused=0)), M4,
+     MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'}, why=r'0 of 1 execs ran \(status 9\), 0 child lines$')
+case('exec window: no waiter exists during a closed control',
+     mem_text(16, forced=True, guards=dict(exec=(7, 7, 0), first=0, refused=0, elapsed=15050, again=[(7, 0, 0)])), M16,
+     MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'}, why=r'not forced in 15000 ms after six rounds')
+case('exec window: a print-only boot reported a retry interval',
+     mem_text(16, guards=dict(elapsed=20)), M16, MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'}, why='unexpected retry')
 case('memory (forced): an exec did not run: red', mem_text(2, forced=True, guards=dict(exec=(6, 5, 1800))), MM2,
      MEM | {'MEM-VFORK-WAIT'}, {'MEM-EXEC-WAIT'}, why=r'5 of 6 execs ran \(status 9\)')
 case('memory (forced): no vforkwait line: red', mem_text(2, forced=True, guards=dict(cut=('vfork',))), MM2,
