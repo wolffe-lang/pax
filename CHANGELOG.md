@@ -421,14 +421,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   waiter, a wake without the private flag and every call with an error go the locked way as before. No wake is lost: a
   waiter is counted before it looks at its word for the last time, and the wake reads the count after a full memory
   barrier. tests/mpx6-smp: WAKE-FAST-TAKEN, -FORKED, -SLOT, -REFUSE, -NOLOST, WAKE-ORDER and WAKE-FENCE-STATIC.
-
 - **The kernel counts the threads that wait on private futexes.** A table of 65,536 counts, by a hash of address space
   and address, is raised before a private `FUTEX_WAIT` looks at its word for the last time and lowered when the thread
-  leaves the wait, by whatever way. Nothing reads it to decide anything yet: it is there so that a wake can learn that
-  nobody waits without taking the kernel lock. It takes 512 KiB of memory. `/proc/pax-cpus` has a new line, `futex
-  counts sum N waiting W`: the table's sum and the threads found waiting, equal unless the count is wrong.
+  leaves the wait, by whatever way. It is what a wake reads to learn that nobody waits. It takes 512 KiB of memory.
+  `/proc/pax-cpus` has a new line, `futex counts sum N waiting W`: the table's sum and the threads found waiting, equal
+  unless the count is wrong.
   tests/mpx6-smp: FUTEX-COUNT reads both at 20 points where the number is known; FUTEX-COUNT-STATIC holds the order.
-
 - **A private futex is its address space and address, not the page frame behind it** (the private half of #924).
   PAX matched every futex by its word's physical address. For a futex with `FUTEX_PRIVATE_FLAG` that went wrong when
   the frame changed or was used again: a waiter on a never-written page of a private file mapping (a program's
