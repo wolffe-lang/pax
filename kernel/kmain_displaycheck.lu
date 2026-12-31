@@ -296,7 +296,7 @@ fn line_rows() {
 
     say("\x1b[2J\x1b[H")
     check(ok, "a second line made beside the console")
-    check(quiet, "a hidden line's text, scroll, clear, palette and second grid draw nothing and leave no mark")
+    check(quiet, "a hidden line's text, scroll, clear, palette and second grid leave nothing")
     check(behind && whole, "nor while a process holds the display, which stays held")
     check(kernel, "a kernel line inside a hidden write is on the console at once")
     check(there && second, "shown, a line is what it wrote, its second grid too")
