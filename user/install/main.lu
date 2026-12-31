@@ -38,7 +38,7 @@ fn options(args: List[str]) -> Options ! {invalid} {
         seen[key] = true
         i += 1
         if key == "--inventory" || key == "--dry-run" || key == "--install" || key == "--check" || key == "--upgrade" ||
-            key == "--review" {
+            key == "--review" || key == "--choices" {
             if o.mode != "guided" { return invalid }
             o.mode = key
             continue
@@ -76,8 +76,8 @@ fn options(args: List[str]) -> Options ! {invalid} {
     if o.mode == "--review" && (o.target.len == 0 || o.user.len == 0 || o.games.len == 0 || o.confirm.len != 0) {
         return invalid
     }
-    if (o.mode == "--inventory" || o.mode == "--check") && o.profile.len != 0 { return invalid }
-    if (o.mode == "guided" || o.mode == "--check") &&
+    if (o.mode == "--inventory" || o.mode == "--check" || o.mode == "--choices") && o.profile.len != 0 { return invalid }
+    if (o.mode == "guided" || o.mode == "--check" || o.mode == "--choices") &&
         (o.target.len != 0 || o.user.len != 0 || o.games.len != 0 || o.confirm.len != 0) {
         return invalid
     }
@@ -136,7 +136,8 @@ fn main() -> int {
         _ => { eprint("pax-install: inventory: {e}"); return 1 },
     }
     let (disks, list) = judge_all(ts, o.allow, o.tools, work)
-    // The review list is the whole of the output: no log, nothing written.
+    // Each of these lists is the whole of the output: no log, nothing written.
+    if o.mode == "--choices" { return choices_main(disks) }
     if o.mode == "--review" {
         let seed = if o.seed.len == 0 then fresh_seed() else o.seed
         let profile = if o.profile.len == 0 then PROFILE_EXT3 else o.profile
