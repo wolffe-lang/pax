@@ -165,6 +165,16 @@ def main():
     code, said = upgrade(d)
     say('hand-is-a-directory', [] if code == 1 and 'neither a file nor a link' in said and look(d / 'target') == before else ['refusal'],
         said)
+    # A copy that cannot be looked at is never taken for one that is not there: a link that loops, in place of its directory.
+    for what, path in (('recovery', RECOVERY), ('client', CLIENT)):
+        d = machine(f'unreadable-{what}', shipped)
+        folder = (d / 'target' / path).parent
+        shutil.rmtree(folder)
+        folder.symlink_to(folder.name)
+        before = look(d / 'target')
+        code, said = upgrade(d)
+        say(f'unreadable-{what}', [] if code == 1 and f'/{path} cannot be read: ' in said and look(d / 'target') == before else ['refusal'],
+            said)
     # The switch cut after each of its steps, then done from the first: it ends the same.
     for cut in range(1, 4):
         d = machine(f'cut-{cut}', PAIR.CASES['ONE-hand-both'])
