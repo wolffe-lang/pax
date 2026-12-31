@@ -7,9 +7,9 @@
 #                    [--latin1] [--out REF.ppm] [--compare DUMP.ppm]
 #                    [--grid GRID.txt] SERIAL.log
 #
-# The serial console and the screen are fed the same bytes (kernel/serial
-# hands every byte to kernel/screen), so the screen's picture is a
-# function of the serial log: this script reads the log from the first
+# The wire also carries diagnostics that do not appear on an owned screen.
+# For the verbose test programs below, ConsoleLog separates these from
+# terminal bytes. This script reads the log from the first
 # occurrence of TEXT (the kernel's first line; what the firmware wrote
 # before it never reached the screen) to its end, runs the bytes through
 # a terminal written here from kernel/screen's rules — not from its
@@ -88,7 +88,62 @@
 # identical (the pixels and the cells counted), 1 different (the count
 # of differing pixels, of differing cells, and the first differing cell,
 # on stderr), 2 on a usage error or an unreadable input.
+import bisect
+import re
 import sys
+
+# Only for the closed, verbose test sessions. A terminal write need not end
+# in LF; a diagnostic can follow its last byte on the same line. Keep the
+# byte offsets in the unmodified serial log for ps2-session and QMP dumps.
+# The child of the kernel that owns the line is named by the first exec
+# after each run marker. Its exit line is still inside the session; clean-up
+# of its remaining children and the shutdown messages are outside it.
+DIAGNOSTIC = re.compile(
+    rb'(?m)^run [0-9]+: [^\n]*\n|'
+    rb'user: exec pid (\d+) cr3 [^\n]*\n|'
+    rb'user: [^ \r\n]+ pid (\d+) ([^\n]*)\n|'
+    rb'display: given back by \S+ pid \d+ \(\w+\), \d+ us\r?\n|'
+    rb'^user: frames free [^\n]*\n')
+
+
+class ConsoleLog:
+    def __init__(self, data):
+        self.data = data
+        self.hidden = []
+        leader = None
+        starting = False
+        for record in DIAGNOSTIC.finditer(data):
+            if record[0].startswith(b'run '):
+                starting, leader = True, None
+                continue
+            if record[0].startswith(b'user: frames free '):
+                leader = None
+                continue
+            if starting and record[1]:
+                starting, leader = False, record[1]
+            if leader is not None:
+                self.hidden.append(record.span())
+                if record[2] == leader and record[3].startswith((b'exit_group ', b'exit ', b'killed: ')):
+                    leader = None
+
+    def between(self, first, last):
+        pieces = []
+        # Skip spans that end before this dump interval.
+        index = bisect.bisect_right(self.hidden, (first, len(self.data)))
+        if index and self.hidden[index - 1][1] > first:
+            first = self.hidden[index - 1][1]
+        while index < len(self.hidden) and self.hidden[index][0] < last:
+            start, end = self.hidden[index]
+            pieces.append(self.data[first:start])
+            first = end
+            index += 1
+        pieces.append(self.data[first:last])
+        return b''.join(pieces)
+
+
+def console_bytes(data):
+    return ConsoleLog(data).between(0, len(data))
+
 
 PALETTE = [
     0x000000, 0xAA0000, 0x00AA00, 0xAA5500, 0x0000AA, 0xAA00AA, 0x00AAAA, 0xAAAAAA,
@@ -626,7 +681,7 @@ def main():
     if at < 0:
         die("%r is not in %s" % (opts["--from"], log))
     term = Term(min(w // 8, 320), min(h // 16, 128), set(c for c in glyphs if c >= 256))
-    for b in data[at:]:
+    for b in console_bytes(data[at:]):
         term.feed(b)
     px = render(term, glyphs, w, h)
     if opts["--out"]:

@@ -10,13 +10,14 @@ log, out = map(Path, sys.argv[1:])
 ref = runpy.run_path(str(root/'tools/screen-ref'))
 glyphs = ref['font_glyphs']()
 data = log.read_bytes()
+visible = ref["ConsoleLog"](data)
 start = data.index(b'PAX: the console')
 frames = {}
 for line in (out/'dumps.txt').read_text().splitlines():
     name, offset = line.split()
     width, height, actual = ref['read_ppm'](str(out/(name+'.ppm')))
     term = ref['Term'](width//8, height//16)
-    for byte in data[start:int(offset)]:
+    for byte in visible.between(start, int(offset)):
         term.feed(byte)
     expected = bytes(ref['render'](term, glyphs, width, height))
     assert expected == actual, 'Y8 pixels differ: '+name

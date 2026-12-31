@@ -124,12 +124,17 @@ class Console:
         self.glyphs = REF['font_glyphs']()
         self.log = log
         self.at = log.find(START)
+        self.picture_log = REF["ConsoleLog"](log)
+        # A fault starts with a blank screen, not a replay of the session.
+        panic = re.search(rb"^PANIC ", log, re.M)
+        if panic and self.at >= 0:
+            self.at = panic.start()
         self.term = REF['Term'](W // 8, H // 16, {c for c in self.glyphs if c >= 256})
 
     def picture(self, upto):
         if self.at < 0 or upto < self.at:
             raise ValueError(f'no picture at byte {upto} (the log starts at {self.at})')
-        for b in self.log[self.at:upto]:
+        for b in self.picture_log.between(self.at, upto):
             self.term.feed(b)
         self.at = upto
         return bytes(REF['render'](self.term, self.glyphs, W, H))

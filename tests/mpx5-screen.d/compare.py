@@ -46,6 +46,7 @@ def cmp_ref(log, frm, d):
     glyphs = ref['font_glyphs']()
     term = None
     fed = at
+    visible = ref["ConsoleLog"](data)
     n = same = cells = good = 0
     bad = []
     for name, off in dumps(d):
@@ -56,7 +57,7 @@ def cmp_ref(log, frm, d):
             bad.append(name)
             print('FAIL %s: the log has no %r before byte %d' % (name, frm, off))
             continue
-        for b in data[fed:off]:
+        for b in visible.between(fed, off):
             term.feed(b)
         fed = off
         mine = bytes(ref['render'](term, glyphs, w, h))
