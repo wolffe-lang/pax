@@ -73,8 +73,8 @@ class Run:
         return cpu, seconds, len(a) - 1, {k: y[k] - x[k] for k in ONES}, (a, b)
 
     def used(self, label):
-        a = self.find(r'children %s-0 (\d+) (\d+)' % label)[0]
-        b = self.find(r'children %s-1 (\d+) (\d+)' % label)[0]
+        a = self.find(r'used %s-0 (\d+) (\d+)' % label)[0]
+        b = self.find(r'used %s-1 (\d+) (\d+)' % label)[0]
         return [(int(b[i]) - int(a[i])) / 10000 for i in (1, 2)]
 
     def loads(self, label):
@@ -122,9 +122,9 @@ def everything(r):
     r.row('UPTIME-GROWS', uptime)
 
     def tile():
-        """Each processor's columns against the clock. An idle processor closes its time at its own tick, and a host
-        can run that virtual processor some ticks late: one window may be off by 10, but nothing may add up, so the
-        whole span from the first snapshot to the last may be off by no more."""
+        """Each processor's columns against the clock, from the first snapshot to the last: nothing may be lost or
+        counted twice. A single window is only printed: an idle processor closes its time at its own tick, and a host
+        can run that virtual processor late (41 ticks were seen, all back at the next snapshot)."""
         labels = ('idle', 'user', 'nice', 'system', 'disk')
         spans = [(x + '-0', x + '-1') for x in labels] + [('idle-0', 'disk-1')]
         worst, whole = 0, 0
@@ -140,7 +140,7 @@ def everything(r):
                 off = abs(sum(d) - ticks)
                 worst = max(worst, off)
                 whole = max(whole, off) if (x, y) == spans[-1] else whole
-        return worst <= 10 if pax else None, 'at most %.1f ticks off in a window, %.1f from first to last (%.0f ticks)' % (
+        return whole <= 10 if pax else None, 'at most %.1f ticks off in a window, %.1f from first to last (%.0f ticks)' % (
             worst, whole, ticks)
     r.row('STAT-TILE', tile)
 
@@ -151,10 +151,14 @@ def everything(r):
 
     def share(label, column, which, others):
         def check():
-            d, _, _, _, _ = r.delta(label)
-            want = r.used(label)[which]
-            ok = want >= 50 and abs(d[column] - want) <= 6 + .05 * want and all(d[o] <= 10 for o in others)
-            return ok, '%s rose %d, the child ran %.0f; %s' % (column, d[column], want, {k: v for k, v in d.items() if v})
+            d, seconds, _, _, _ = r.delta(label)
+            own = r.used(label)[which]
+            # what the machine does by itself: the idle window's, less the probe's own part of it
+            rest, idle_for, _, _, _ = r.delta('idle')
+            want = own + max(rest[column] - r.used('idle')[which], 0) * seconds / idle_for
+            ok = own >= 50 and abs(d[column] - want) <= 6 + .05 * want + d['steal'] and all(d[o] <= 10 for o in others)
+            return ok, '%s rose %d, the probe used %.0f, with the idle machine\'s own %.0f; %s' % (
+                column, d[column], own, want, {k: v for k, v in d.items() if v})
         return check
     r.row('STAT-USER', share('user', 'user', 0, ['nice']))
     r.row('STAT-NICE', share('nice', 'nice', 0, ['user']))

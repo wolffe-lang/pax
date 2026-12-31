@@ -29,7 +29,7 @@ def good():
         out += ['up| %d.00 %d.00' % (i + 1, i + 5), 'up-at %d %d' % ((i + 1) * 10**9, (i + 1) * 10**9)]
     for label, more in (('idle', [0, 0, 0, 200]), ('user', [100, 0, 0, 100]), ('nice', [0, 100, 0, 100]), ('system', [0, 0, 100, 100])):
         ran = [2000000 * (label in ('user', 'nice')), 2000000 * (label == 'system')]
-        out += ['children %s-0 0 0' % label, 'children %s-1 %d %d' % (label, *ran)]
+        out += ['used %s-0 0 0' % label, 'used %s-1 %d %d' % (label, *ran)]
         out += stat(label + '-0', [0] * 10, 10) + stat(label + '-1', more + z, 12)
     out += stat('fork-0', [0] * 10, 20) + stat('fork-1', [0] * 10, 21, processes=25, ctxt=50)
     out += ['load-t0| 0.00 0.00 0.00 1/9 30', 'load-t1| 0.00 0.00 0.00 1/29 50', 'threads 20']
@@ -94,7 +94,8 @@ for name, text in (
         ('FORM-statm', swap('statm| 9 8 7 0 0 2 0', 'statm| 9 8 7 0 0 2')),
         ('UPTIME-GROWS', swap('up| 3.00', 'up| 2.90')),
         ('UPTIME-GROWS', swap('up| 3.00 7.00', 'up| 3.00 6.00')),
-        ('STAT-TILE', swap('stat-idle-1| cpu1 0 0 0 200', 'stat-idle-1| cpu1 0 0 0 189')),
+        ('STAT-TILE', swap('stat-disk-1| cpu1 0 0 0 2100 100', 'stat-disk-1| cpu1 0 0 0 2089 100')),
+        ('STAT-TILE', swap('stat-user-1| cpu1 100 0 0 100', 'stat-user-1| cpu1 100 0 0 -1')),
         ('STAT-IDLE', swap('stat-idle-1| cpu  0 0 0 400', 'stat-idle-1| cpu  0 0 40 360')),
         ('STAT-USER', swap('stat-user-1| cpu  200 0 0', 'stat-user-1| cpu  0 0 200')),
         ('STAT-NICE', swap('stat-nice-1| cpu  0 200', 'stat-nice-1| cpu  200 0')),
@@ -117,5 +118,5 @@ assert len(judge('cost', costs(60))) == 5 and judge('cost', costs(13)) == ['COST
 assert judge('top', PAGE) == ['TOP'] and judge('top', PAGE + PAGE.replace('3 min', '?')) == ['TOP']
 assert judge('top', PAGE + PAGE.replace('0:00.00 init', '? init')) == ['TOP']
 assert len(judge('all', 'nothing\n')) == 23, judge('all', 'nothing\n')
-assert judge('all', swap('stat-idle-1| cpu1 0 0 0 200', 'stat-idle-1| cpu1 0 0 0 189'), 'linux') == []
+assert judge('all', swap('stat-disk-1| cpu1 0 0 0 2100 100', 'stat-disk-1| cpu1 0 0 0 2089 100'), 'linux') == []
 print('PASS rows-selftest: every row green on a true run and red on its own fault')

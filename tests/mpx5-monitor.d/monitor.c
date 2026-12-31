@@ -61,9 +61,8 @@ static int slurp(const char *path) {
     return n;
 }
 
-/* `NAME| line` for each line; the last says whether it ended in a newline. */
-static void show(const char *name, const char *path) {
-    int n = slurp(path);
+/* `NAME| line` for each line of what slurp read; the last says whether it ended in a newline. */
+static void print_text(const char *name, int n) {
     if (n < 0) { printf("%s! errno %d\n", name, errno); return; }
     char *p = text;
     while (*p) {
@@ -76,6 +75,8 @@ static void show(const char *name, const char *path) {
     printf("%s. %d bytes\n", name, n);
 }
 
+static void show(const char *name, const char *path) { print_text(name, slurp(path)); }
+
 static void form(const char *name, const char *path) {
     struct stat s;
     if (stat(path, &s) != 0) { printf("form %s errno %d\n", name, errno); return; }
@@ -83,19 +84,27 @@ static void form(const char *name, const char *path) {
     show(name, path);
 }
 
+static long long us(struct timeval t) { return t.tv_sec * 1000000LL + t.tv_usec; }
+
+/* /proc/stat, the clock and this process's own and children's time, taken together and printed after. */
 static void snap(const char *label) {
     char name[64];
+    struct rusage s, c;
     long long a = ns(CLOCK_BOOTTIME);
+    int n = slurp("/proc/stat"), e = errno;
+    getrusage(RUSAGE_SELF, &s);
+    getrusage(RUSAGE_CHILDREN, &c);
     snprintf(name, sizeof name, "stat-%s", label);
-    show(name, "/proc/stat");
-    printf("at %s %lld %lld\n", label, a, (long long)ns(CLOCK_BOOTTIME));
+    errno = e;
+    print_text(name, n);
+    printf("at %s %lld 0\n", label, a);
+    printf("used %s %lld %lld\n", label, us(s.ru_utime) + us(c.ru_utime), us(s.ru_stime) + us(c.ru_stime));
 }
 
 static void children(const char *label) {
     struct rusage r;
     getrusage(RUSAGE_CHILDREN, &r);
-    printf("children %s %lld %lld\n", label, r.ru_utime.tv_sec * 1000000LL + r.ru_utime.tv_usec,
-           r.ru_stime.tv_sec * 1000000LL + r.ru_stime.tv_usec);
+    printf("children %s %lld %lld\n", label, us(r.ru_utime), us(r.ru_stime));
 }
 
 /* One child does KIND for two seconds between two snapshots. */
@@ -103,7 +112,6 @@ static void work(const char *label, int kind) {
     char b[32], e[32];
     snprintf(b, sizeof b, "%s-0", label);
     snprintf(e, sizeof e, "%s-1", label);
-    children(b);
     snap(b);
     if (kind == 0) {
         nap(2 * SEC);
@@ -129,10 +137,10 @@ static void work(const char *label, int kind) {
         printf("ended %s %d\n", label, st);
     }
     snap(e);
-    children(e);
 }
 
-static void *idle_thread(void *a) { (void)a; nap(SEC / 5); return 0; }
+static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
+static void *gate_thread(void *a) { (void)a; pthread_mutex_lock(&gate); pthread_mutex_unlock(&gate); return 0; }
 static void *pause_thread(void *a) { (void)a; for (;;) pause(); return 0; }
 
 static void counts(void) {
@@ -145,9 +153,11 @@ static void counts(void) {
     snap("fork-1");
     pthread_t t[20];
     int made = 0;
+    pthread_mutex_lock(&gate); /* they stay until both counts are read, however slow the machine */
     show("load-t0", "/proc/loadavg");
-    for (int i = 0; i < 20; i++) made += pthread_create(&t[made], 0, idle_thread, 0) == 0;
+    for (int i = 0; i < 20; i++) made += pthread_create(&t[made], 0, gate_thread, 0) == 0;
     show("load-t1", "/proc/loadavg");
+    pthread_mutex_unlock(&gate);
     printf("threads %d\n", made);
     for (int i = 0; i < made; i++) pthread_join(t[i], 0);
     snap("thread-1");
@@ -160,10 +170,13 @@ static void counts(void) {
     close(fd[1]);
     waitpid(last, 0, 0);
     pid_t p[3];
-    for (int i = 0; i < 3; i++) if ((p[i] = fork()) == 0) { spin_until(ns(CLOCK_MONOTONIC) + SEC); _exit(0); }
+    volatile int *stop = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if ((void *)stop == MAP_FAILED) { printf("no shared page: errno %d\n", errno); return; }
+    for (int i = 0; i < 3; i++) if ((p[i] = fork()) == 0) { while (!*stop) { } _exit(0); }
     nap(SEC / 2);
     snap("spin");
     show("load-spin", "/proc/loadavg");
+    *stop = 1;
     for (int i = 0; i < 3; i++) waitpid(p[i], 0, 0);
     nap(SEC / 10);
     snap("quiet");
