@@ -1536,7 +1536,7 @@ needs (`cat chmod cp env head ln ls mkdir mv rm rmdir sha256sum sleep stat sync 
 version, the disk in PAX's install layout and its root partition, what is mounted, and the way to repair:
 
 ```text
-fsck.ext2 -f /dev/vda2           # report; -fy repairs
+fsck.ext2 -f /dev/vda2           # report; -fy repairs, and gives back what deleted files still hold
 pax-rescue mount                 # the root read-write at /mnt/target
 pxg rescue --root /mnt/target    # finish or undo a package transaction
 pax-rescue umount
@@ -1838,8 +1838,8 @@ Set `PAX_FSCK_LOCAL_BIG=1` to include the 16 TiB image at formatter density,
 the two 1 TB roots and repair boots under KVM. Use a filesystem that
 supports sparse files and leave room for the original and repaired images.
 External journals, journal checksum/64-bit features,
-external attribute blocks, indexed-directory validation, a nonempty
-orphan chain, cyclic/shared indirect blocks, and ambiguous malformed
+external attribute blocks, indexed-directory validation, an orphan list with
+a file to be cut to its size, cyclic/shared indirect blocks, and ambiguous malformed
 directory records are not repaired. A refusal is not a clean verdict.
 Lost writes absent from both the filesystem and journal cannot be restored.
 

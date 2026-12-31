@@ -212,6 +212,7 @@ fn show(r: Rescue, steps: bool) -> int {
     if steps {
         let root = if disks.len == 1 then disks[0].root else "DEVICE"
         print("Check the root first: fsck.ext2 -f {root} reports, fsck.ext2 -fy {root} repairs (never mounted).")
+        print("Space that deleted files still hold: fsck.ext2 -fn {root} counts it, fsck.ext2 -fy {root} gives it back.")
         print("Then, to finish or undo a package transaction: pax-rescue mount, pxg rescue --root {TARGET}, pax-rescue umount.")
         for i in 1..rl.len { print(rl[i]) }
         print("exit halts the machine.")
