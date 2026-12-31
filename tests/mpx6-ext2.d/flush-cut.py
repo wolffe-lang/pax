@@ -983,7 +983,7 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
         control |= grows and judge(calls, cuts, short=True, grows=True)[0]
         said += f" ended={ended[r]}"
         if case.get("between") and writer == "pax" and not any(c[0] == "short" for c in cuts):
-            ok, said = False, said + " no commit between two runs"
+            ok, said = False, said + " no cut shows a commit between two runs with the right data"
         if uses_list and r == "pax":
             ok = ok and ended[r] > 0
         spared = [(c, d, 0 if (r, k) in leaks else f) for k, (c, d, f) in enumerate(cuts)]
