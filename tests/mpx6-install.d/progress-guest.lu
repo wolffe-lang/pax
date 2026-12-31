@@ -1,0 +1,124 @@
+//! Test-only caller of the apply-progress seam, built with the installer's
+//! own files and run in a disposable guest, as root, against its second
+//! disk. It runs the whole of execute_plan_progress four times over that
+//! one disk: with no listener, with a whole one, with one whose writes
+//! start failing part-way, and with a tool directory that lacks a tool.
+//! pax-install itself passes no listener and has no way to be given one.
+
+use std.x.crypto.sha2
+
+/// The largest file the guest's memory file system holds. A sink that
+/// starts near it takes a known number of bytes and then fails its writes.
+const LARGEST_FILE: int = 1073741824
+
+const EVENTS_KEPT: int = 7
+
+const BYTES_OF_NEXT: int = 20
+
+fn disk_sum(name: str) -> str {
+    let raw = raw_open("/dev/{name}", 0) else |_| { return "unreadable" }
+    let fd = fs_adopt(raw) else |_| {
+        raw_close(raw)
+        return "unreadable"
+    }
+    defer fs_close(fd) else |_| {}
+    let bytes = read_window(fd, 0, 1048576) else |_| { return "unreadable" }
+    sha2.to_hex(sha2.sum256(bytes))
+}
+
+fn apply_once(p: Plan, source: str, tools: str, name: str, events: int) -> int {
+    let work = "/tmp/progress-{name}"
+    fs_create_dir_mode(work, 448) else |_| { return 2 }
+    var lg = no_log("apply progress row: no stick")
+    var progress = apply_progress(events)
+    var outcome = "ok"
+    print("APPLY-BEGIN {name}")
+    execute_plan_progress(mut lg, p, source, "/payload", tools, work, "", mut progress) else |e| {
+        outcome = "{e}"
+    }
+    print("APPLY-END {name} outcome={outcome} lost={progress.lost}")
+    print("DISK {name} {disk_sum(p.target.name)}")
+    0
+}
+
+fn print_events(name: str, text: str) {
+    for line in text.split("\n") {
+        if line.len != 0 { print("EVENT {name} {line}") }
+    }
+}
+
+/// The bytes a sink may take: seven whole events and twenty of the eighth.
+fn room_for(text: str) -> int {
+    var seen = 0
+    var at = 0
+    for b in text.bytes() {
+        at += 1
+        if b as int == 10 {
+            seen += 1
+            if seen == EVENTS_KEPT { return at + BYTES_OF_NEXT }
+        }
+    }
+    -1
+}
+
+/// Whether the sink holds exactly the whole run's first `room` bytes and
+/// ends where no more can be written.
+fn report_cut(path: str, whole: str, room: int) -> int {
+    let fd = fs_open_mode(path, 0) else |_| { return 2 }
+    defer fs_close(fd) else |_| {}
+    let st = fs_fstat_record(fd) else |_| { return 2 }
+    let got = read_window(fd, LARGEST_FILE - room, room) else |_| { return 2 }
+    let want = whole.bytes()
+    var equal = want.len >= room
+    if equal {
+        for i in 0..room {
+            if got[i] != want[i] { equal = false }
+        }
+    }
+    print("CUT room={room} size={st[1]} equal={equal}")
+    0
+}
+
+fn main() -> int {
+    let args = env_args()
+    if args.len != 2 || args[0] != "--confirm" { return 2 }
+    let t = inventory_one("vda") else |e| {
+        eprint("progress row: inventory {e}")
+        return 2
+    }
+    let p = make_plan(t, "transcript", "pax", "no", PROFILE_EXT3) else |e| {
+        eprint("progress row: plan {e}")
+        return 2
+    }
+    confirm_plan(p, p.target, args[1]) else |e| {
+        eprint("progress row: confirm {e}")
+        return 2
+    }
+    let source = fs_realpath("/source") else |_| { return 2 }
+
+    if apply_once(p, source, "/bin", "quiet", -1) != 0 { return 2 }
+
+    let whole_fd = fs_open_perm("/tmp/whole.jsonl", 4, 384) else |_| { return 2 }
+    if apply_once(p, source, "/bin", "whole", whole_fd) != 0 { return 2 }
+    fs_close(whole_fd) else |_| { return 2 }
+    let whole = fs_read_text("/tmp/whole.jsonl") else |_| { return 2 }
+    print_events("whole", whole)
+
+    let room = room_for(whole)
+    if room < 0 {
+        print("CUT room=none")
+    } else {
+        let cut_fd = fs_open_perm("/tmp/cut.jsonl", 4, 384) else |_| { return 2 }
+        let _at = fs_seek(cut_fd, LARGEST_FILE - room, 0) else |_| { return 2 }
+        if apply_once(p, source, "/bin", "cut", cut_fd) != 0 { return 2 }
+        fs_close(cut_fd) else |_| { return 2 }
+        if report_cut("/tmp/cut.jsonl", whole, room) != 0 { return 2 }
+    }
+
+    let broken_fd = fs_open_perm("/tmp/broken.jsonl", 4, 384) else |_| { return 2 }
+    if apply_once(p, source, "/broken", "broken", broken_fd) != 0 { return 2 }
+    fs_close(broken_fd) else |_| { return 2 }
+    let broken = fs_read_text("/tmp/broken.jsonl") else |_| { return 2 }
+    print_events("broken", broken)
+    0
+}
