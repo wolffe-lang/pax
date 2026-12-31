@@ -48,6 +48,13 @@ The records, in this order:
   formatter chooses the blocks, the range is the whole partition. Steps that
   only read back have no record.
 
+## A review that is refused
+
+When the disk cannot be used, or no plan can be made from the choices, the
+list is one record, `{"v":1,"record":"refused","code":...,"reason":...}`, with
+`code` `disk` or `plan`. The same refusal is written to standard error as one
+`pax-install:` line that says what to do next.
+
 ## What counts as the same disk
 
 `id` is the SHA-256 of the target's facts: model, serial, size, logical sector

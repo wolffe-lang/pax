@@ -235,9 +235,14 @@ fn review_main(
             chosen = copy d.target
         }
     }
-    if why.len != 0 { return review_refused("disk", why) }
+    if why.len != 0 {
+        let line = "cannot review /dev/{safe_name(target.bytes())}: {why}; choose a disk that pax-install --check does not refuse, then run the review again."
+        return review_refused("disk", why, line)
+    }
     let p = make_plan(chosen, seed, user, games, profile) else |e| {
-        return review_refused("plan", "{e}")
+        let code = "{e}"
+        let line = "cannot plan an install on /dev/{target}: {plan_advice(code)} and run the review again."
+        return review_refused("plan", code, line)
     }
     let facts = disk_facts(chosen)
     let q = reader.quoted
@@ -254,7 +259,24 @@ fn review_main(
     0
 }
 
-fn review_refused(code: str, reason: str) -> int {
+/// What stops a plan, in words, and what to do about it.
+fn plan_advice(code: str) -> str {
+    if code == "invalid" {
+        return "the user name, seed or games answer is not accepted; correct it"
+    }
+    if code == "too_small" { return "the disk is too small; choose a larger disk" }
+    if code == "too_small_for_ext3" {
+        return "the disk is too small for ext3; choose a larger disk or add --ext2-preview"
+    }
+    if code == "too_small_for_ext4" {
+        return "the disk is too small for ext4; choose a larger disk or add --ext3"
+    }
+    "the disk cannot be used ({code}); choose another disk"
+}
+
+/// The record for the second face, and one line for a person, apart from it.
+fn review_refused(code: str, reason: str, line: str) -> int {
+    eprint("pax-install: {line}")
     print(
         "{{\"v\":1,\"record\":\"refused\",\"code\":\"{code}\",\"reason\":{reader.quoted(reason)}}}",
     )
