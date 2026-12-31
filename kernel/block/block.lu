@@ -3382,6 +3382,18 @@ pub fn handed(disk: u64) -> u64 {
     if base() == 0 || disk >= count() || dw(disk, D_AIOBUSY) == 0 { 0 } else { rd(dw(disk, D_AIO) + AIO_T0 * 8) }
 }
 
+/// pax#913: whether more than 5 ms have passed since `from` (`now`'s): how long the flusher may wait on its processor,
+/// where a `gap` lets no other thread run, before it gives the processor up.
+pub fn long_since(from: u64) -> bool {
+    let hz = identity.hz()
+    tsc() - from > (if hz == 0 { 4000000000 } else { hz }) / 200
+}
+
+/// The time-stamp counter (`long_since`).
+pub fn now() -> u64 {
+    tsc()
+}
+
 /// px160 (pax#472): the timer's ticks delivered (`timer.delivered`) while
 /// some processor waited for a disk off the kernel lock (`gap`, interrupts
 /// on), the union of the waits, the one in progress up to now: what

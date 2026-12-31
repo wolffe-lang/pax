@@ -425,6 +425,7 @@ export fn pax_flushd(_arg: u64) {
             block.p1_begin(true)
             var place: u64 = 0
             var ends: u64 = 0
+            var here = block.now() // since when the flusher has had this processor
             var r = tree.sync_all()
             while r == block.AGAIN {
                 let w = block.p1_take()
@@ -438,8 +439,12 @@ export fn pax_flushd(_arg: u64) {
                     // commit can free them; the pages keep their marks for the next turn.
                     tree.sync_past_pages()
                 }
-                if w == 0 || !block.gap(w - 1) || block.handed(w - 1) == was {
-                    nap() // the disk is still at the same request: the processor to others meanwhile
+                // A `gap` never gives the processor to another thread. So the flusher does, when the disk is still at the
+                // same request, and also when one short request has followed another for some time: hundreds of them
+                // kept every other program off a machine's only processor for as long as they all took.
+                if w == 0 || !block.gap(w - 1) || block.handed(w - 1) == was || block.long_since(here) {
+                    nap()
+                    here = block.now()
                 }
                 r = tree.sync_all()
             }
