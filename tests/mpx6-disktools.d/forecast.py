@@ -111,6 +111,37 @@ for name, options, size in cases:
     except (AssertionError, RuntimeError, ValueError, KeyError) as error:
         failures.append(f'{row}: {error}')
         print(f'FAIL I-forecast: {row}: {str(error)[:300]}', flush=True)
+
+
+def peak(*args):
+    """The exit status and peak resident size of one run."""
+    child = subprocess.Popen([str(program), *map(str, args)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, SOURCE_DATE_EPOCH='1700000000'))
+    _, status, used = os.wait4(child.pid, 0)
+    child.returncode = os.waitstatus_to_exitcode(status)
+    return child.returncode, used.ru_maxrss
+
+
+# Many files in many directories: a forecast tries many sizes, and must not
+# hold one try's memory while it makes the next.
+crowd = work / 'tree-crowd'
+if not crowd.exists():
+    for d in range(40):
+        (crowd / f'd{d:02d}').mkdir(parents=True)
+        for i in range(250):
+            (crowd / f'd{d:02d}' / f'f{i:03d}').write_bytes(b'z' * 5000)
+image = work / 'image'
+image.unlink(missing_ok=True)
+with image.open('wb') as f:
+    f.truncate(512 * MIB)
+formatted, format_peak = peak('--from', crowd, '--journal', '4096', 512 * MIB, image)
+forecasted, forecast_peak = peak('--forecast', '--from', crowd, '--journal', '4096', 512 * MIB)
+print(f'INFO crowd: peak resident format {format_peak}, forecast {forecast_peak}', flush=True)
+if formatted or forecasted or forecast_peak > 2 * format_peak:
+    failures.append('crowd')
+    print(f'FAIL I-forecast-memory: exit {formatted} and {forecasted}; the forecast holds {forecast_peak}, '
+          f'more than twice the format\'s {format_peak}', flush=True)
 if failures:
     sys.exit(1)
+print('PASS I-forecast-memory: a forecast of 10,000 files holds at most twice what the format holds', flush=True)
 print(f'PASS I-forecast: {len(cases)} cases, each forecast equal to the image the formatter makes', flush=True)
