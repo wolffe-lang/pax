@@ -2136,8 +2136,9 @@ pub fn x_plan_key(v: u64, blk: u64, class: u64, new: bool) -> u64 {
 }
 
 /// W1: blocks [start, start + n) freed by the operation: the ones logged since the last checkpoint
-/// counted as revocations (probing the run or the logged set, whichever is shorter; no list kept). 0 or
-/// -EINVAL.
+/// counted as revocations, and the running transaction's, which the operation's own admission may commit
+/// first (probing the run, or the logged set and the running list, whichever is shorter; no list kept).
+/// 0 or -EINVAL.
 pub fn x_plan_free(v: u64, start: u64, n: u64) -> u64 {
     if !xok(v) || jw(v, J_XSTATE) != 0 {
         return neg(EINVAL)
@@ -2146,7 +2147,7 @@ pub fn x_plan_free(v: u64, start: u64, n: u64) -> u64 {
     if n <= SETN {
         var b = start
         while b < start + n {
-            if logged(v, b) {
+            if logged(v, b) || block.running_buffer(jw(v, J_DEV), b, jw(v, J_BS)) {
                 c += 1
             }
             b += 1
@@ -2156,6 +2157,14 @@ pub fn x_plan_free(v: u64, start: u64, n: u64) -> u64 {
         while i < SETN {
             let x = r32(set_slot(v, i))
             if x != 0 && x - 1 >= start && x - 1 < start + n {
+                c += 1
+            }
+            i += 1
+        }
+        i = 0
+        while i < jw(v, J_NLIST) {
+            let x = rd(list_slot(v, i))
+            if x != 0 && x - 1 >= start && x - 1 < start + n && !logged(v, x - 1) {
                 c += 1
             }
             i += 1
