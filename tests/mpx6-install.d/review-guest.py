@@ -14,6 +14,11 @@ I-review-stick    the same apply's changes to the boot stick, against the list.
 I-review-moved    the reviewed disk under another name is named, not used.
 I-review-changed  a new partition table refuses the old review.
 I-review-twin     two disks with the same facts are refused.
+I-progress-file   an install told to report writes its events to a new file that
+                  another user reads, and the disk is as without them.
+I-progress-moved, I-progress-twin
+                  a refused install says so in that file, with its code.
+I-progress-taken  a file that is there already refuses the install.
 I-review-refused  a disk that cannot be used, and a choice no plan can be made
                   from, are each also said to the person in one line.
 """
@@ -366,6 +371,78 @@ def twin():
                    [(first, 'SCREEN-DATA'), (second, 'SCREEN-DATA')], ['cannot be told apart'], first)
 
 
+# One pair of events for each phase of an ext3 install, then the last one.
+PHASES = ['gpt', 'zero-bios', 'zero-esp', 'zero-root', 'zero-gap', 'fat', *(f'mkdir-{i}' for i in range(4)),
+          *(f'copy-boot-{i}' for i in range(4)), 'root', 'limine', 'verify-gpt', *(f'verify-boot-{i}' for i in range(4)),
+          'verify']
+
+
+def reporting(label, disk, drives, before=''):
+    """An install of DISK that reports to a file, and what user 1000 reads there."""
+    command = INSTALL.format(disk=disk, id=review_id()).rstrip('\n') + ' --progress /tmp/progress.jsonl\n'
+    there, (stick2, *_rest) = stick_for(label, before + command + '/bin/review-witness --events /tmp/progress.jsonl\n')
+    text = boot(there, stick2, drives)
+    assert text.count('EVENTS-AS-1000\n') == 1, f'user 1000 could not read the file: {said(text)}'
+    return text, [json.loads(line[6:]) for line in text.split('\n') if line.startswith('EVENT ')]
+
+
+def progress_file():
+    target = work / 'reported.img'
+    shutil.copyfile(pristine, target)
+    text, got = reporting('progress', 'vda', [(target, 'SCREEN-DATA')])
+    want = []
+    for step, phase in enumerate(PHASES, 1):
+        want += [(phase, 'started', step), (phase, 'durable', step)]
+    want.append(('result', 'complete', len(PHASES)))
+    assert [(e['phase'], e['state'], e['step']) for e in got] == want, [(e['phase'], e['state']) for e in got[-3:]]
+    assert [e['sequence'] for e in got] == list(range(1, len(got) + 1)), 'the sequence has a hole'
+    assert {(e['v'], e['steps'], e['code']) for e in got} == {(1, len(PHASES), 'ok')}, got[0]
+    # The console tells what it tells without the file: the install of the same disk from its review.
+    plain = work / 'unreported.img'
+    shutil.copyfile(pristine, plain)
+    there, (stick2, *_rest) = stick_for('no-progress', INSTALL.format(disk='vda', id=review_id()))
+    other = boot(there, stick2, [(plain, 'SCREEN-DATA')])
+    phases = [[line for line in t.split('\n') if line.startswith('phase ')] for t in (text, other)]
+    assert phases[0] and phases[0] == phases[1], sorted(set(phases[0]) ^ set(phases[1]))[:4]
+    with target.open('rb') as a, plain.open('rb') as b:
+        assert a.read(MIB) == b.read(MIB), 'the first MiB of the disk is another with the file'
+    return f'{len(got)} events of {len(PHASES)} steps, read by user 1000; the same console and first MiB without them'
+
+
+def progress_refused(label, disk, drives, code, words, watched):
+    before = D['sha'](watched)
+    _text, got = reporting(label, disk, drives)
+    assert D['sha'](watched) == before, 'the disk was written'
+    assert [(e['phase'], e['state'], e['step'], e['code'], e['last_durable']) for e in got] == [
+        ('prepare', 'failed', 0, code, None)], got
+    assert words in got[0]['reason'], got[0]
+    return f"{code}: {got[0]['reason']}"
+
+
+def progress_moved():
+    return progress_refused('progress-moved', 'vda', [(empty, 'SCREEN-EMPTY'), (two, 'SCREEN-DATA')], 'moved',
+                            'is now /dev/vdb', two)
+
+
+def progress_twin():
+    first, second = work / 'twin-c.img', work / 'twin-d.img'
+    shutil.copyfile(pristine, first)
+    shutil.copyfile(pristine, second)
+    return progress_refused('progress-twin', 'vda', [(first, 'SCREEN-DATA'), (second, 'SCREEN-DATA')], 'twin',
+                            'cannot be told apart', first)
+
+
+def progress_taken():
+    before = D['sha'](two)
+    text, got = reporting('progress-taken', 'vda', [(two, 'SCREEN-DATA')],
+                          '/bin/review-witness --make /tmp/progress.jsonl\n')
+    assert D['sha'](two) == before, 'the disk was written'
+    assert got == [], 'a file of somebody else was written'
+    line = 'pax-install: refused before writes: the progress file /tmp/progress.jsonl cannot be made: exists'
+    assert line in said(text), said(text)
+    return line
+
+
 row('I-review-choices', choices)
 row('I-review-list', listed)
 row('I-review-names', names)
@@ -374,6 +451,10 @@ row('I-review-stick', stick_writes)
 row('I-review-moved', moved)
 row('I-review-changed', changed)
 row('I-review-twin', twin)
+row('I-progress-file', progress_file)
+row('I-progress-moved', progress_moved)
+row('I-progress-twin', progress_twin)
+row('I-progress-taken', progress_taken)
 row('I-review-refused-disk', refused_disk)
 row('I-review-refused-plan', refused_plan)
 sys.exit(1 if failures else 0)
