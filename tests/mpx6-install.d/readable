@@ -1,0 +1,19 @@
+#!/bin/sh
+# readable DIR: whoever runs this can list and enter every directory under DIR and read every file. The job's step
+# that keeps the logs walks build/mpx6-install as an ordinary user and stops at the first one it cannot, so a row
+# run under sudo gives back what it leaves. Prints each name that is closed.
+set -u
+[ $# = 1 ] || { echo 'usage: readable DIR' >&2; exit 2; }
+[ -d "$1" ] || { echo "PASS readable: there is no $1"; exit 0; }
+rc=0
+closed=$(find "$1" \( -type d -o -type f \) -exec sh -c '
+    for at; do
+        if [ -d "$at" ]; then [ -r "$at" ] && [ -x "$at" ] || echo "closed directory: $at"
+        else [ -r "$at" ] || echo "closed file: $at"; fi
+    done' readable {} + 2>&1) || rc=$?
+if [ "$rc" != 0 ] || [ -n "$closed" ]; then
+    printf '%s\n' "$closed"
+    echo "FAIL readable: something under $1 is closed to $(id -un) (find exit $rc)"
+    exit 1
+fi
+echo "PASS readable: $1"
