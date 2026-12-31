@@ -7,6 +7,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A rename between two file systems in memory is refused.** With `/` in memory, `rename(2)` from it into a tmpfs, out of one, or
+  from one tmpfs to another moved the name. It now answers EXDEV, as Linux does, and `mv` copies instead.
+
 - **`fsync` and `msync` say so when a page written through a shared mapping could not be put on the disk.** They answered 0 when
   the page had no block and none could be had: on a full disk, and on ext4 also while the disk cache was full of data on its
   way out. The journal now waits for the disk there instead of refusing, so those pages are written. Where there is no room

@@ -7761,8 +7761,8 @@ pub fn renameat(a: u64, pml4: u64, odfd: u64, ova: u64, ndfd: u64, nva: u64, fla
     if (ty(on) != T_INO && !busy_o) || ty(op) != T_INO || ty(np) != T_INO {
         return neg(EXDEV)
     }
-    if tree.store(rf(op)) != tree.store(rf(np)) {
-        return neg(EXDEV) // px63: a name moved between the tree and a volume, or two volumes
+    if !tree.same_fs(rf(op), rf(np)) {
+        return neg(EXDEV) // px63: between the tree and a volume, two volumes, or two mounts in memory
     }
     if is_err(nn) && nt && !busy_o && !tree.is_dir(rf(on)) {
         return neg(ENOTDIR)

@@ -3775,6 +3775,23 @@ fn root_of(i: u64) -> u64 {
     MOUNTS
 }
 
+/// Whether inodes `a` and `b` are on one file system: one volume, or in memory under the same mount (every tmpfs is a
+/// file system of its own, though all of them are the memory's store).
+pub fn same_fs(a: u64, b: u64) -> bool {
+    store(a) == store(b) && (on_volume(a) || mount_above(a) == mount_above(b))
+}
+
+/// The nearest mount whose root is `i` or an ancestor of it; MOUNTS when there is none.
+fn mount_above(i: u64) -> u64 {
+    var d = i
+    var m = root_of(d)
+    while m == MOUNTS && d != ROOT {
+        d = ig(d, I_PARENT)
+        m = root_of(d)
+    }
+    m
+}
+
 /// px67: whether record `i` is a mount's root (kernel/files: removing or
 /// renaming it is -EBUSY).
 pub fn is_mount_root(i: u64) -> bool {
