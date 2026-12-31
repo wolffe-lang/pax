@@ -511,9 +511,14 @@ def torn_rows(case, epochs):
     its second."""
     image = sparse(case.image, case.top / 'torn-walk.img')
     tried, mixed, unreadable = 0, [], []
+    # Only a durable point with two writes of the EFI partition can be torn. A sample is taken from those, not from
+    # all the points: a sample of all of them can hold none.
+    can = [k for k, epoch in enumerate(epochs, 1) if len([x for x in epoch if 4096 <= x[0] < ROOT_START // 512]) >= 2]
+    if SAMPLE is not None and can:
+        can = sorted({can[i * len(can) // 4] for i in range(4)} | {can[-1]})
     for k, epoch in enumerate(epochs, 1):
         esp = [x for x in epoch if 4096 <= x[0] < ROOT_START // 512]
-        if len(esp) >= 2 and (SAMPLE is None or k in SAMPLE(len(epochs))):
+        if k in can:
             for label, part in (('first', esp[:len(esp) // 2]), ('second', esp[len(esp) // 2:])):
                 torn = sparse(image, case.top / f'torn-{k}-{label}.img')
                 apply_epoch(torn, part)
