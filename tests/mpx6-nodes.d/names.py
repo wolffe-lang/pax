@@ -14,6 +14,9 @@ its disks in a guest with 33 virtio disks, 300 SCSI disks and 256 namespaces (bl
   NUMBER-SD       16 disks a major, 8, 65 to 71, 128 to 135, then 8 again from minor 256: the 257th is 8:256
   NUMBER-VD       254, 16 minors a disk, on past 255: the 33rd is 254:512
   NUMBER-PART     a partition's number follows its disk's: 8:257, 254:513; past the 15th it is on 259
+  NUMBER-LINES    /proc/partitions' lines for vdaa, vdag, sdiw and a partition of each: the major and the minor are whole, and
+                  they are what a program takes out of st_rdev of the node with that name (the guest that shows it with
+                  real nodes needs more than 26 disks, which PAX does not take yet)
   TARGETS         the install list names disk 70 of 80, and disks 3 and 70, one of them on two lines
   MOUNT-NAMES     mount takes vdaa1, sdkn and nvme0n256p1 for disks, and not vd1, vdaa0, sdA or vda1b
 
@@ -32,7 +35,7 @@ spec = importlib.util.spec_from_file_location('give_back', HERE.parent / 'mpx6-e
 give_back = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(give_back)
 
-BLOCK, FSTAB, MOUNT = 'kernel/block/block.lu', 'kernel/fstab/fstab.lu', 'user/mount/common.lu'
+BLOCK, FSTAB, MOUNT, FILES = 'kernel/block/block.lu', 'kernel/fstab/fstab.lu', 'user/mount/common.lu', 'kernel/files/files.lu'
 NAMING = ('digits', 'stem_set', 'stem_dec', 'make_stem', 'stem_len', 'stem_byte', 'psep', 'pdigits', 'name_len', 'name_byte',
           'dec_at', 'part_of', 'by_name', 'by_nvme_name', 'add_part_on')
 HELP = ('letters',)
@@ -82,6 +85,16 @@ fn called(d: u64, s: str) -> bool {
     }
     name_len(d) == i && name_byte(d, i) == 0
 }
+// what the writer of /proc/partitions calls
+const TEXT: u64 = 4096
+const scratch_SK_POS: u64 = 8
+const scratch_SK_OFF: u64 = 9
+const scratch_SK_N: u64 = 10
+const scratch_SK_DST: u64 = 11
+fn scratch_word(k: u64) -> u64 { word(k) }
+fn scratch_put_word(k: u64, v: u64) { store(k, v) }
+fn base() -> u64 { 1 }
+fn put_b8(a: u64, v: u64) { store(TEXT + a, v) }
 /// The device that the name `s` leads to.
 fn found(s: str) -> u64 {
     var i: u64 = 0
@@ -160,6 +173,57 @@ CASES = (
     if dw(e, D_MAJOR) != 259 || dw(e, D_MINOR) != 0 { return 4 }
     0
 '''),
+    ('NUMBER-LINES', ('own_numbers', 'numbers', 'next_part', 'sk', 'sk_str', 'sk_num', 'partitions_slice', 'files:dev_t'), '''    let drvs: List[u64] = [DRV_VIRTIO, DRV_VIRTIO, DRV_USB]
+    let nums: List[u64] = [26, 32, 256]
+    var k: u64 = 0
+    while k < 3 {
+        let d = disk(drvs[k as int], nums[k as int])
+        let (ma, mo) = own_numbers(drvs[k as int], nums[k as int])
+        put_dw(d, D_MAJOR, ma)
+        put_dw(d, D_MINOR, mo)
+        put_dw(d, D_SECTORS, 8192)
+        make_stem(d)
+        let _p = add_part_on(k, 1, 64, 1024, KIND_GPT)
+        k += 1
+    }
+    let n = partitions_slice(0, 0, 2000)
+    // past the header and its empty line; a line is major, minor, blocks, name
+    var at: u64 = 28
+    var lines: u64 = 0
+    while at < n {
+        var v: List[u64] = [0, 0, 0]
+        var f: int = 0
+        while f < 3 {
+            while word(TEXT + at) == 32 { at += 1 }
+            while word(TEXT + at) >= 48 && word(TEXT + at) <= 57 {
+                v[f] = v[f] * 10 + word(TEXT + at) - 48
+                at += 1
+            }
+            f += 1
+        }
+        if word(TEXT + at) != 32 { return 1 }
+        at += 1
+        var l: u64 = 0
+        while word(TEXT + at) != 10 && at < n {
+            store(BYTES + l, word(TEXT + at))
+            l += 1
+            at += 1
+        }
+        at += 1
+        let d = by_name(0, l)
+        if d == DEVS { return 2 }
+        // the node's st_rdev, and the pair a C library's major() and minor() take out of it
+        let (a, b) = numbers(d)
+        let rdev = dev_t(a, b)
+        if v[0] != ((rdev >> 8) & 0xfff) || v[1] != ((rdev & 0xff) | ((rdev >> 12) & 0xffffff00)) { return 3 }
+        if v[2] != (if l == 5 { 512 } else { 4096 }) { return 4 }
+        lines += 1
+    }
+    if lines != 6 { return 5 }
+    let (x, y) = numbers(found("sdiw1"))
+    if x != 8 || y != 257 || found("vdag") != DPD || found("vdaa") != 0 { return 6 }
+    0
+'''),
 )
 # kernel/fstab's list, against 80 disks whose model is `M` and whose serial is their number + 10
 TARGETS = ('space', 'is', 'target_line', 'on_list', 'ident_is')
@@ -191,7 +255,7 @@ MOUNTS = (('vda', 1), ('vdz9', 1), ('vdaa', 1), ('vdaa1', 1), ('sdkn', 1), ('sda
 
 def consts(text, source):
     out = ''
-    for n in sorted(set(re.findall(r'\b[A-Z][A-Z0-9_]+\b', re.sub(r'"[^"]*"|//.*', '', text)))):
+    for n in sorted(set(re.findall(r'(?<!\w)[A-Z][A-Z0-9_]+\b', re.sub(r'"[^"]*"|//.*', '', text)))):
         if re.search(rf'^const {n}: ', text, re.M):
             continue
         m = re.search(rf'^(?:pub )?const {n}: u64 = ((?:0x)?[0-9a-f_]+)\b', source, re.M)
@@ -210,9 +274,13 @@ def taken(source, names, where):
 
 def naming(root, need, body):
     source = (root / BLOCK).read_text()
-    real, why = taken(source, NAMING + need, BLOCK)
+    real, why = taken(source, NAMING + tuple(n for n in need if ':' not in n), BLOCK)
     if why:
         return None, why
+    more, why = taken((root / FILES).read_text(), tuple(n[6:] for n in need if ':' in n), FILES)
+    if why:
+        return None, why
+    real = (real + '\n' + more).replace('scratch.', 'scratch_')
     # a local called `m` would hide the list every function is handed
     text = FAKES + re.sub(r'\bm\b', 'mi', real + '\n'.join(h for h in (give_back.function(source, n) for n in HELP) if h))
     head, why = consts(text + body, source)
