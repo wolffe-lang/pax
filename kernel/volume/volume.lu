@@ -459,6 +459,11 @@ pub fn wrun(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, bool)
     ext2.wrun(v, ino, off, want, now)
 }
 
+/// kernel/ext2's `unfilled`, as it is there.
+pub fn unfilled(v: u64, ino: u64, end: u64) {
+    ext2.unfilled(v, ino, end)
+}
+
 /// kernel/ext2's `wbuf`, as it is there.
 pub fn wbuf(v: u64, ino: u64, blk: u64, off: u64, want: u64, made: bool) -> (u64, u64) {
     ext2.wbuf(v, ino, blk, off, want, made)
