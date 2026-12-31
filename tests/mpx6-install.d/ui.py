@@ -47,7 +47,7 @@ for args, profile, label in [((), 'ext3', three), (('--ext3',), 'ext3', three),
     assert f'The root file system is {label}.\n' in p.stdout, p.stdout
     warning = 'A power cut during installation can leave this disk unusable. Start the installation again; it cannot resume.'
     assert warning in p.stdout and p.stdout.index(warning) < p.stdout.index('Type yes'), p.stdout
-    assert ('directory Linux creates with extents' in p.stdout) == (profile == 'ext4'), p.stdout
+    assert 'directory Linux creates with extents' not in p.stdout, p.stdout
     assert ('ext4' in p.stdout) == (profile == 'ext4'), p.stdout
 p = ui('2\n1\nalice\nn\nyes\n', '--large')
 assert p.returncode == 0 and p.stdout.count('New user name') == 2 and 'UI confirmed vdb alice false ext3' in p.stdout, p.stdout
@@ -158,9 +158,6 @@ def frozen_screen(profile, *, tty=False, result='confirmed', questions=True):
                '(the first MiB outside the table and the log; the tail before the backup)\n'
                'seed test\nuser alice uid 1000 gid 1000 no-password\ngames no\n'
                'A power cut during installation can leave this disk unusable. Start the installation again; it cannot resume.\n')
-    if profile == 'ext4':
-        screen += ('PAX can grow the directories it installs. A directory Linux creates with extents '
-                   'may report no space when its blocks fill, even with free disk space.\n')
     size = '1.1' if profile == 'ext4' else '0.5'
     screen += (f'Erase Samsung SSD 860, serial PX71-VDB ({size} GB, /dev/vdb), and install PAX?\n'
                f'The root file system is {label}.\n'
