@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# btrfs-guest WORK PROGRAMS TIERS LEGS: `paxbtrfs list` on each requested PAX
+# leg, of a whole disk and of a partition, and of disks held by somebody
+# else (btrfs_guest.py). The disks are scratch copies; they must come back
+# with the bytes they had.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+work=$1; programs=$2; tiers=$3; legs=$4
+D=$PAX_ROOT/tests/mpx6-disktools.d
+bad=0
+python3 -I -B "$D/btrfs_guest.py" selftest
+mkdir -p "$work/btrfs-guest"
+cc -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/user/elf/heldopen.c" -o "$work/btrfs-guest/heldopen"
+"$PAX_ROOT/tools/fetch-btrfs-progs" "$work/btrfs-progs"
+for tier in $tiers; do
+    elf=$(cat "$work/$tier.elf.path")
+    for fw in $legs; do
+        d=$work/$tier/btrfs-$fw
+        rm -rf "$d"
+        mkdir -p "$d"
+        python3 -I -B "$D/btrfs_guest.py" fixture "$d" "$programs" "$work/btrfs-progs/mkfs.btrfs"
+        "$PAX_ROOT/tools/mkinitramfs" "$d/init.cpio" /bin/paxbtrfs="$programs/paxbtrfs":755 \
+            /bin/heldopen="$work/btrfs-guest/heldopen":755 /etc/pax-run="$d/run":644 > "$d/cpio.log"
+        "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
+            --add "$d/init.cpio" initramfs.cpio "$elf" "$d/boot.iso" > "$d/image.log"
+        python3 -I -B "$D/btrfs_guest.py" digests "$d" > "$d/before.sums"
+        status=0
+        "$PAX_ROOT/tools/qemu-halt" --firmware "$fw" --elf "$elf" --serial "$d/serial.log" --marker halt \
+            --drive "$d/a.img" --drive "$d/b.img" "$d/boot.iso" > "$d/boot.log" 2>&1 || status=$?
+        python3 -I -B "$D/btrfs_guest.py" digests "$d" > "$d/after.sums"
+        [ "$status" -eq 0 ] || { bad=1; printf 'FAIL btrfs guest (%s/%s): the machine did not halt\n' "$tier" "$fw"; tail -n 20 "$d/boot.log"; }
+        cmp "$d/before.sums" "$d/after.sums" || { bad=1; printf 'FAIL btrfs guest (%s/%s): a disk was written\n' "$tier" "$fw"; }
+        python3 -I -B "$D/btrfs_guest.py" check "$d" | sed "s|\$| ($tier/$fw)|" || bad=1
+        rm -rf "$d/a.img" "$d/b.img" "$d/made"
+    done
+done
+exit "$bad"
