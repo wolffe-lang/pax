@@ -4409,7 +4409,8 @@ pub fn sync_of(i: u64) -> u64 {
 // the ticket it waits for (with SY_BUSY: a commit in flight, waited out before its own begins), the first error, and
 // how many runs the volume at hand has had. While the slot (`sy_at`) is 0 the pages written through mappings go first,
 // and SY_N says how far, for `writeback_mounts` with SY_TK (the mount above bit 32, the file below). Above bit 32 SY_AT
-// holds the inode `sync_of` began with + 1, 0 for a sync of every volume.
+// holds the inode `sync_of` began with + 1, 0 for a sync of every volume; from bit 8 on, which mount stood in the slot
+// (`sy_seq`) when it waited.
 const SY_AT: u64 = 0
 const SY_TK: u64 = 1
 const SY_ERR: u64 = 2
@@ -4431,6 +4432,11 @@ fn sync_p1(only: u64) -> u64 {
             return block.AGAIN
         }
         at = 1
+    } else if sy_seq(at - 1) != (block.p1_word(SY_AT) >> 8) & 0xffffff {
+        // The volume it waited for was unmounted meanwhile (which wrote it). Its ticket counts its own disk's requests
+        // and says nothing of the next volume's: that one is synced from its start.
+        block.put_p1_word(SY_TK, 0)
+        block.put_p1_word(SY_N, 0)
     }
     var m = at - 1
     var guard: u64 = 0
@@ -4479,11 +4485,17 @@ fn sync_p1(only: u64) -> u64 {
 
 /// pax#849: a P1 sync's first error kept (`sync_p1`'s answer).
 fn sy_at() -> u64 {
-    block.p1_word(SY_AT) & 0xffffffff
+    block.p1_word(SY_AT) & 0xff
 }
 
+/// The next mount slot + 1 kept (`at`), and which mount stands in it now (`sy_seq`).
 fn put_sy_at(at: u64) {
-    block.put_p1_word(SY_AT, (block.p1_word(SY_AT) >> 32) << 32 | at)
+    block.put_p1_word(SY_AT, (block.p1_word(SY_AT) >> 32) << 32 | sy_seq(at - 1) << 8 | at)
+}
+
+/// Mount `m`'s number (M_SEQ, never given twice: its low 24 bits), 0 for a free slot.
+fn sy_seq(m: u64) -> u64 {
+    if mounted(m) == NONE { 0 } else { mw(m, M_SEQ) & 0xffffff }
 }
 
 /// Whether this call's sync began with another file than inode `i` (NONE: than what is no file): a sibling thread put
