@@ -16,6 +16,8 @@
      check    the second boot of jnl's image, no fault: read /m/d/new
      rename   rename /m/d/b over /m/d/a (the directory's block refused); fsync /m/d, syncfs; wait five turns
      unlink   remove /m/d/g; the rest as rename
+     data     make /m/d/new and fsync it; rewrite /m/f (its data block refused) and fsync it; remove new; fsync /m/d,
+              syncfs; wait five turns
      names    the second boot of those two, no fault: open and read /m/d/a, b and g
      hello    say so
    Every line `GIVE <what> ...` at column 0; the count rows also print /proc/pax-io's io-given-up lines as
@@ -315,9 +317,36 @@ int main(int argc, char **argv) {
         op("syncfs1", r, r ? errno : 0);
         if (dfd >= 0) close(dfd);
         until(t0, 26000);
+    } else if (!strcmp(scn, "data")) {
+        t0 = now_ms();
+        int nfd = open("/m/d/new", O_CREAT | O_EXCL | O_WRONLY, 0644);
+        long w = nfd >= 0 ? write(nfd, "n\n", 2) : -1;
+        errno = 0;
+        long r = w == 2 ? fsync(nfd) : -1;
+        op("fsync0", r, r ? errno : 0);
+        if (nfd >= 0) close(nfd);
+        int fd = open("/m/f", O_WRONLY);
+        fill(buf, 4096, 0, 'd');
+        w = fd >= 0 ? pwrite(fd, buf, 4096, 0) : -1;
+        errno = 0;
+        r = w == 4096 ? fsync(fd) : -1;
+        op("fsync1", r, r ? errno : 0);
+        if (fd >= 0) close(fd);
+        errno = 0;
+        r = unlink("/m/d/new");
+        op("data", r, r ? errno : 0);
+        int dfd = open("/m/d", O_RDONLY | O_DIRECTORY);
+        errno = 0;
+        r = dfd >= 0 ? fsync(dfd) : -1;
+        op("fsyncdir", r, r ? errno : 0);
+        errno = 0;
+        r = dfd >= 0 ? syncfs_call(dfd) : -1;
+        op("syncfs1", r, r ? errno : 0);
+        if (dfd >= 0) close(dfd);
+        until(t0, 26000);
     } else if (!strcmp(scn, "names")) {
-        static const char *const names[3] = {"a", "b", "g"};
-        for (int i = 0; i < 3; i++) {
+        static const char *const names[4] = {"a", "b", "g", "new"};
+        for (int i = 0; i < 4; i++) {
             char path[16], b[8] = {0};
             snprintf(path, sizeof(path), "/m/d/%s", names[i]);
             errno = 0;

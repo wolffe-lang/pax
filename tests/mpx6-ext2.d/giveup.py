@@ -44,6 +44,9 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
                  it must not be freed there). NAMES, a second boot with no fault: each of a, b and g opens and reads a
                  file's bytes, or answers ENOENT; any other answer is bad.
   unlink-1       the same directory, its block refused; the probe removes g. Bounds as rename-1.
+  data-1         no metadata refused: /f's one data block is. The probe makes /m/d/new and fsyncs it, rewrites /m/f and
+                 fsyncs it (refused), then removes new. Bounds as rename-1: a refused data block has metadata behind
+                 it in the same run, and new's inode must not be freed on the disk under its name.
   jnl-1          ext3: /m/d's directory block refused at home. The probe creates d/new and fsyncs it and d (the
                  commit), reads /other's 4 MiB, unmounts and mounts /other again (its pages and buffers let go, so
                  the next pass reaches the disk), three passes in all, so the cache's hand writes d's committed block
@@ -75,8 +78,8 @@ M = runpy.run_path(str(HERE / "mapped.py"))
 MIB = M["MIB"]
 KIB = 1024
 ROWS = ["count-256k-1", "one-256k-1", "merged-256k-1", "writes-6m-1", "writes-6m-4", "meta-1", "passing-1", "rename-1",
-        "unlink-1", "jnl-1"]
-NAMES = ("a", "b", "g")  # rename-1's and unlink-1's directory
+        "unlink-1", "data-1", "jnl-1"]
+NAMES = ("a", "b", "g", "new")  # the directory of rename-1, unlink-1 and data-1; `new` is data-1's
 ONE_AT = 20 # one-256k-1's refused block: /f's logical block 20, inside the first 32-block (128 KiB) request
 
 
@@ -123,9 +126,11 @@ def fail_volume(d, row):
     seed.mkdir()
     (seed / "which").write_text("fail\n")
     fs = "ext3" if scn == "jnl" else "ext2"
-    if scn in ("rename", "unlink"):
+    if scn in ("rename", "unlink", "data"):
         (seed / "d").mkdir()
-        for name in NAMES:
+        if scn == "data":
+            (seed / "f").write_bytes(M["pattern"](4096, ord("h")))
+        for name in NAMES[:3]:
             (seed / "d" / name).write_text(f"{name}\n")
     elif scn == "jnl":
         (seed / "d").mkdir()
@@ -139,7 +144,9 @@ def fail_volume(d, row):
     opts = ["-q", "-F", "-t", fs, "-b", "4096", "-E", "nodiscard"] + (["-J", "size=4"] if fs == "ext3" else [])
     M["run"](["mke2fs", *opts, "-d", seed, img])
     shutil.rmtree(seed)
-    if scn in ("jnl", "rename", "unlink"):
+    if scn == "data":
+        text = rules(data_blocks(img, "/f", 1))
+    elif scn in ("jnl", "rename", "unlink"):
         out = M["run"](["debugfs", "-R", "blocks /d", img])
         text = rules([int(w) for w in out.split() if w.isdigit()])
     elif scn == "passing":
@@ -326,7 +333,7 @@ def judge(row, text, extra=None, problem=""):
         bound("FSYNC0", ok, fact)
         bound("NOGIVE", f["given"] == 0 and proc_count(f) == 0, f"lines={f['given']} proc={f['proc']}")
         bound("DATA", extra.get("data") is True, f"image_bytes_right={extra.get('data')}")
-    if scn in ("rename", "unlink"):
+    if scn in ("rename", "unlink", "data"):
         bound("OP", f["ops"].get(scn) == (0, 0), f"{scn}={f['ops'].get(scn)}")
         ok, fact = want_ops(["fsync1", "syncfs1"], (-1, 5))
         bound("FSYNC", ok, fact)
@@ -414,7 +421,7 @@ def boot(args, row):
         M["run"](["debugfs", "-R", f"dump /f {dump}", img])
         extra["data"] = dump.read_bytes() == guest_pattern(256 * KIB, ord("p"))
         dump.unlink()
-    if scn in ("rename", "unlink"):
+    if scn in ("rename", "unlink", "data"):
         keep = d / "fsck.txt"
         extra["fsck"], extra["fsck_tail"] = e2fsck(img, keep)
         extra["fsck_text"] = keep.read_text()
@@ -455,7 +462,7 @@ def check_images(d):
             bad.append(f"{row}: e2fsck {code} {tail}")
         n = text.count("[inject-error]")
         want = {"count": 64, "one": 1, "merged": 1, "meta": 1, "writes": 1536, "passing": 1}.get(row.split("-")[0])
-        if row.split("-")[0] in ("rename", "unlink"):
+        if row.split("-")[0] in ("rename", "unlink", "data"):
             want = 1
         if want is not None and n != want:
             bad.append(f"{row}: {n} rules for {want}")
@@ -611,7 +618,8 @@ def selftest():
     held = ("GIVE op rename rc=0 errno=0\nGIVE op fsync1 rc=-1 errno=5\nGIVE op syncfs1 rc=-1 errno=5\nGIVE DONE\n"
             + passing.split("GIVE DONE\n")[1])
     his = {"fsck": 4, "fsck_text": "Pass 2: Checking directory structure\n",
-           "names": {"a": ("0", "0", "1"), "b": ("0", "0", "1"), "g": ("-1", "2", "0")}}
+           "names": {"a": ("0", "0", "1"), "b": ("0", "0", "1"), "g": ("-1", "2", "0"),
+                     "new": ("-1", "2", "0")}}
     if [b for b, k in v("rename-1", held, his).items() if k != "ok"]:
         bad.append(f"a right rename row judged {v('rename-1', held, his)}")
     if v("rename-1", held, dict(his, fsck_text="Entry 'a' in /d (12) has deleted/unused inode 13.  Clear? no\n"))["IMAGE"] != "bad":
@@ -619,6 +627,8 @@ def selftest():
     if v("rename-1", held, dict(his, names=dict(his["names"], a=("-1", "5", "0"))))["NAMES"] != "bad" or \
             v("rename-1", held, {})["NAMES"] != "bad" or v("rename-1", held, {})["IMAGE"] != "bad":
         bad.append("a name that answers EIO, or one never read, passed")
+    if [b for b, k in v("data-1", held.replace("op rename", "op data"), his).items() if k != "ok"]:
+        bad.append("a right data row judged wrong")
     if v("unlink-1", held, his)["OP"] != "bad":
         bad.append("an unlink never made passed")
     if len(rules([3, 4]).split("[inject-error]")) != 3 or 'once = "on"' not in rules([3], once=True):
