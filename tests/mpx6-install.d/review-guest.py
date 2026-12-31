@@ -7,6 +7,7 @@ I-review-list     each disk with what is on it and what becomes of it.
 I-review-names    a label of control bytes is written out, never passed on.
 I-review-writes   the apply's writes, recorded under the disk, against the
                   list: none without an entry, no entry without one.
+I-review-stick    the same apply's changes to the boot stick, against the list.
 I-review-moved    the reviewed disk under another name is named, not used.
 I-review-changed  a new partition table refuses the old review.
 I-review-twin     two disks with the same facts are refused.
@@ -145,9 +146,9 @@ reviewed = {}
 
 
 def listed():
-    before = [D['sha'](p) for p in (two, empty, mbr)]
+    before = [D['sha'](p) for p in (two, empty, mbr, stick)]
     text = boot(here, stick, [(two, 'SCREEN-DATA'), (empty, 'SCREEN-EMPTY'), (mbr, 'SCREEN-MBR')])
-    assert [D['sha'](p) for p in (two, empty, mbr)] == before, 'a review wrote to a disk'
+    assert [D['sha'](p) for p in (two, empty, mbr, stick)] == before, 'a review wrote to a disk'
     reviewed['text'] = text
     got = records(text)
     assert got and got[0]['record'] == 'review' and len(got[0]['id']) == 64, f'no review: {said(text)}'
@@ -253,13 +254,15 @@ def writes():
                               f'log.driver=file,log.filename={log}',
                  '-device', 'virtio-blk-pci,drive=rec,serial=SCREEN-DATA'):
         qemu += ['--qemu', word]
+    shutil.copyfile(stick2, there / 'stick-before.img')
     text = boot(there, stick2, [], qemu)
+    reviewed['stick'] = (there / 'stick-before.img', stick2, records(text))
     assert 'REVIEW-INSTALL-EXIT-0\n' in text, f'the install did not finish: {said(text)}'
     seen = list(phased(log))
     phases = {p for p, _, _ in seen}
     listing = records(text)
     entries = {r['phase']: [(int(a), int(a) + int(n)) for a, n in r['ranges']]
-               for r in listing if r['record'] == 'write'}
+               for r in listing if r['record'] == 'write' and r['disk'] == 'vda'}
     assert entries, f'no review list: {len(seen)} writes in {len(phases)} phases were recorded'
     stray = [(p, o, n) for p, o, n in seen
              if p not in entries or not any(a <= o and o + n <= b for a, b in entries[p])]
@@ -267,6 +270,22 @@ def writes():
     silent = [p for p in entries if p not in phases]
     assert not silent, f'entries with no write: {silent}'
     return f'{len(seen)} writes, each inside an entry; {len(entries)} entries, each written'
+
+
+def stick_writes():
+    before, after, listing = reviewed['stick']
+    old, new = before.read_bytes(), after.read_bytes()
+    assert len(old) == len(new), 'the boot stick changed size'
+    changed = [a for a in range(0, len(old), 512) if old[a:a + 512] != new[a:a + 512]]
+    assert changed, 'the install left no log on the boot stick'
+    name = [r['disk'] for r in listing if r['record'] == 'disk' and r['because'] == 'the boot stick']
+    assert len(name) == 1, f'the list names {len(name)} boot sticks'
+    ranges = [(int(a), int(a) + int(n)) for r in listing if r['record'] == 'write' and r['disk'] == name[0]
+              for a, n in r['ranges']]
+    assert ranges, f'the list has no write for the boot stick; {len(changed)} of its sectors changed'
+    stray = [a for a in changed if not any(x <= a and a + 512 <= y for x, y in ranges)]
+    assert not stray, f'{len(stray)} changed sectors of the boot stick are outside its write, first at {stray[:4]}'
+    return f'{len(changed)} sectors of the boot stick changed, each inside its write'
 
 
 def refused(label, commands, drives, want, watched):
@@ -311,6 +330,7 @@ def twin():
 row('I-review-list', listed)
 row('I-review-names', names)
 row('I-review-writes', writes)
+row('I-review-stick', stick_writes)
 row('I-review-moved', moved)
 row('I-review-changed', changed)
 row('I-review-twin', twin)
