@@ -483,7 +483,10 @@ The kinds and their rows (every row of the default kind starts with the gate `ac
                            not made; with `pax.entrygap` (the step's own arm), no caller refused after a wait (not
                            forced), judged at 4 and 16, printed at 2 with its reason (the group's end and the exec each
                            need a third processor while the holder holds the word and the caller waits); printed in
-                           memplain.
+                           memplain. Six rounds; at 4, two to 24, stopped by a refusal. A forced boot at 4 or 16
+                           instead goes on after six clean misses while 15 seconds of guest time have not elapsed
+                           (at 4 it still stops at a refusal from round 2); a started round finishes, and nothing is
+                           retried after a failure.
               MEM-PTY-RUNS  a pty's bytes moved in runs (kernel/console, one take of the space's mm word a run): every
                            case of the probe's `ptyrun` step ok (OQ's, IQ's and the slave's ring's runs across their
                            frames' edges and their ends, byte for byte; a buffer with a PROT_NONE page refused whole,
@@ -4417,6 +4420,7 @@ elif a.kind == 'memory':
     # while the holder holds and the caller waits: judged at 4 and 16, printed at 2 with that reason.
     # At four processors require the initial end/exec pair, then stop at the first round boundary with a refusal.
     restart_judged = N > 2
+    restart_timed = bool(gap) and restart_judged
     restart_cap = 24
     first = 0
     cap_ok = False
@@ -4439,7 +4443,10 @@ elif a.kind == 'memory':
     else:
         rr, re_, rx, rb, rbad, rs, rsbad, ro, robad, rl, rlbad = (int(x) for x in rw.groups())
         kids = len(re.findall(r'^SMP-MEM restart child pid \d+$', text, re.M))
-        if N == 4:
+        if restart_timed:
+            if rr < (2 if N == 4 else 6):
+                why.append(f'{rr} rounds, at least {2 if N == 4 else 6} required')
+        elif N == 4:
             caps = re.findall(r'^SMP-MEM restart retry cap (\d+)$', text, re.M)
             if len(caps) != 1:
                 why.append('no one `SMP-MEM restart retry cap` line')
@@ -4468,9 +4475,52 @@ elif a.kind == 'memory':
             why.append('no `mmrestart` line in the step\'s reads of /proc/pax-klock (klock 9 and 10)')
         else:
             rc = {k: le['mmrestart'][k] - lb['mmrestart'][k] for k in ('waits', 'refused')}
-            if N == 4 and cap_ok and 2 <= rr <= restart_cap:
-                samples = [(int(r), int(v)) for r, v in
-                           re.findall(r'^SMP-MEM restart retry (\d+) refused (-?\d+)$', text, re.M)]
+            window = re.findall(r'^SMP-MEM restart window-ms (\d+) elapsed-ms (\d+) first-six (-?\d+) bad (\d+)$',
+                                text, re.M)
+            receipts = re.findall(r'^SMP-MEM restart retry (\d+)(?: start-ms (\d+))? refused (-?\d+)$', text, re.M)
+            samples = [(int(r), int(v)) for r, _, v in receipts]
+            starts = [(int(r), int(ms)) for r, ms, _ in receipts if ms]
+            if not restart_timed and (window or starts):
+                why.append('unexpected retry window where the window is only printed')
+            if restart_timed:
+                # How long the probe looked and why it stopped: each later round names its start, not its end
+                if [r for r, _ in samples] != list(range(1, rr + 1)):
+                    why.append(f'retry receipts do not cover rounds 1 through {rr}')
+                elif len(window) != 1:
+                    why.append('missing or duplicate window line')
+                else:
+                    bound, elapsed, first_six, bad = map(int, window[0])
+                    counts = [v for _, v in samples]
+                    first = next((r for r, v in samples if v > 0), 0)
+                    stop = max(2 if N == 4 else 6, first)
+                    if bad:
+                        why.append(f'{bad} failed call(s), lost round(s) or stale tries said by the probe')
+                    if bound != 15000:
+                        why.append(f'window is {bound} ms, want 15000 ms')
+                    if [r for r, _ in starts] != list(range(7, rr + 1)):
+                        why.append(f'retry starts do not cover rounds 7 through {rr}')
+                    ms = [t for _, t in starts]
+                    if ms != sorted(ms) or (ms and (ms[-1] >= bound or ms[-1] > elapsed)):
+                        why.append('retry start outside the window or out of order')
+                    if rr <= 6 and elapsed:
+                        why.append('retry time reported without a retry')
+                    if min(counts) < 0:
+                        why.append('could not read the retry refusal counter at a round boundary')
+                    elif counts != sorted(counts):
+                        why.append('retry refusal count decreased')
+                    elif counts[-1] != rc['refused']:
+                        why.append(f'last retry receipt has {counts[-1]} refusals, ledger has {rc["refused"]}')
+                    elif first_six != counts[min(6, rr) - 1]:
+                        why.append(f'first-six says {first_six} refusals, the receipts say {counts[min(6, rr) - 1]}')
+                    elif first and rr != stop:
+                        why.append(f'first refusal in round {first}, stopped after {rr} rounds, want {stop}')
+                    if not why and not first and elapsed < bound:
+                        why.append(f'stopped before the {bound} ms window ended ({elapsed} ms, {rr} rounds)')
+                    elif not why and not first:
+                        why.append(f'not forced in {bound} ms after six rounds: no caller of the shared retry was ended '
+                                   f'while it waited off the lock (refused 0, {rc["waits"]} waits), {rr} rounds, '
+                                   f'{elapsed} ms of retries')
+            elif N == 4 and cap_ok and 2 <= rr <= restart_cap:
                 if [r for r, _ in samples] != list(range(1, rr + 1)):
                     why.append(f'retry receipts do not cover rounds 1 through {rr}')
                 else:
@@ -4486,10 +4536,6 @@ elif a.kind == 'memory':
                         why.append(f'first refusal in round {first}, stopped after {rr} rounds, want {max(2, first)}')
                     elif not first and rr != restart_cap:
                         why.append(f'stopped at {rr} rounds without a refusal, want {restart_cap}')
-            if gap and restart_judged and rc['refused'] == 0 and (N != 4 or cap_ok):
-                exhausted = f', {rr} rounds exhausted' if N == 4 and rr == restart_cap else ''
-                why.append(f'not forced: no caller of the shared retry was ended while it waited off the lock (refused 0, '
-                           f'{rc["waits"]} waits{exhausted})')
     if why:
         fail('MEM-RESTART', '; '.join(why[:4]), why[4:])
     else:
@@ -4497,7 +4543,9 @@ elif a.kind == 'memory':
                           f'delivered once, in order), {rs} stats, {ro} opens (one descriptor number) and {rl} listings '
                           f'(each the same), none failed; the shared retry waited {rc["waits"]} times off the lock, '
                           f'{rc["refused"]} callers refused after a wait, no try after a wait with a stale identity'
-                          + (f'; first refusal in round {first} of at most {restart_cap}' if N == 4 and first else '')
+                          + (f' (first six missed, hit in round {rr} after {elapsed} ms)' if restart_timed and rr > 6 else
+                             f'; first refusal in round {first}' if restart_timed and N == 4 else
+                             f'; first refusal in round {first} of at most {restart_cap}' if N == 4 and first else '')
                           + (unforced if not gap else '' if restart_judged else restart_at_two))
     # MEM-PTY-RUNS (#589's pty runs): kernel/console moves a pty's bytes to and from user memory in runs, one take of the
     # space's mm word a run (MM-CENSUS (d) keeps it so). The probe's cases at each run boundary, each `ok` or WRONG with
