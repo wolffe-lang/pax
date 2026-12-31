@@ -32,6 +32,7 @@
  *   full-cache FS nospace M  the same after /fill has taken every block of the volume
  *   full-cache FS shrink M   M MiB of a file in memory, no byte of them 0, copied by sendfile(2) while another process
  *                            cuts it to 1 MiB: what the call answered, the copy's length and its first wrong byte
+ *   full-cache FS cut M      the same with the source on the volume, all of it on the disk before the copy
  *   full-cache FS offsets M  the same by copy_file_range(2) with both offsets in memory, which a sibling thread changes
  *   full-cache FS position M the same by sendfile(2), while another process writes a page through the same open file
  *   full-cache FS self M     a file of M MiB on the disk copied onto its own end by one copy_file_range(2) of 1 GiB
@@ -352,9 +353,11 @@ static void after_a_while(void) {
     nanosleep(&t, NULL);
 }
 
-static void shrink(size_t len) {
+static void shrink(size_t len, const char *what) {
+    if (!strcmp(what, "cut")) from_path = "/mnt/s";
     int in = in_memory(len), out = open("/mnt/t", O_RDWR | O_CREAT | O_EXCL | waits_flag, 0644);
-    if (in < 0 || out < 0 || lseek(in, 0, SEEK_SET) != 0) { printf("CF shrink-failed errno=%d\n", errno); return; }
+    if (in < 0 || out < 0 || lseek(in, 0, SEEK_SET) != 0) { printf("CF %s-failed errno=%d\n", what, errno); return; }
+    if (!strcmp(what, "cut")) sync();
     fflush(stdout);
     pid_t p = fork();
     if (p == 0) {
@@ -366,7 +369,7 @@ static void shrink(size_t len) {
     int e = r < 0 ? errno : 0, st = 1;
     waitpid(p, &st, 0);
     ssize_t next = sendfile(out, in, NULL, len);
-    printf("CF shrink errno=%d bytes=%zd of=%zu cut=%d next=%zd length=%lld wrong=%lld\n", e, r, len, st == 0, next,
+    printf("CF %s errno=%d bytes=%zd of=%zu cut=%d next=%zd length=%lld wrong=%lld\n", what, e, r, len, st == 0, next,
            (long long)lseek(out, 0, SEEK_END), wrong(out, NULL));
 }
 
@@ -661,7 +664,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[2], "again")) again(n);
         else if (!strcmp(argv[2], "late") || !strcmp(argv[2], "next") || !strcmp(argv[2], "moved")) meddled(argv[2], (size_t)n << 20);
         else if (!strcmp(argv[2], "gone") || !strcmp(argv[2], "worn") || !strcmp(argv[2], "both")) two_volumes(argv[2], argv[1], (size_t)n << 20);
-        else if (!strcmp(argv[2], "shrink")) shrink((size_t)n << 20);
+        else if (!strcmp(argv[2], "shrink") || !strcmp(argv[2], "cut")) shrink((size_t)n << 20, argv[2]);
         else if (!strcmp(argv[2], "offsets")) offsets((size_t)n << 20);
         else if (!strcmp(argv[2], "position")) position((size_t)n << 20);
         else if (!strcmp(argv[2], "self")) self((size_t)n << 20);
