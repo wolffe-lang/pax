@@ -172,14 +172,13 @@ fn print_write(entry: int, phase: str, disk: str, what: str, ranges: List[List[i
 
 /// The steps the apply runs, from the same actions and clears, with where
 /// each may write. Steps that only read back have no record.
-fn print_writes(p: Plan, tools: str) -> int ! {io} {
+fn print_writes(p: Plan, tools: str) -> int {
     let disk = p.target.name
     let start = root_start(p.profile)
     let esp = [[ESP_START, start - ESP_START]]
     print_write(1, "log", disk, "the install record", [[LOG_OFFSET, LOG_CAPACITY]])
     var entry = 1
-    for a in actions(p, "", "", tools)? {
-        if a.phase.starts_with("verify") { continue }
+    for a in writing_actions(p, "", "", tools) {
         entry += 1
         if a.phase == "gpt" {
             let ranges = [[0, 34 * 512], [p.target.bytes - 33 * 512, 33 * 512]]
@@ -250,9 +249,7 @@ fn review_main(
         if d.target.name == target { continue }
         print_disk(disk_facts(d.target), false, kept_because(d))
     }
-    let writes = print_writes(p, tools) else |_| {
-        return review_refused("writes", "the steps could not be listed")
-    }
+    let writes = print_writes(p, tools)
     print("{{\"v\":1,\"record\":\"end\",\"writes\":{writes}}}")
     0
 }
