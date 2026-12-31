@@ -2137,6 +2137,11 @@ pub fn x_unhold(v: u64) {
     }
 }
 
+/// Whether volume `v`'s journal serves the shared profile (`x_share`): a change outside an operation joins.
+pub fn x_shares(v: u64) -> bool {
+    xok(v) && jw(v, J_XSHARED) != 0
+}
+
 /// W1: whether volume `v` has an operation open (admitted, not finished or cancelled).
 pub fn x_open(v: u64) -> bool {
     base() != 0 && v < JVOLS && jw(v, J_XSTATE) != 0

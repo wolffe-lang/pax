@@ -66,9 +66,12 @@
 //! RO_COMPAT within sparse_super and large_file, every group's superblock
 //! and descriptor copies, bitmaps and inode table at the start of the group
 //! (no flex_bg), `s_blocks_per_group` eight times the block size. Every
-//! other bit is refused by name, read-only too; a volume that has an
-//! orphan list, records errors or was not cleanly unmounted is refused
-//! unchanged with the instruction to check it offline. A volume whose
+//! other bit is refused by name, read-only too; a volume that
+//! records errors or was not cleanly unmounted is refused
+//! unchanged with the instruction to check it offline. An orphan list is
+//! read whole after the recovery and ended before the volume is used
+//! (`orphans_check`, `orphans_end`), refused by name when it is damaged, the
+//! disk cannot be written or there is no journal. A volume whose
 //! journal needs recovery (needs_recovery, or the journal's s_start) is
 //! recovered first by the extent replay (`mount_as`; notes/ext4-recovery.md),
 //! a read-only ask too, as Linux does: the log checked whole before any
@@ -895,10 +898,38 @@ pub fn mount(dev: u64, ro: bool, now: u64) -> u64 {
 /// 5, read-only) then recovers it and lets it go, and the ext4 mount is
 /// made again from fresh reads. A replay refused or failed is the answer,
 /// its log kept; a journal that still needs recovery after it, -EIO.
+/// An ext4 volume mounted with an orphan list has it ended before any caller sees the volume (`orphans_end`), a
+/// read-only ask too, as Linux does: it is made read-write for that long.
 pub fn mount_as(dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     if kind != 4 {
         return mount_one(dev, ro, now, kind)
     }
+    let v = mount_ext4(dev, ro, now)
+    if failed(v) || vw(v, V_JNL) == 0 || orphan_head(v) == 0 {
+        return v
+    }
+    var r = if vw(v, V_RO) == 0 { 0 } else { remount(v, false, now) }
+    if !failed(r) {
+        r = orphans_end(v, now)
+    }
+    if !failed(r) && ro {
+        r = remount(v, true, now)
+    }
+    if !failed(r) {
+        return v
+    }
+    log.put("ext2: refused: ")
+    block.put_name(dev)
+    log.put(": its orphan list could not be ended (error -")
+    log.dec(neg(r) as int)
+    log.put("); check it offline (e2fsck -f) and mount it again")
+    log.end()
+    let u = unmount(v, now) // when even that fails the volume stays owned, as any failed unmount's
+    if failed(u) { u } else { r }
+}
+
+/// `mount_as` for the extent profile, its journal recovered first when it needs it.
+fn mount_ext4(dev: u64, ro: bool, now: u64) -> u64 {
     // # Safety: a scalar module var, written and read by mounts with IF clear.
     unsafe { recover_asked = 0 }
     let r = mount_one(dev, ro, now, 4)
@@ -1020,7 +1051,8 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     // volume's own (kernel/journal replays it); anything else is named.
     let has_j = fc & COMPAT_HAS_JOURNAL != 0
     if ext4k(kind) {
-        let x = ext4_admit(fc, fi, fr, st, orphans, kind)
+        // a list the journal can serve is ended after the replay (`orphans_check`, `orphans_end`)
+        let x = ext4_admit(fc, fi, fr, st, if has_j && lbs == 2 { 0 } else { orphans }, kind)
         if failed(x) {
             return x
         }
@@ -1154,6 +1186,14 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
         if failed(jr) {
             put_vw(v, V_USED, 0)
             return jr
+        }
+    }
+    if ext4k(kind) && kind != K_WXREC && has_j {
+        // the orphan list as the replay left it, read whole before this mount writes anything
+        let oc = orphans_check(v, dev)
+        if failed(oc) {
+            put_vw(v, V_USED, 0)
+            return oc
         }
     }
     if why == 0 {
@@ -3319,6 +3359,9 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
             log.end()
             return
         }
+    }
+    if vw(v, V_EXT) != 0 && failed(orphan_out(v, ino)) {
+        return // still on the list, which the next mount ends
     }
     let (a, ib) = inode_w(v, ino)
     if a != 0 {
@@ -7030,8 +7073,11 @@ fn xw_tail(v: u64, ino: u64, n: u64) -> u64 {
 
 /// X2a: extent file `ino` on volume `v` (opened by `wx_open`) cut to `n` bytes: a partial last block's
 /// bytes past `n` zeroed; every block from the next whole block on freed, in steps from the last leaf
-/// (each one admitted operation); then the size set (raised, when `n` is past it, with nothing made).
-/// `now` as `wx_write`'s. 0 or -errno as `wx_write`'s; the blocks freed before a failure stay freed.
+/// (each one admitted operation); the size set (raised, when `n` is past it, with nothing made).
+/// One step and the size are one transaction; a cut of more steps may be committed between two of them. An inode on
+/// the orphan list (one the mount is ending, `orphans_end`) stays on it until its last step. No cut puts one on it.
+/// `now` as `wx_write`'s. 0 or -errno as `wx_write`'s; the blocks freed before a failure stay freed, and an inode
+/// on the list stays on it.
 pub fn wx_truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
     if !xw_ok(v, ino) {
         return neg(EINVAL)
@@ -7045,10 +7091,15 @@ pub fn wx_truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
     }
     let p = pa + frames.hhdm()
     var r = xw_walk(v, ino, 0, p)
+    var listed = false
     let cur = size(v, ino)
     if r == 0 && n <= cur {
         r = xw_tail(v, ino, n)
         let keep = (n + bs(v) - 1) / bs(v)
+        if r == 0 && journal.x_shares(v) && orphan_on(v, ino) != 0 {
+            r = orphan_in(v, ino, n)
+            listed = r == 0
+        }
         var steps: u64 = 0
         while r == 0 && steps < 0x100000 {
             let c = xw_cut(v, ino, keep, now, p)
@@ -7059,9 +7110,219 @@ pub fn wx_truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
             steps += 1
         }
     }
-    if r == 0 && n != cur {
+    if r == 0 && listed {
+        r = orphan_out(v, ino)
+    } else if r == 0 && n != cur {
         r = xw_size(v, ino, n, now)
     }
     frames.free(pa)
     r
+}
+
+// --- the orphan list ---------------------------------------------------------------------
+//
+// The published format's list (super.rst, inodes.rst): `s_last_orphan` names an inode, its `i_dtime` the next, 0
+// the last. An inode on it has work to finish at the next mount: with links, its blocks past its size are freed;
+// with none, all of it. Only an extent volume's (ext3 cuts in one transaction). Every change here joins the running
+// transaction outside an operation, so nothing commits between the two blocks a change of the list touches.
+
+/// The first inode on volume `v`'s orphan list, 0 when it is empty, BAD when the superblock cannot be read.
+fn orphan_head(v: u64) -> u64 {
+    let s = sb(v)
+    if s == 0 { BAD } else { r32(s + SB_LAST_ORPHAN) }
+}
+
+/// What names inode `ino` on the list: 0 nothing (it is not on it), BAD the superblock, else the inode before it;
+/// BAD - 1 when the list cannot be read or does not end.
+fn orphan_before(v: u64, ino: u64) -> u64 {
+    var at = orphan_head(v)
+    if at == ino {
+        return BAD
+    }
+    if at == BAD {
+        return BAD - 1
+    }
+    var n: u64 = 0
+    while at != 0 {
+        let a = inode(v, at)
+        n += 1
+        if a == 0 || n > vw(v, V_INODES) {
+            return BAD - 1
+        }
+        let next = r32(a + I_DTIME)
+        if next == ino {
+            return at
+        }
+        at = next
+    }
+    0
+}
+
+/// Whether inode `ino` is on the list: 0 it is not, else what `orphan_before` says.
+fn orphan_on(v: u64, ino: u64) -> u64 {
+    orphan_before(v, ino)
+}
+
+/// Inode `ino` takes size `n` and heads the orphan list (its place kept when it is on it). 0 or -EIO.
+fn orphan_in(v: u64, ino: u64, n: u64) -> u64 {
+    let before = orphan_before(v, ino)
+    if before == BAD - 1 {
+        return neg(EIO)
+    }
+    let head = orphan_head(v)
+    if head == BAD {
+        return neg(EIO)
+    }
+    let (a, ib) = inode_w(v, ino)
+    if a == 0 {
+        return neg(EIO)
+    }
+    xw_set_size(a, n)
+    if before == 0 {
+        w32(a + I_DTIME, head)
+    }
+    imark(v, ib, a, ino)
+    if before == 0 {
+        let s = sb(v)
+        if s == 0 {
+            return neg(EIO)
+        }
+        w32(s + SB_LAST_ORPHAN, ino)
+        sb_dirty(v, s)
+    }
+    if read_only(v) != 0 { neg(EIO) } else { 0 }
+}
+
+/// Inode `ino` off the orphan list, its `i_dtime` 0; nothing when it is not on it. 0 or -EIO.
+fn orphan_out(v: u64, ino: u64) -> u64 {
+    let before = orphan_before(v, ino)
+    if before == 0 {
+        return 0
+    }
+    if before == BAD - 1 {
+        return neg(EIO)
+    }
+    let (a, ib) = inode_w(v, ino)
+    if a == 0 {
+        return neg(EIO)
+    }
+    let next = r32(a + I_DTIME)
+    w32(a + I_DTIME, 0)
+    imark(v, ib, a, ino)
+    if before == BAD {
+        let s = sb(v)
+        if s == 0 {
+            return neg(EIO)
+        }
+        w32(s + SB_LAST_ORPHAN, next)
+        sb_dirty(v, s)
+    } else {
+        let (b, bb) = inode_w(v, before)
+        if b == 0 {
+            return neg(EIO)
+        }
+        w32(b + I_DTIME, next)
+        imark(v, bb, b, before)
+    }
+    if read_only(v) != 0 { neg(EIO) } else { 0 }
+}
+
+/// The volume's orphan list read whole at a mount, before the mount writes anything: every inode on it allocated, a
+/// file when it has links, and the list ending. 0; -EINVAL, said by name, for a list that is not so or a disk that
+/// cannot be written; -EIO.
+fn orphans_check(v: u64, dev: u64) -> u64 {
+    var ino = orphan_head(v)
+    if ino == 0 {
+        return 0
+    }
+    if ino == BAD {
+        return neg(EIO)
+    }
+    if block.flags(dev) & block.F_RO != 0 {
+        return refuse_offline("an orphan list (s_last_orphan) is pending and the disk is read-only")
+    }
+    // a list that turns back meets the inode kept at the last power of two
+    var kept: u64 = 0
+    var n: u64 = 0
+    var turn: u64 = 1
+    while ino != 0 {
+        if ino < vw(v, V_FIRSTINO) || ino > vw(v, V_INODES) {
+            return refuse_offline("its orphan list names an inode that no file can have")
+        }
+        if ino == kept {
+            return refuse_offline("its orphan list does not end")
+        }
+        n += 1
+        if n == turn {
+            kept = ino
+            turn = turn * 2
+        }
+        let a = inode(v, ino)
+        if a == 0 {
+            return neg(EIO)
+        }
+        let next = r32(a + I_DTIME)
+        let kind = r16(a + I_MODE) & S_IFMT
+        let links = r16(a + I_LINKS)
+        let k = (ino - 1) % vw(v, V_IPG)
+        let bm = get(v, gd_word(v, (ino - 1) / vw(v, V_IPG), GD_IBITMAP))
+        if bm == 0 {
+            return neg(EIO)
+        }
+        if kind == 0 || r8(bm + k / 8) & (1 << (k % 8)) == 0 {
+            return refuse_offline("its orphan list names an inode that is free")
+        }
+        if links != 0 && kind != S_IFREG {
+            return refuse_offline("its orphan list names an inode with links that is no file")
+        }
+        ino = next
+    }
+    0
+}
+
+/// The orphan list of volume `v`, mounted read-write, ended: from its head, an inode with links cut to its size, one
+/// without freed whole, each off the list in the transaction that finishes it. A power cut in between leaves a
+/// shorter list. 0, or -errno with the rest of the list kept.
+fn orphans_end(v: u64, now: u64) -> u64 {
+    var cut: u64 = 0
+    var gone: u64 = 0
+    while true {
+        let ino = orphan_head(v)
+        if ino == 0 {
+            break
+        }
+        let a = if ino == BAD { 0 } else { inode(v, ino) }
+        if a == 0 {
+            return neg(EIO)
+        }
+        if r16(a + I_LINKS) == 0 {
+            ifree(v, ino, now)
+            gone += 1
+        } else {
+            let r = cut_to(v, ino, size(v, ino), now * NS, false)
+            if failed(r) {
+                return r
+            }
+            let o = orphan_out(v, ino)
+            if failed(o) {
+                return o
+            }
+            cut += 1
+        }
+        if orphan_head(v) == ino || read_only(v) != 0 {
+            return neg(EIO)
+        }
+        journal.boundary_now(v, now * NS)
+    }
+    log.put("ext2: ")
+    block.put_name(vw(v, V_DEV))
+    log.put(": work a power cut left: ")
+    log.dec(gone as int)
+    log.put(if gone == 1 { " deleted file" } else { " deleted files" })
+    log.put(" freed, ")
+    log.dec(cut as int)
+    log.put(if cut == 1 { " file" } else { " files" })
+    log.put(" cut to size")
+    log.end()
+    0
 }
