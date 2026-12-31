@@ -594,7 +594,7 @@ def make(args):
         edits = {
             "s_start": lambda i: (i.write(jphys * BS + 0x1C, (1).to_bytes(4, "big")), "journal s_start 1")[1],
             "needs_recovery": lambda i: (i.put(1024 + 0x60, 4, i.u(1024 + 0x60, 4) | 0x4), "needs_recovery set")[1],
-            "orphan": lambda i: (i.put(1024 + 0xE8, 4, 12), "s_last_orphan 12")[1],
+            "orphan": lambda i: (i.put(1024 + 0xE8, 4, 0xFFFFFFF0), "s_last_orphan past the last inode")[1],
             "error_state": lambda i: (i.put(1024 + 0x3A, 2, i.u(1024 + 0x3A, 2) | 0x2), "s_state errors")[1],
             "not_clean": lambda i: (i.put(1024 + 0x3A, 2, i.u(1024 + 0x3A, 2) & ~0x1), "s_state not clean")[1],
             "journal_unwritten": lambda i: (i.put(jent + 4, 2, jlen + 32768), "the journal's extent unwritten")[1],

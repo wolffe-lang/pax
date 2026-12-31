@@ -579,8 +579,11 @@ pax-home.img` and `debugfs` read it on the host: the file is the file system, wi
 An extent-mapped volume (ext4's extent trees, made by `paxext2 --extents` or by `mke2fs -t ext4` without 64bit,
 flex_bg, metadata_csum, huge_file, dir_index, dir_nlink, ext_attr, extra_isize and resize_inode) is recognised
 when the mount names `ext4`: `mount -t ext4`, an fstab line, or `rootfstype=ext4`. Its files, directories and links
-read through their trees; a damaged tree, directory or link answers EIO on its own path. Unsupported features and orphan lists are refused.
-PAX checks a journal that needs recovery before replaying it.
+read through their trees; a damaged tree, directory or link answers EIO on its own path. Unsupported features are refused.
+PAX checks a journal that needs recovery before replaying it, then finishes what the volume's orphan list says was cut
+short: a deleted file is freed, a file being shortened is cut to its size. A damaged list is refused by name. After a
+crash, a PAX release without this refuses the volume while the list has an entry; mount it once with this one, or
+check it with `e2fsck -f`, before going back. The list is empty after every clean stop.
 A node's eh_max is the room the node has or one or two under it, which e2fsck accepts (measured at rooms of 4, 84
 and 340 entries) and Linux reads; any other value is damage. Volumes of 1 and 4 KiB blocks are held to rows; 2 KiB
 blocks are admitted and take the same rule (a room of 169), but no row or measurement covers them yet. Linux, reading
@@ -591,10 +594,8 @@ because a missing directory block cannot prove a name is not there. It reads a t
 under the room, which e2fsck calls corrupt; PAX answers EIO. A mapped page whose blocks cannot be read still maps
 as zeros, as it does on ext2 and ext3, where Linux answers SIGBUS; that is to be fixed separately (pax#571).
 The writable profile uses a journal and 4 KiB blocks in groups of 32,768. The installer still defaults to ext3.
-An extent-mapped directory can accept a name that fits in its existing blocks, but PAX cannot grow it: adding a
-name that needs another block returns `ENOSPC` even if the disk has room. This also applies to directories Linux
-creates or converts to extents. `paxext2 --ext4-root` avoids that limit for the directories it creates by using
-the indirect map. It still uses extents for files, long symbolic links and the journal.
+A directory Linux made with extents grows as a file does. Directories PAX makes, and those of `paxext2 --ext4-root`,
+use the indirect map; files, long symbolic links and the journal use extents.
 
 An ext2 or ext3 inode carrying ext4's EXTENTS_FL or INLINE_DATA_FL is damage, as e2fsck calls it on every inode type,
 and is never read as block pointers: its name answers EIO with a line naming the device, the inode and the flag

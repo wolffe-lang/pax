@@ -63,8 +63,8 @@ mount's own:
   XJ-rodev                  a committed log on a case disk attached read-only (QEMU `readonly=on`): kernel/block
                             says vdb is read-only, each of the three mounts answers EROFS, refused by name before
                             any write, the image byte for byte as it was, needs_recovery kept
-  XJ-orphan                 a committed log and an orphan list (s_last_orphan 12): refused for the orphan list at
-                            each mount, EINVAL, no write, the image as it was, needs_recovery kept
+  XJ-orphan                 a committed log and an orphan list whose head no inode can have: the first mount
+                            recovers the journal, every mount is refused for the list, EINVAL, the head as it was
 
 XJ-no-flush asks for more than JP-no-flush: EIO, refused for the barrier by name.
 
@@ -123,7 +123,7 @@ REASONS = {
     "LAYOUT": "a logged copy changes the volume's layout",
     "START": "the journal's s_start is outside its log",
     "ROFS": "the journal needs recovery and the disk is read-only",
-    "ORPHAN": "an orphan list (s_last_orphan) is pending",
+    "ORPHAN": "its orphan list names an inode that no file can have",
     "BARRIER": "journal requires a device flush barrier before writes",
 }
 
@@ -1250,17 +1250,14 @@ class Rows:
                  + ("" if not bad else " -- wrong: " + "; ".join(bad)))
 
     def orphan(self):
-        """XJ-orphan: a committed log and an orphan list: refused for the orphan list, before the recovery."""
+        """XJ-orphan: a committed log and a damaged orphan list: refused for the list, after the recovery."""
         img = self.volume("orphan", 64 * MIB)
-        v = Vol(img)
         b = self.free(img, 1, 4000)[0]
         self.mkjournal(img, ["start 1 1", "tx", f"write {b} c2", "commit", "recover"], "orphan")
         with open(img, "r+b") as f:  # s_last_orphan
             f.seek(1024 + 0xE8)
-            f.write(struct.pack("<I", 12))
-        before = sha(img)
-        jsb_before = block(img, v.jsb_at, v.bs)
-        d, st = self.boot("orphan", img)
+            f.write(struct.pack("<I", 0xFFFFFFF0))
+        d, _st = self.boot("orphan", img)
         bad = []
         for k in ("first", "second", "read-only"):
             got = d["mounts"].get(k, {}).get("ans")
@@ -1269,17 +1266,17 @@ class Rows:
         wrong = reason_wrong(d["refused"], "ORPHAN")
         if wrong:
             bad.append(wrong)
-        if st["writes"]:
-            bad.append(f"{st['writes']} writes reached the disk")
-        if sha(img) != before or block(img, v.jsb_at, v.bs) != jsb_before:
-            bad.append("the image changed")
-        if not Vol(img).recovering():
-            bad.append("needs_recovery cleared")
+        with open(img, "rb") as f:
+            f.seek(1024 + 0xE8)
+            if f.read(4) != struct.pack("<I", 0xFFFFFFF0):
+                bad.append("the list's head changed")
+        if Vol(img).recovering():
+            bad.append("needs_recovery kept: the journal was not recovered")
         if not d["ended"] or d["panic"]:
             bad.append(d["panic"] or "the probe did not end")
         self.witness("orphan", f"{self.answers(d)}; {d['refused'][0][:160] if d['refused'] else 'no refusal line'}")
-        self.row("XJ-orphan", not bad, "a committed log and an orphan list: refused for the orphan list at every "
-                 "mount, EINVAL, nothing written, the log kept" + ("" if not bad else " -- wrong: " + "; ".join(bad)))
+        self.row("XJ-orphan", not bad, "a committed log and a damaged orphan list: the journal recovered, then every "
+                 "mount refused for the list, EINVAL, the list as it was" + ("" if not bad else " -- wrong: " + "; ".join(bad)))
 
     GROUPS = (("j4", ("JP-valid", "JP-torn", "JP-empty")), ("wraps", ("JP-wrap", "JP-wrap-revoke")),
               ("bad_logs", ("JP-deleted", "JP-flags-unknown", "JP-flags-uuid-cross", "JP-flags-no-last",
