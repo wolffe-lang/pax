@@ -37,6 +37,20 @@ static long long blocks_free(void) {
     return statfs("/mnt", &s) == 0 ? (long long)s.f_bfree : -1;
 }
 
+/* The reservations that waited under PAX's kernel lock for a full cache, since the boot; -1 where nothing counts them. */
+static long long full_waits(void) {
+    static char text[8192];
+    int fd = open("/proc/pax-io", O_RDONLY);
+    if (fd < 0) return -1;
+    size_t n = 0;
+    ssize_t r;
+    while (n < sizeof text - 1 && (r = read(fd, text + n, sizeof text - 1 - n)) > 0) n += (size_t)r;
+    close(fd);
+    text[n] = 0;
+    char *p = strstr(text, " full-wait ");
+    return p ? atoll(p + 11) : -1;
+}
+
 static int same(const char *x, const char *y) {
     int f = open(x, O_RDONLY), g = open(y, O_RDONLY), ok = f >= 0 && g >= 0;
     while (ok) {
@@ -100,11 +114,13 @@ static void copies(int n, int quiet) {
     } else {
         int e = copy("/mnt/last", 1, st.st_size, &done, &calls);
         printf("CF last errno=%d bytes=%lld of=%lld\n", e, done, (long long)st.st_size);
+        printf("CF full-waits copies=%lld\n", full_waits());
         if (unlink("/mnt/last") != 0) bad++;
     }
     for (int k = 0; k < all; k++)
         if (unlink(name(k)) != 0) bad++;
     sync();
+    printf("CF full-waits all=%lld\n", full_waits());
     printf("CF unlinked refused=%d\nCF free before=%lld after=%lld\n", bad, before, blocks_free());
 }
 
@@ -130,6 +146,7 @@ static void mapped(size_t len) {
     int e = msync(p, len, MS_SYNC) ? errno : 0;
     errno = 0;
     int f = fsync(fd) ? errno : 0;
+    printf("CF full-waits all=%lld\n", full_waits());
     printf("CF synced msync=%d fsync=%d\n", e, f);
     fflush(stdout);
     for (;;) pause();
