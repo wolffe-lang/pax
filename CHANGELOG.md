@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A volume is not made read-only while a deleted file on it is still open.** `mount(2)` with `MS_REMOUNT | MS_RDONLY`, and
+  `umount /`, which does the same, answer `EBUSY` then, as Linux does. They answered 0, and the file's space stayed in use
+  after its last close until `e2fsck` ran. A shutdown does not ask for this and is unchanged.
+
 - **A boot entry for package maintenance.** The boot menu of an installed ext3 or ext4 system has a second entry, `PAX package
   maintenance`, which opens the maintenance prompt. The system still starts by itself after the same five seconds. A new install
   has the entry, an image upgrade adds it to an older system, and `pax-boot` keeps it when the kernel changes.
