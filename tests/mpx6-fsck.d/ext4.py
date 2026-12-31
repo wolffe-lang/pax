@@ -20,7 +20,7 @@ damage row first asks e2fsck -fn whether the copy is damaged at all.
   F-ext4-report-leaked  fsck.ext2 -fn says how many such files there are and how much they hold, and nothing of /lost+found
   F-ext4-repair-dtime-in-use  a file with a name and a deletion time is a file: the time goes, bytes as e2fsck's
   F-ext4-list-*      a volume whose orphan list is not empty (s_last_orphan, super.rst): a deleted file on it, two, a head
-                     no inode can have, a list that turns back, one that breaks off before a living file: the list is
+                     no inode can have, a directory with a name, a list that turns back, one that breaks off before a living file: the list is
                      empty after, e2fsck -fn finds nothing, the free counts are those e2fsck -fy leaves, and no living
                      file has changed. A file that waits to be cut to its size: refused, nothing written, the mount that
                      finishes it named
@@ -428,6 +428,7 @@ REST = ("a", "pre", "d/b")
 list_row("deleted", lambda im: (leak(im, "six"), listed(im, SIX)), REST + ("many",), (f"Orphaned inode {SIX}",))
 list_row("two", lambda im: (leak(im, "six", "many"), listed(im, SIX, MANY)), REST, (f"Orphaned inode {SIX}", f"Orphaned inode {MANY}"))
 list_row("bad-head", lambda im: im.put(im.sb + 232, 0xFFFFFFF0), REST + ("six", "many"), ("Orphan list names inode 4294967280",))
+list_row("directory", lambda im: im.put(im.sb + 232, INO["d"]), REST + ("six", "many"), (f"Orphan list names inode {INO['d']}, which has a name",))
 list_row("turns-back", lambda im: (leak(im, "six", "many"), listed(im, SIX, MANY), im.put(im.ino(MANY) + 20, SIX)), REST, ("Orphan list turns back",))
 # six is deleted and names an inode that cannot be; many, further down the list once, has a name and still its word
 list_row("breaks-off", lambda im: (leak(im, "six"), listed(im, SIX), im.put(im.ino(SIX) + 20, 0xFFFFFFF0), im.put(im.ino(MANY) + 20, A)),

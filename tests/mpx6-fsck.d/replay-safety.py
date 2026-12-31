@@ -27,7 +27,8 @@ length included, byte for byte as it was. Its -fn leaves the image as it was and
   layout-inode8      a logged inode table block moving inode 8's first block by one (#608; also --ext4)
   layout-previous    layout-grow's copy in an older transaction, a valid copy of the same block after it
   layout-later-group a logged descriptor block moving the last group's inode table (a four-group volume)
-  late-orphan        a logged superblock naming an orphan inode: the replayed volume's orphan check refuses
+  late-orphan        a logged superblock whose orphan list names a file with a name, one that waits to be cut to its
+                     size: the replayed volume's list is refused
   late-pass          a logged inode table block giving the root a fragment address: pass 1 refuses
   over-budget        a descriptor declaring more tags than the log has blocks left before it wraps onto its
                      own start: more than the journal holds, the only bound on a replay's plan
@@ -337,8 +338,15 @@ class Rows:
             self.refusal(name, self.logged(name, base, txs), LAYOUT)
         for name, txs in layout:
             self.row(name, lambda name=name, txs=txs: layout_row(name, txs))
-        self.row('late-orphan', lambda: self.refusal(
-            'late-orphan', self.logged('late-orphan', base, [['patch 0 1256 0b000000']]), b'orphan chain'))
+        def late_orphan():
+            v = self.volume(base)
+            try:  # the first file (mode 0100000) with a name past the reserved inodes
+                ino = next(n for n in range(12, 200) if (lambda i: struct.unpack_from('<H', i)[0] & 0xf000 == 0x8000 and
+                           struct.unpack_from('<H', i, 26)[0])(v.block(itable + (n - 1) * isize // bs)[(n - 1) * isize % bs:]))
+            finally:
+                v.f.close()
+            self.refusal('late-orphan', self.logged('late-orphan', base, [[f'patch 0 1256 {le(ino)}']]), b'waits to be cut to its size')
+        self.row('late-orphan', late_orphan)
         # The root's i_faddr: pass 1 refuses it; inode 8's bytes in the same block are unchanged.
         self.row('late-pass', lambda: self.refusal(
             'late-pass', self.logged('late-pass', base, [[f'patch {itable} {isize + 112} 01000000']]),
