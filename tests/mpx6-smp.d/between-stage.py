@@ -17,8 +17,12 @@ def insert(path, anchor, addition):
 
 def stage(src, out):
     out.mkdir()
-    for name in ('kernel', 'boot', 'user'):
+    for name in ('kernel', 'boot'):
         shutil.copytree(src / name, out / name, symlinks=True)
+    # The stage checker supplies only kernel/ and boot/. A real build
+    # also needs the user/programs.S named by kernel/wolf.pkg.
+    if (src / 'user').is_dir():
+        shutil.copytree(src / 'user', out / 'user', symlinks=True)
     user = out / 'kernel/user/user.lu'
     insert(user, '\nuse klock\n', 'use keys\nuse mouse\n')
     insert(user, '    if nr == SYS_GETPPID {',
