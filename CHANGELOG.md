@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Deleting or emptying a file no longer stops all writing to an ext4 volume.** It could when the file is in more than four
+  pieces and had just been changed, on a machine busy enough to fill a journal transaction, or when it is in very many
+  pieces. The volume gave up with "aborted after an I/O or resource failure" and took no more writes until it was mounted
+  again. No disk had failed: the block that holds the file's map had not been planned for.
+
 - **An upgrade puts back a lost boot file.** When the kernel, the loader or its configuration was missing on the EFI
   partition, `pax-install --upgrade` stopped after it had written the root, and running it again stopped at the same
   place. It now makes the missing file, and its directories, and reads each boot file back.
