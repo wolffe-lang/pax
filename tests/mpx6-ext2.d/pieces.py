@@ -13,6 +13,8 @@ nothing about an installed system. The kernel's last line must say write-back.
                      the copy whole and equal, e2fsck -fn clean, at most PER_BLOCK lookups in the block cache for each block
                      copied and PER_GROUP for each group, and all of it within LIMIT_S seconds. The first is the point: what
                      a block costs must not grow with the volume. The second is a wide margin, for a copy that hangs.
+                     The source lies in a row on the disk: at most one read for PER_REQUEST of its blocks. Into pieces of 64
+                     the copy's blocks do too: at most one write for PER_REQUEST of them, and SPARE more.
   FP-time-P-M        M MiB (22 and 55): the same, without the bound on lookups or time. MEASURED: the times beside Linux's (the
                      rows that end in -linux), and how long another process waited for its getppid.
 """
@@ -30,6 +32,7 @@ spec = importlib.util.spec_from_file_location("full_cache", D / "full-cache.py")
 cf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cf)
 PER_BLOCK, PER_GROUP, LIMIT_S, GUEST_S = 200, 8, 30, 420
+PER_REQUEST = 8  # blocks a request holds at the least, on the whole, where they lie in a row
 PIECES = (1, 8, 64)
 # name, who, the piece, the volume's MiB, the file's MiB
 ROWS = [(f"FP-cost-{p}-{v}", "pax", p, v, 4) for v in (384, 768) for p in PIECES]
@@ -105,7 +108,7 @@ def boot(repo, work, out, who, image):
     return text
 
 
-def judge(text, blocks, fsck, groups, pax=True):
+def judge(text, blocks, fsck, groups, pax=True, piece=1):
     """What is wrong with a copy; `groups` 0 when its cost is not asked."""
     m = re.search(r"^FP copied errno=(\d+) bytes=(\d+) of=(\d+) calls=\d+ fsync=(\d+) copy-ms=(\d+) fsync-ms=(\d+) ", text, re.M)
     if not m:
@@ -130,9 +133,24 @@ def judge(text, blocks, fsck, groups, pax=True):
             out.append("no count of lookups")
         elif n > most:
             out.append(f"{n} lookups in the cache for {blocks} blocks (at most {most})")
+        reads, writes = requests(text)
+        if reads is None or reads > blocks // PER_REQUEST:
+            out.append(f"{reads} reads for the {blocks} blocks of the source (at most {blocks // PER_REQUEST})")
+        if piece >= 4 * PER_REQUEST and (writes is None or writes > blocks // PER_REQUEST + SPARE):
+            out.append(f"{writes} writes for {blocks} blocks in pieces of {piece} (at most {blocks // PER_REQUEST + SPARE})")
         if int(m[5]) + int(m[6]) > LIMIT_S * 1000:
             out.append(f"{int(m[5]) + int(m[6])} ms (at most {LIMIT_S} s)")
     return out
+
+
+SPARE = 64  # writes that are not the copy's data: the journal, the metadata, the superblock
+
+
+def requests(text):
+    """(the reads of file data the copy made, all writes from boot to halt)."""
+    c = [re.search(rf"^FP {w} io-reads .*?\bdata (\d+)", text, re.M) for w in ("before", "after")]
+    w = re.search(r"^block: vda: \d+ reads .*?, (\d+) writes ", text, re.M)
+    return int(c[1][1]) - int(c[0][1]) if all(c) else None, int(w[1]) if w else None
 
 
 def lookups(text):
@@ -158,7 +176,7 @@ def run_row(repo, work, name, who, piece, mib, size):
     (work / "results" / f"{name}.stat.txt").write_text(stat)
     parts = len(re.findall(r"(?<!ETB)\(\d+(?:-\d+)?\):", stat.split("EXTENTS:")[-1]))
     cost = name.startswith("FP-cost")
-    why = judge(text, size * 256, rc, (mib + 127) // 128 if cost else 0, who == "pax")
+    why = judge(text, size * 256, rc, (mib + 127) // 128 if cost else 0, who == "pax", piece)
     said = re.search(r"^FP copied (.*)$", text, re.M)
     commits = re.search(r"^journal: vda: (\d+) commits", text, re.M)
     disk = re.search(r"^block: vda: .*?, (\d+) writes .*?, (\d+) flushes", text, re.M)
@@ -188,14 +206,16 @@ def run(repo, work, named):
 
 
 def selftest():
-    good = ("FP before io-cache hits 100 misses 5 ready 0\nFP after io-cache hits 90100 misses 9 ready 0\n"
+    good = ("FP before io-reads meta 6 data 0 run 0\nFP after io-reads meta 9 data 40 run 0\nFP before io-cache hits 100 misses 5 ready 0\nFP after io-cache hits 90100 misses 9 ready 0\n"
             "FP copied errno=0 bytes=4194304 of=4194304 calls=1 fsync=0 copy-ms=900 fsync-ms=20 asked=9 late=0 longest-ms=1.0\n"
-            "FP compare equal\nFP umount errno=0\nFP end\nblock: vda: 9 reads (72 sectors), 0 dirty, policy write-back\n")
+            "FP compare equal\nFP umount errno=0\nFP end\nblock: vda: 9 reads (72 sectors), 90 writes (9000 sectors), 0 dirty, policy write-back\n")
     assert judge(good, 1024, 0, 3) == [] and lookups(good) == 90004
     for old, new in (("errno=0 bytes=4", "errno=5 bytes=4"), ("fsync=0", "fsync=5"), ("bytes=4194304", "bytes=4096"),
                      ("compare equal", "compare DIFFERENT"), ("umount errno=0", "umount errno=16"), ("hits 90100", "hits 107090100"),
-                     ("FP after", "FP afte"), ("copy-ms=900", "copy-ms=30000"), ("policy write-back", "policy write-through"), ("FP copied", "FP at 3 s: 4096 bytes\nFP copie")):
+                     ("FP after io-cache", "FP afte io-cache"), ("data 40", "data 1024"), ("copy-ms=900", "copy-ms=30000"), ("policy write-back", "policy write-through"), ("FP copied", "FP at 3 s: 4096 bytes\nFP copie")):
         assert old in good and len(judge(good.replace(old, new), 1024, 0, 3)) == 1, old
+    assert judge(good, 1024, 0, 3, piece=64) == [] and len(judge(good.replace(" 90 writes", " 1047 writes"), 1024, 0, 3, piece=64)) == 1
+    assert judge(good.replace(" 90 writes", " 1053 writes"), 1024, 0, 3, piece=1) == []
     assert len(judge(good, 1024, 4, 3)) == 1 and judge(good.replace("hits 90100", "hits 107090100"), 1024, 0, 0) == []
     assert len(ROWS) == 18 and len({r[0] for r in ROWS}) == 18
     print("PASS FP-selftest: the judge, and eighteen rows")
