@@ -2596,7 +2596,11 @@ fn serve(f: u64) -> u64 {
     // pax#849: fsync, fdatasync, syncfs and sync too: their writes appended to the disks' chains, waited for off
     // the lock, the call run again until they are through (kernel/tree's `sync_p1`).
     let p1 = nr == SYS_READ || nr == SYS_WRITE || nr == SYS_PREAD64 || nr == SYS_PWRITE64 || nr == SYS_FSYNC ||
-        nr == SYS_FDATASYNC || nr == SYS_SYNCFS || nr == SYS_SYNC
+        nr == SYS_FDATASYNC || nr == SYS_SYNCFS || nr == SYS_SYNC || nr == SYS_SENDFILE || nr == SYS_COPY_FILE_RANGE
+    // a copy between files keeps its place over a wait (kernel/files' `file_put`), and its waits are counted anew from
+    // each block it has copied: only a disk that lets nothing through uses them up
+    let copies = nr == SYS_SENDFILE || nr == SYS_COPY_FILE_RANGE
+    var copied: u64 = 0
     block.p1_begin(p1)
     var r = dispatch(nr, a0, a1, a2, a3, a4, a5)
     var rounds: u64 = 0
@@ -2606,6 +2610,10 @@ fn serve(f: u64) -> u64 {
         let waited = block.gap(disk)
         block.wait_over() // pax#970: a read's kept buffers, in the hold of the lock its next run looks for them in
         rounds += 1
+        if copies && block.p1_word(block.CP_DONE) != copied {
+            copied = block.p1_word(block.CP_DONE)
+            rounds = 0
+        }
         if sched.ended_here() {
             break // ended in place meanwhile: `syscall` switches it off; this frame never resumes
         }

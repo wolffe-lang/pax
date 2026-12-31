@@ -2056,7 +2056,8 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
         off = uaccess.get64(pml4, offp)
     }
     let i = rf(node_of(a, inf))
-    let size = tree.size_checked(i)
+    let begun = block.p1_word(block.CP_ALL) // a copy into a file that waited for its disk goes on where it was
+    let size = if begun != 0 { off + begun } else { tree.size_checked(i) }
     if tree.failed(size) && count != 0 {
         return size // pax#926: the source's inode could not be read: never a copy of 0 bytes
     }
@@ -2082,7 +2083,10 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
     if t == 4 {
         let q = pos(a, out)
         let r = file_put(rf(node_of(a, out)), q, i, off, k)
-        if tree.failed(r) {
+        if r == block.AGAIN && block.p1_word(block.CP_DONE) != 0 {
+            wrote(a, rf(node_of(a, out))) // px44: the call may end at the wait, its bytes written
+        }
+        if r == block.AGAIN || tree.failed(r) {
             return r
         }
         set_pos(a, out, q + r)
@@ -2197,13 +2201,19 @@ pub fn sendfile(a: u64, pml4: u64, out: u64, inf: u64, offp: u64, count: u64) ->
 /// the tree's own frames, of the archive or of zeros stays put and is
 /// written from where it is. -ENOMEM, nothing written, when no frame can
 /// be had for the page (only before a processor's first such copy).
+///
+/// At a call's start (kernel/block's `p1`) a volume's write that finds the
+/// cache full of data on its way to the disk answers AGAIN: how far the copy
+/// has come is kept (CP_DONE, CP_ALL), the call waits off the kernel lock and
+/// runs again, and goes on from there, so a copy longer than the cache still
+/// answers its whole count.
 fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> u64 {
     let vol = tree.on_volume(i)
     let page = if vol { copy_page() } else { 0 }
     if vol && page == 0 {
         return neg(ENOMEM)
     }
-    var done: u64 = 0
+    var done = block.p1_word(block.CP_DONE)
     var e: u64 = 0
     while done < k && e == 0 {
         let (src, c) = tree.span(i, off + done, k - done)
@@ -2217,6 +2227,14 @@ fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> u64 {
             bytes_at = page
         }
         let r = tree.write(0, j, q + done, bytes_at, c)
+        if r == block.AGAIN {
+            if done != block.p1_word(block.CP_DONE) {
+                block.put_p1_word(block.RD_LOOKUP, 0) // lookups are bounded between two blocks copied, not over the whole copy
+            }
+            block.put_p1_word(block.CP_DONE, done)
+            block.put_p1_word(block.CP_ALL, k)
+            return r
+        }
         if tree.failed(r) {
             e = r
         } else {
@@ -2447,7 +2465,8 @@ pub fn copy_file_range(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout
     }
     let i = rf(node_of(a, inf))
     let j = rf(node_of(a, out))
-    let size = tree.size_checked(i)
+    let begun = block.p1_word(block.CP_ALL) // as sendfile's
+    let size = if begun != 0 { off + begun } else { tree.size_checked(i) }
     if tree.failed(size) && len != 0 {
         return size // pax#926: as sendfile's
     }
@@ -2462,7 +2481,10 @@ pub fn copy_file_range(a: u64, pml4: u64, inf: u64, offin: u64, out: u64, offout
         return neg(EINVAL)
     }
     let r = file_put(j, q, i, off, k)
-    if tree.failed(r) {
+    if r == block.AGAIN && block.p1_word(block.CP_DONE) != 0 {
+        wrote(a, j) // as sendfile's
+    }
+    if r == block.AGAIN || tree.failed(r) {
         return r
     }
     wrote(a, j) // px44

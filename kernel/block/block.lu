@@ -3095,6 +3095,10 @@ fn let_all_go() -> bool {
 /// pax#970: a P1 read's word for its lookups: the last block it queued below, plus one, over how often that one (two
 /// bits) and how many since the read last took a page (six bits; kernel/tree sets the word to 0 then).
 pub const RD_LOOKUP: u64 = 2
+/// `p1_word`s of a copy between files (kernel/files' `file_put`): the bytes copied before the wait, and how many the call
+/// set out to copy (0: it has not begun).
+pub const CP_DONE: u64 = 1
+pub const CP_ALL: u64 = 3
 /// Twice the most blocks a lookup has: the descriptor, the inode and five levels of an extent tree.
 const LOOKUPS_MOST: u64 = 14
 /// pax#970: a P1 read's lookup lacks block `blk` of device `d` (a group's descriptor, an inode's, the map's): queued to
