@@ -4,6 +4,8 @@
 review-guest.py REPO WORK INSTALLER TOOLS MOUNT KERNEL LIMINE WITNESS [ROW...]
 With names it runs those rows, and I-review-list, whose id most of them use.
 
+I-review-choices  the disks to choose from, with the same facts, and why one
+                  cannot be chosen.
 I-review-list     each disk with what is on it and what becomes of it.
 I-review-names    a label of control bytes is written out, never passed on.
 I-review-writes   the apply's writes, recorded under the disk, against the
@@ -122,6 +124,7 @@ def said(text):
 REVIEW = '/bin/pax-install --review --target {disk} --seed transcript --user pax --games no\n'
 INSTALL = ('/bin/pax-install --install --target {disk} --reviewed {id} --seed transcript --user pax --games no '
            '--source /source --payload /payload\n')
+CHOICES = '/bin/pax-install --choices\n'
 failures = []
 
 
@@ -147,6 +150,38 @@ with two.open('r+b') as f:
 pristine = work / 'pristine.img'
 shutil.copyfile(two, pristine)
 reviewed = {}
+
+
+def choices():
+    # Four disks beside the stick: PAX takes no more of one kind.
+    there, (stick2, other, two2, mbr2, damaged2, _mounted) = stick_for('choices', CHOICES + REVIEW.format(disk='vda'))
+    images = (two2, other, mbr2, damaged2, stick2)
+    before = [D['sha'](p) for p in images]
+    text = boot(there, stick2, [(two2, 'SCREEN-DATA'), (other, 'STRANGER'), (mbr2, 'SCREEN-MBR'),
+                                (damaged2, 'SCREEN-DAMAGED')])
+    assert [D['sha'](p) for p in images] == before, 'the list of choices wrote to a disk'
+    both = records(text)
+    kinds = [r['record'] for r in both]
+    assert 'choices' in kinds and 'review' in kinds, f'no list of choices: {kinds[:3]}, {said(text)}'
+    got, review = both[kinds.index('choices'):kinds.index('review')], both[kinds.index('review'):]
+    assert got[0] == {'v': 1, 'record': 'choices'}, got[0]
+    disks = [r for r in got if r['record'] == 'disk']
+    assert got[-1] == {'v': 1, 'record': 'end', 'disks': len(disks)}, got[-1]
+    assert {r['record'] for r in got[1:-1]} == {'disk', 'volume'}, kinds
+    can = {r['disk']: (r['can'], r['because']) for r in disks}
+    listed_ = (True, 'on the install allow-list')
+    want = {'vda': listed_, 'vdb': (False, 'not on the install allow-list'), 'vdc': listed_, 'vdd': listed_,
+            'sda': (False, 'a PAX live medium (the boot stick, or a copy of it)')}
+    assert can == want, can
+    # The same facts as the review gives, disk by disk; only what becomes of them is not said.
+    def facts(rows):
+        return sorted(json.dumps({k: v for k, v in r.items() if k not in ('fate', 'because', 'can')}, sort_keys=True)
+                      for r in rows if r['record'] in ('disk', 'volume'))
+    assert facts(got) == facts(review), 'the choices and the review tell different facts'
+    assert not any('fate' in r for r in got), 'a choice names a fate'
+    table = {r['disk']: r['table'] for r in disks}
+    assert table['vdd'] == 'unreadable' and table['vda'] == 'gpt' and table['vdc'] == 'mbr', table
+    return f'{len(disks)} disks, {sum(c for c, _ in can.values())} can be chosen; the facts of the review; nothing written'
 
 
 def listed():
@@ -331,6 +366,7 @@ def twin():
                    [(first, 'SCREEN-DATA'), (second, 'SCREEN-DATA')], ['cannot be told apart'], first)
 
 
+row('I-review-choices', choices)
 row('I-review-list', listed)
 row('I-review-names', names)
 row('I-review-writes', writes)
