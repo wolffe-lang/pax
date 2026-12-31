@@ -3444,6 +3444,7 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64, src: u64) -> u64 {
     var left: u64 = 0 // the blocks from `blk` on that `wrun` gave and that have no bytes yet: nothing below ends the
     // write before they have, but a volume that takes no more
     var made = false
+    var refused: u64 = 0 // a write's error, when nothing went before it
     while done < k {
         // A device error in an earlier span fails a journalled volume: write
         // nothing more (wrun does not ask about blocks already allocated).
@@ -3479,14 +3480,21 @@ fn vwrite(pml4: u64, i: u64, off: u64, buf: u64, n: u64, src: u64) -> u64 {
             // The device refused this block and failed its journalled volume
             // (a plain volume keeps it dirty for its sync's retry, as before):
             // the count is what went before it; with nothing before, the error.
-            if done == 0 {
-                return w
-            }
+            refused = w
             break
         }
         done += c
         blk += 1
         left -= 1
+    }
+    if left != 0 && made {
+        // It ended inside new blocks: the file's end, and what its readers go by, are what this call answers. `touch_change`
+        // stamps nothing on a volume that has stopped.
+        volume.unfilled(v, ino, off + done)
+        vwords(v, ino)
+    }
+    if done == 0 && refused != 0 {
+        return refused
     }
     if done == 0 {
         return if volume.full(v) { neg(ENOSPC) } else { neg(EIO) }

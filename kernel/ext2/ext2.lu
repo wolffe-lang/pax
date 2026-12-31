@@ -4189,6 +4189,7 @@ pub fn wspan(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, u64)
         return (0, 0, 0)
     }
     let (a, c) = wbuf(v, ino, blk, off, n, made)
+    if c == 0 && made { unfilled(v, ino, off) }
     (a, c, if c == 0 { 0 } else { blk }) // px164: `wrote` is given the address back and checks the bytes went there
 }
 
@@ -4209,6 +4210,18 @@ pub fn wrun(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, bool)
     if blk == BAD || blk == 0 { (0, 0, false) } else { (blk, 1, made) }
 }
 
+/// A write of inode `ino` ends with new blocks `wrun` gave it still without data. A file never ends past the data that was
+/// written to it: the journal stops, so no commit names them, and the file ends at `end` for whoever reads it while the volume
+/// stays mounted.
+pub fn unfilled(v: u64, ino: u64, end: u64) {
+    if vw(v, V_EXT) == 0 {
+        return
+    }
+    journal.unfilled(v)
+    let x = inode(v, ino)
+    if x != 0 && size(v, ino) > end { xw_set_size(x, end) }
+}
+
 /// Where the bytes at `off`, up to `want` of them, go in block `blk`, which `wrun` gave for them: (the address in the
 /// block's buffer, how many). (0, 0) when it could not be read, or no buffer was to be had.
 pub fn wbuf(v: u64, ino: u64, blk: u64, off: u64, want: u64, made: bool) -> (u64, u64) {
@@ -4217,14 +4230,7 @@ pub fn wbuf(v: u64, ino: u64, blk: u64, off: u64, want: u64, made: bool) -> (u64
     let n = if want < b - o { want } else { b - o }
     let a = if made || (o == 0 && n == b) { block.fresh_data(vw(v, V_DEV), blk, b) } else { dget(v, blk) }
     if a == 0 {
-        // A file never ends past the data that was written to it: the journal stops, so no commit names this block, and the file ends
-        // before it for whoever reads it while the volume stays mounted
-        if made && vw(v, V_EXT) != 0 {
-            journal.unfilled(v)
-            let x = inode(v, ino)
-            if x != 0 && size(v, ino) > off { xw_set_size(x, off) }
-        }
-        return (0, 0)
+        return (0, 0) // the caller's `unfilled`, when the block is new
     }
     if made { block.new_data(vw(v, V_DEV), blk, b) } // on the disk the block still holds what another file left
     block.own(vw(v, V_DEV), blk, b, ino) // the pull fix (part 5): a give-up of it names the inode
