@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """The room check on disposable disks (#932): a payload that does not fit
 refuses before the first write, with what is needed and what there is; the
-size it names installs and checks clean; one block less refuses again."""
+size it names installs and checks clean; one block less refuses again.
+
+fit-guest.py REPO WORK INSTALLER TOOLS MOUNT KERNEL LIMINE WITNESS [ext3|ext4] [bios|uefi]
+An ext4 root takes the witness built with -DFIT_EXT4."""
 import os
 from pathlib import Path
 import re
@@ -9,13 +12,16 @@ import runpy
 import subprocess
 import sys
 
-repo, work, installer, tools, mount, kernel, limine, witness = map(Path, sys.argv[1:])
+repo, work, installer, tools, mount, kernel, limine, witness = map(Path, sys.argv[1:9])
+profile, firmware = (sys.argv[9:11] + ['ext3', 'bios'][len(sys.argv[9:11]):])
+assert profile in ('ext3', 'ext4') and firmware in ('bios', 'uefi'), (profile, firmware)
 provenance = runpy.run_path(str(repo / 'tests/mpx6-install.d/provenance.py'))
 D = provenance['D']
 digests = provenance['E']['digests']
 MIB = 1048576
-ROOT_START = 69206016
-FLOOR = ROOT_START + 64 * MIB + 33 * 512  # ext3's geometry floor, rounded as the plan rounds it
+# The root starts after the EFI partition, which ext4 makes larger.
+ROOT_START = 2 * MIB + (512 if profile == 'ext4' else 64) * MIB
+FLOOR = ROOT_START + 64 * MIB + 33 * 512  # the geometry floor, rounded as the plan rounds it
 inputs = work / 'inputs'
 inputs.mkdir(parents=True)
 assets = {
@@ -87,7 +93,7 @@ def boot(label, size):
     before = digests(here, f'before-{label}.sha256', (target,))
     log = here / f'session-{label}.log'
     with (here / f'halt-{label}.log').open('wb') as halt:
-        booted = subprocess.run([str(repo / 'tools/qemu-halt'), '--firmware', 'bios', '--elf', str(kernel),
+        booted = subprocess.run([str(repo / 'tools/qemu-halt'), '--firmware', firmware, '--elf', str(kernel),
                                  '--accel', 'auto', '--serial', str(log), '--timeout', '1200', '--marker', 'halt',
                                  '--no-screen', '--boot-ahci', '--drive', f'{target};serial=SCREEN-DATA',
                                  str(stick)], stdout=halt, stderr=halt, timeout=1500)
@@ -123,7 +129,8 @@ try:
     first = refusal('floor', text, unchanged, FLOOR)
     smallest = first['disk'][0]
     print(f'PASS I-fit-refused: the floor disk refuses before any write; root needs {first["root"][0]} and has '
-          f'{first["root"][1]}, disk needs {smallest} and has {FLOOR} (accel {", ".join(sorted(ACCEL))})', flush=True)
+          f'{first["root"][1]}, disk needs {smallest} and has {FLOOR} ({profile}, {firmware}, accel '
+          f'{", ".join(sorted(ACCEL))})', flush=True)
 
     text, unchanged = boot('exact', smallest)
     if 'FIT-INSTALL-EXIT-0\n' not in text or 'refused before writes' in text or unchanged:
@@ -143,13 +150,15 @@ try:
     if checked.returncode:
         raise RuntimeError(f'exact: e2fsck exit {checked.returncode}: {checked.stdout[-1500:]!r}')
     root.unlink()
-    print(f'PASS I-fit-exact: a disk of {smallest} bytes installs and its root passes e2fsck -fn', flush=True)
+    print(f'PASS I-fit-exact: a disk of {smallest} bytes installs and its root passes e2fsck -fn '
+          f'({profile}, {firmware})', flush=True)
 
     text, unchanged = boot('short', smallest - 4096)
     second = refusal('short', text, unchanged, smallest - 4096)
     if second['disk'][0] != smallest:
         raise RuntimeError(f'short: it names {second["disk"][0]}, the first run named {smallest}')
-    print('PASS I-fit-short: one block less refuses again with the same smallest disk; unchanged', flush=True)
+    print(f'PASS I-fit-short: one block less refuses again with the same smallest disk; unchanged '
+          f'({profile}, {firmware})', flush=True)
 except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
     print(f'FAIL I-fit: {error}', flush=True)
     sys.exit(1)

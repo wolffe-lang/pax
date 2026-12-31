@@ -34,6 +34,7 @@ static int payload(void)
     return close(fd) ? 125 : 0;
 }
 
+/* FIT_EXT4 builds the harness for an ext4 root: the flag goes to both runs. */
 int main(void)
 {
     const char path[] = "/tmp/fit-plan";
@@ -43,7 +44,10 @@ int main(void)
     if (fd < 0) { perror(path); return 125; }
     char *args[] = {"/bin/pax-install", "--dry-run", "--target", "vda", "--seed", "transcript",
                     "--user", "pax", "--games", "no", "--source", "/source", "--payload", "/payload",
-                    NULL, NULL, NULL};
+                    NULL, NULL, NULL, NULL};
+#ifdef FIT_EXT4
+    args[14] = "--ext4-preview";
+#endif
     int dry = invoke(args, fd);
     close(fd);
     printf("FIT-DRYRUN-EXIT-%d\n", dry);
@@ -64,8 +68,10 @@ int main(void)
     free(line);
     if (ferror(f) || fclose(f) != 0 || fflush(stdout) != 0 || !token) return 125;
     args[1] = "--install";
-    args[14] = "--confirm";
-    args[15] = token;
+    int at = 14;
+    while (args[at]) at++;
+    args[at] = "--confirm";
+    args[at + 1] = token;
     int result = invoke(args, -1);
     printf("FIT-INSTALL-EXIT-%d\n", result);
     free(token);
