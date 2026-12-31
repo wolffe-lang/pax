@@ -33,6 +33,7 @@
                       number, getcwd, a relative open and `..` in /proc,
                       /sys, /dev/pts and a disk's directory, rmdir of
                       /dev/pts; every row, or the one named
+     tree mounts      the rows of two tmpfs mounts alone
      tree speed       16 MiB written and read back, then 64 more
                       passes over it (1 GiB each way), timed
 
@@ -54,6 +55,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/sendfile.h>
 #include <sys/stat.h>
@@ -1005,6 +1007,39 @@ static int run(const char *path) {
 static long long sec_of(struct timespec t) { return (long long)t.tv_sec; }
 static int lies(long long t, long long lo, long long hi) { return t >= lo - 20000000 && t <= hi; }
 
+/* ---- two file systems in memory ---------------------------------------------------- */
+/* A tmpfs is a file system of its own (rename(2): -EXDEV), also where `/` is in memory too. */
+static void mounted(void) {
+    mkdir("/t/ma", 0777);
+    mkdir("/t/mb", 0777);
+    long a = r(mount("none", "/t/ma", "tmpfs", 0, 0));
+    long b = a ? a : r(mount("none", "/t/mb", "tmpfs", 0, 0));
+    if (a || b) {
+        say("mounts: %ld %ld\n", a, b);
+        if (!a) umount("/t/ma");
+        rmdir("/t/ma");
+        rmdir("/t/mb");
+        return;
+    }
+    put("/t/plain", "root");
+    put("/t/ma/f", "one");
+    mkdir("/t/ma/d", 0777);
+    put("/t/ma/d/x", "x");
+    long into = r(rename("/t/plain", "/t/ma/plain")), out = r(rename("/t/ma/f", "/t/f"));
+    say("mounts: from / into a tmpfs %ld, out of it %ld; the files: '%s', '%s'\n", into, out, get("/t/plain"), get("/t/ma/f"));
+    long ab = r(rename("/t/ma/f", "/t/mb/f")), dir = r(rename("/t/ma/d", "/t/d-out")), over = r(rename("/t/plain", "/t/ma/f"));
+    say("mounts: tmpfs to tmpfs %ld, a directory out %ld, onto a file there %ld; '%s', '%s'\n", ab, dir, over, get("/t/ma/f"), get("/t/ma/d/x"));
+    long in = r(rename("/t/ma/f", "/t/ma/g")), deep = r(rename("/t/ma/g", "/t/ma/d/g"));
+    say("mounts: within one %ld %ld, '%s'\n", in, deep, get("/t/ma/d/g"));
+    unlink("/t/ma/d/g");
+    unlink("/t/ma/d/x");
+    rmdir("/t/ma/d");
+    say("mounts: umount %ld %ld\n", r(umount("/t/ma")), r(umount("/t/mb")));
+    unlink("/t/plain");
+    rmdir("/t/ma");
+    rmdir("/t/mb");
+}
+
 /* ---- hard links ------------------------------------------------------------------ */
 static void hardlinks(void) {
     struct stat a, b;
@@ -1933,6 +1968,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "soak")) return soak();
     if (argc > 1 && !strcmp(argv[1], "speed")) return speed();
     if (argc > 1 && !strcmp(argv[1], "noop")) return 7;
+    if (argc > 1 && !strcmp(argv[1], "mounts")) { mkdir("/t", 0755); mounted(); return 0; }
     if (argc > 1 && !strcmp(argv[1], "kinds")) return kinds(argc > 2 ? argv[2] : NULL);
     making();
     appending();
@@ -1955,6 +1991,7 @@ int main(int argc, char **argv) {
     fixed();
     refused();
     procfiles();
+    mounted();
     say("end: rmdir /t %ld; / still has it %s\n", r(rmdir("/t")), st("/t"));
     return 0;
 }
