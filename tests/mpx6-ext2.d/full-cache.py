@@ -183,13 +183,16 @@ def run_row(repo, work, name, who, fs, kind):
         got = (dump.read_bytes() if dump.exists() else b"").ljust(size, b"\0")  # a hole at the end may be left off
         wrong = sum(got[k * 4096:(k + 1) * 4096] != bytes([k % 251 + 1]) * 4096 for k in range(size // 4096))
         why = judge_map(text, wrong, rc)
+        said = re.search(r"^CF synced (.*)$", text, re.M)  # an error is a pass too: which of the two it was
+        print(f"NOTE {name} {said[1] if said else 'no answer'}, {wrong} of {MAP_MIB * 256} pages not on the disk", flush=True)
     elif kind == "nospace":
         why = judge_nospace(text, rc)
     else:
         why = judge_copy(text, rc, 2 * N if kind == "copy" else N, kind == "copy")
     shutil.rmtree(out)
     word = "FAIL" if why else ("CONTROL" if who == "linux" else "PASS")
-    print(f"{word} {name}: " + ("; ".join(why) if why else "waited for the disk, whole and clean"), flush=True)
+    print(f"{word} {name}: " + ("; ".join(why) if why else ("waited for the disk, whole and clean" if kind in ("copy", "delete") else
+                                                          "no page missing without an error, clean")), flush=True)
     return not why
 
 
