@@ -19,6 +19,18 @@
   in `kernel/kmsg` and the display handover in `kernel/screen`. The guest compares framebuffer captures across a
   warning and a child exit with the corresponding serial bytes and `/dev/kmsg` records. No other kernel source.
 
+## Reading btrfs: `paxbtrfs list`
+
+- Btrfs' published documentation, read 2026-12-30 and 2026-12-31: at btrfs.readthedocs.io the pages On-disk Format,
+  Btrfs design, Btrees, btrfs(5), mkfs.btrfs(8), btrfs-check(8), btrfs-inspect-internal(8), Subvolumes, Tree checker
+  and btrfs-ioctl(2) (the numbers of the feature bits); the project's archived wiki at archive.kernel.org, pages
+  Data Structures, On-disk Format and Btree Items (the layouts of inode, directory and root items).
+- What those pages leave out was found by making small images and reading them: CRC32C starts at all ones and is
+  inverted at the end; the superblock's chunk array begins at 0x32b; checksum types are numbered 0 CRC32C, 1 XXHASH,
+  2 SHA256, 3 BLAKE2b.
+- btrfs-progs 7.3 (`tests/mpx6-disktools.d/btrfs-progs.pin`) was only run: `mkfs.btrfs`, `btrfs check`, `btrfs inspect-internal`.
+  No source of btrfs-progs, Linux or any other btrfs implementation was read.
+
 ## Upgrade preflight
 
 - The Microsoft FAT specification (directory entries, long names, chains and cluster counts) and PAX's
