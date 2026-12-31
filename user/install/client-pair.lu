@@ -9,7 +9,7 @@
 //!   `PATH.pax-old`, or `.pax-old.2` and so on where that name holds something else;
 //! - a record, and the image's client is newer: both become the image's at once. The same or older: neither changes;
 //! - a record that the image's client, by its bytes or its release, failed its trial here: neither changes;
-//! - a client on trial, or package work that was not finished: refused, before any write;
+//! - a client on trial, package work that was not finished, or a copy that cannot be read: refused, before any write;
 //! - a record of a later client, or one that cannot be read: neither changes.
 //!
 //! The client writes its first record when it replaces itself, so most systems have none. The record is only read here;
@@ -190,6 +190,10 @@ fn client_write(mut p: PairPlan, olds: List[Act], root: str, t: Row, n: Row, kee
     kept
 }
 
+fn client_unreadable(root: str, path: str) -> str {
+    "{path} cannot be read: {why_unread("{root}{path}")}; nothing was written. Check the disk (e2fsck -f from other media, the root unmounted), then upgrade again"
+}
+
 fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, work: str) -> PairPlan ! {io} {
     var p = PairPlan { refuse: "", lines: List[str](), acts: List[Act](), named: copy old.client }
     let once = "start the installed system once"
@@ -210,8 +214,14 @@ fn client_plan(root: str, owner: int, old: Manifest, new: Manifest, exe: str, wo
         (mut p.lines).push("client: both copies are kept: this image does not bring both")
         return p
     }
-    let recovery = row_at(root, RECOVERY_COPY)?
-    let client = row_at(root, CLIENT_COPY)?
+    let recovery = row_at(root, RECOVERY_COPY) else |_| {
+        p.refuse = client_unreadable(root, RECOVERY_COPY)
+        return p
+    }
+    let client = row_at(root, CLIENT_COPY) else |_| {
+        p.refuse = client_unreadable(root, CLIENT_COPY)
+        return p
+    }
     if r.state == "later" {
         (mut p.lines).push("client: both copies are kept: a later client wrote {CLIENT_RECORD}")
         return p
