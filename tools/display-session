@@ -36,7 +36,8 @@ REF = runpy.run_path(str(ROOT / 'tools/screen-ref'))
 W, H = 800, 600
 GRID = (H // 16) * 16 * W * 3      # the bytes of a picture the console's cells cover; the rest is margin
 START = b'PAX: the console'        # the kernel's first line: the screen's picture starts there
-PANICS = ('panic-held', 'panic-trap', 'panic-fault', 'panic-in-screen', 'panic-drawing', 'panic-drawing-trap')
+PANICS = ('panic-held', 'panic-trap', 'panic-fault', 'panic-in-screen', 'panic-drawing', 'panic-drawing-trap',
+          'panic-hidden-write')
 BACK = ('back-release', 'back-close', 'back-exit', 'back-kill', 'back-fault', 'back-exec', 'back-child', 'back-threads',
         'back-hung', 'back-stopped', 'back-unmapped')
 ENDS = dict(zip(BACK, ('exit 0', 'exit 0', 'exit 0', 'signal 9', 'signal 11', 'signal 15', 'exit 0', 'exit 0', 'signal 9',

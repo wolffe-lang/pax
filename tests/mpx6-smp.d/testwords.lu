@@ -71,6 +71,7 @@
 //! `pax.displaypanic=HOW` (tests/mpx6-display's panic boots): the probe's getppid(0x5105cd04), made while a process holds
 //! the display, ends the machine by kernel/panic's `fail` (`fail`), a compiler's trap (`trap`), a read the processor
 //! refuses (`fault`), or `fail` with the screen's code entered and not left (`screen`), as a panic inside it finds it.
+//! `hidden`: `fail` with the newest numbered text terminal selected, as a panic inside a write to one finds the screen.
 //!
 //! `pax.zerocheck` (tests/mpx6-smp's zerocheck kind, the ZERO-* rows): every page the kernel zeroes to hand a process,
 //! and every page table, is counted by its site (`zeroing`) and filled with 0x5a bytes just before it
@@ -1009,7 +1010,10 @@ fn test_panic() -> never {
 
 const DISPLAY_PANIC: u64 = 0x5105cd04 // the probe's mark
 const SCREEN_BUSY: u64 = 27 // kernel/screen's S_BUSY in pax_screen_state
+const SELECTED: u64 = 95 // kernel/screen's word in it for the parser a write has selected
+const LINES: u64 = 96 // kernel/vterm's list head in pax_con_state; a line's parser is 1024 bytes into its frame
 extern "c" let pax_screen_state: *u64
+extern "c" let pax_con_state: *u64
 
 /// `pax.displaypanic=HOW` (the header): nothing without the word.
 fn display_panic() {
@@ -1027,6 +1031,14 @@ fn display_panic() {
         // # Safety: one word of boot/screen.S's 96, which only this processor writes: it holds the kernel lock.
         unsafe { ((pax_screen_state as u64 + SCREEN_BUSY * 8) as *u64).write_volatile(1) }
         panic.fail("testwords: a panic inside the screen, cpu ", percpu.index())
+    }
+    if boot_info.cmdline_has("pax.displaypanic=hidden") {
+        // # Safety: as above; the list is the kernel lock's too, and its head is a line's frame while one is open.
+        let line = unsafe { ((pax_con_state as u64 + LINES * 8) as *u64).read_volatile() }
+        if line != 0 {
+            unsafe { ((pax_screen_state as u64 + SELECTED * 8) as *u64).write_volatile(line + 1024) }
+            panic.fail("testwords: a panic inside a hidden write, cpu ", percpu.index())
+        }
     }
     if boot_info.cmdline_has("pax.displaypanic=fail") {
         panic.fail("testwords: a panic while the display is held, cpu ", percpu.index())
