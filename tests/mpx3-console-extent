@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Focused console regression: Ctrl-Space as NUL and the complete box,
-# arrow and powerline extent. One static probe, no shell or mux fixtures.
+# arrow and powerline extent, and a full-screen owner's picture while
+# a child exits and a warning is logged. No shell or mux fixtures.
 # --no-boot builds once; --images reuses that immutable kernel/image pair.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
@@ -29,9 +30,11 @@ if [ -z "$images" ]; then
         "$D/probe.c" -o "$images/extent"
     readelf -hW "$images/extent" | grep -Eq 'Type: +EXEC'
     if readelf -lW "$images/extent" | grep -q INTERP; then die 'probe is not static'; fi
-    printf '/bin/extent\n' > "$images/pax-run"
+    "$cc" -static -nostdlib -ffreestanding -fno-pie -no-pie -fno-stack-protector -O2 -Wall -Wextra -Werror \
+        -Wl,--build-id=none -Wl,-z,noexecstack "$D/owned.c" -o "$images/owned"
+    printf '/bin/extent\n/bin/owned\n' > "$images/pax-run"
     "$PAX_ROOT/tools/mkinitramfs" "$images/extent.cpio" \
-        "/bin/extent=$images/extent" "/etc/pax-run=$images/pax-run"
+        "/bin/extent=$images/extent" "/bin/owned=$images/owned" "/etc/pax-run=$images/pax-run"
     "$PAX_ROOT/tools/fetch-limine"
     for tier in $tiers; do
         flags=(); [ "$tier" != release ] || flags=(--release)
@@ -71,6 +74,7 @@ for tier in $tiers; do
         printf 'console-extent %s %s: halt=%s keys=%s serial=%s\n' \
             "$tier" "$leg" "$hrc" "$krc" "$(sha256_of "$log")"
         python3 -I "$D/check.py" "$log" "$out/extent.ppm" || fail=1
+        python3 -I "$D/owned.py" "$out" || fail=1
         serial_norm "$log" > "$out/serial.norm"
         if [ "$hrc" = 0 ] && [ "$krc" = 0 ] && \
             grep -qx 'PAX: init /bin/extent ended with status 0; nothing left to run' "$out/serial.norm" && \
