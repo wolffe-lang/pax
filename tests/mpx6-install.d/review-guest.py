@@ -10,6 +10,8 @@ I-review-writes   the apply's writes, recorded under the disk, against the
 I-review-moved    the reviewed disk under another name is named, not used.
 I-review-changed  a new partition table refuses the old review.
 I-review-twin     two disks with the same facts are refused.
+I-review-refused  a disk that cannot be used, and a choice no plan can be made
+                  from, are each also said to the person in one line.
 """
 import json
 import os
@@ -216,6 +218,30 @@ def phased(path):
         yield phase, offset, size
 
 
+def unreviewable(label, disk, user, code, line):
+    commands = f'/bin/pax-install --review --target {disk} --seed transcript --user {user} --games no\n'
+    there, (stick2, *_rest) = stick_for(label, commands)
+    before = D['sha'](two)
+    text = boot(there, stick2, [(two, 'SCREEN-DATA')])
+    assert D['sha'](two) == before, 'the disk was written'
+    got = records(text)
+    assert [(r['record'], r.get('code')) for r in got] == [('refused', code)], got
+    assert said(text) == [line], f'the person is told {said(text)}'
+    return line
+
+
+def refused_disk():
+    return unreviewable('unusable', 'sda', 'pax', 'disk',
+                        'pax-install: cannot review /dev/sda: a PAX live medium (the boot stick, or a copy of it); '
+                        'choose a disk that pax-install --check does not refuse, then run the review again.')
+
+
+def refused_plan():
+    return unreviewable('no-plan', 'vda', 'root', 'plan',
+                        'pax-install: cannot plan an install on /dev/vda: the user name, seed or games answer is not '
+                        'accepted; correct it and run the review again.')
+
+
 def writes():
     there, (stick2, *_rest) = stick_for('writes', '/bin/review-witness\n')
     target = there / 'recorded.img'
@@ -288,4 +314,6 @@ row('I-review-writes', writes)
 row('I-review-moved', moved)
 row('I-review-changed', changed)
 row('I-review-twin', twin)
+row('I-review-refused-disk', refused_disk)
+row('I-review-refused-plan', refused_plan)
 sys.exit(1 if failures else 0)
