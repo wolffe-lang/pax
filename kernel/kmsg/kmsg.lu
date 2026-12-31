@@ -30,7 +30,7 @@
 //! **Levels** are syslog's (syslog(2), `/proc/sys/kernel/printk`): 0
 //! emerg to 7 debug, 4 (warning) for a line written without one (Linux's
 //! default_message_loglevel). The console level is console_loglevel: a
-//! line whose level is below it reaches the screen. It is 8 (every line)
+//! line below it reaches an unowned screen. It is 8 (every line)
 //! until something lowers it: `quiet` on the kernel command line, once
 //! the first program starts (`past_boot`: 5, so warnings and worse still
 //! show), `loglevel=N` from the start, syslog(2)'s actions 6-8 (`dmesg
@@ -570,7 +570,7 @@ pub fn quiet_at_first_program() {
 }
 
 /// The first program starts (kmain_console): under `quiet`, unless the
-/// level was set, warnings and worse alone reach the screen from now on.
+/// level was set, only warnings and worse can reach an unowned screen.
 pub fn past_boot() {
     put_sv(S_PAST, 1)
     if sv(S_QUIET) != 0 && sv(S_SET) == 0 {

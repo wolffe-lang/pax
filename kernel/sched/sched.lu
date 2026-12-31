@@ -1708,6 +1708,7 @@ fn take_next() -> u64 {
         let s = n - 1
         let on = slot_word(s, W_CPU)
         if field(s, offset_of(Thread, state)) == RUNNING || on != 0 {
+            log.fatal_start()
             log.put("PANIC sched: slot ")
             log.dec(s as int)
             log.put(" running on two processors: state ")
@@ -5683,6 +5684,7 @@ fn tpgrp(t: u64) -> u64 {
 }
 
 fn set_tsid(t: u64, v: u64) {
+    if t == CONSOLE { log.console_owned(v != 0) }
     put_tw(t, 0, v)
 }
 
