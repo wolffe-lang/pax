@@ -1004,6 +1004,13 @@ draws the console there from its first line, and the window's keyboard is the PS
 shell image is typed into from the window while COM1 still gets every byte. With `-display none` the screen is drawn
 where nobody sees it; `-vga none` (`tools/qemu-run --no-screen`) boots a machine with no display at all.
 
+On a machine with a screen, `/dev/tty1` opens the boot console. `pax.vts=N` on the kernel command line sets how
+many text terminals have names (six by default). Opening another, such as `/dev/tty2`, creates a separate text
+screen, input queue, terminal settings and foreground group. Root can use it as a controlling terminal. Cursor
+queries work there, but its output goes neither to COM1 nor to the visible screen. A hidden line has no automatic
+login or switch key yet. Closing an idle line releases its memory; ending its controlling session also retires
+any old open descriptors. Listing the names costs no additional text screens.
+
 The framebuffer uses the firmware's width, height, row pitch and RGB masks. It draws before the allocator starts, even
 without COM1. Spleen's 8×16 glyphs give 160×50 cells at 1280×800 and 320×90 at 2560×1440; above 2560 pixels wide
 they are doubled, giving 240×67 cells at 3840×2160 (the grid is at most 320×128). Its cell grid in RAM is the screen's
