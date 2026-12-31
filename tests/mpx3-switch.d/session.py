@@ -160,6 +160,9 @@ def judge(steps, log, shots, last=None):
         away = re.search(r'VTAWAY (\d+)$', text, re.M)
         if not away or int(away[1]) != 16:
             why['switch-desk'].append(f'a hold asked for from behind terminal 2 answered errno {away[1] if away else "nothing"}, 16 (busy) wanted')
+        two = re.search(r'VTFROM2 (.*)$', text, re.M)
+        if not two or two[1] != 'nr=1026 user=13 root=16':  # 4:2; EACCES at the open; EBUSY at the hold
+            why['switch-desk'].append(f'terminal 2\'s own session met {two[1] if two else "nothing"}, nr=1026 user=13 root=16 wanted')
         kept = re.search(r'VTPAGES (-?\d+)$', text, re.M)
         if not kept or int(kept[1]):
             why['switch-busy'].append(f'{kept[1] if kept else "no count of"} pages kept')
@@ -288,7 +291,7 @@ class Model:
         self.shown = 1 if step == ('switch-gone', 1) else self.shown
         self.log += drawing(1)  # its line left open, as the probe leaves it
         self.log += placed(b'from one') if step == ('switch-serial', 1) else b''
-        said = {('switch-message', 1): b'VTWARNING over terminal 2\r\nVTAWAY 16', ('switch-desk', 1): b'VTDESK 0', ('switch-busy', 1): b'VTPAGES 0'}
+        said = {('switch-message', 1): b'VTWARNING over terminal 2\r\nVTAWAY 16\r\nVTFROM2 nr=1026 user=13 root=16', ('switch-desk', 1): b'VTDESK 0', ('switch-busy', 1): b'VTPAGES 0'}
         if step in said:
             self.record(said[step])
         self.record(b'VTREADY %s %d' % self.name)
@@ -371,7 +374,7 @@ def selftest():
 
     def boot(keyboard='usb', fault=False, read={}, shown={}, drop=None, swap=(b'', b''), last=()):
         steps = steps_of(keyboard, fault)
-        log, shots = [b'terminal 1 line 1', b'from one', b'VTWARNING over terminal 2', b'VTAWAY 16', b'VTDESK 0', b'VTPAGES 0'], []
+        log, shots = [b'terminal 1 line 1', b'from one', b'VTWARNING over terminal 2', b'VTAWAY 16', b'VTFROM2 nr=1026 user=13 root=16', b'VTDESK 0', b'VTPAGES 0'], []
         for (row, k), (acts, *want) in steps.items():
             r = read.get((row, k), [sample.get(w, w.replace(rb'\n', b'\n')) for w in want])
             log.append(b'VTGOT %s %d one=%s two=%s' % (row.encode(), k, *(x.hex().encode() or b'-' for x in r)))
@@ -402,6 +405,7 @@ def selftest():
     expect({'switch-message'}, drop=b'VTWARNING')
     expect({'switch-desk'}, swap=(b'VTDESK 0', b'VTDESK 1'))
     expect({'switch-desk'}, swap=(b'VTAWAY 16', b'VTAWAY 19'))
+    expect({'switch-desk'}, swap=(b'user=13', b'user=0'))
     expect({'switch-busy'}, swap=(b'VTPAGES 0', b'VTPAGES 2'))
     expect({'switch-unplug'}, drop=b'VTDONE')
     expect({'switch-away'}, drop=b'VTGOT switch-away 0')
