@@ -6930,8 +6930,9 @@ fn xw_note_run(p: u64, b: u64, n: u64) {
 
 /// One truncation step on inode `ino`: the blocks from file block `keep` on freed from the last leaf
 /// (its last XW_CUT extents at most, in XW_GROUPS groups at most): extents past `keep` dropped, the one
-/// across it cut there. A leaf left with no extent is freed with each parent it leaves empty, and the
-/// root of an emptied tree is depth 0 again. 0 (a step made), XW_DONE (nothing past `keep`), or -errno.
+/// across it cut there, and a size past the first block freed lowered to it. A leaf left with no extent is
+/// freed with each parent it leaves empty, and the root of an emptied tree is depth 0 again. 0 (a step made),
+/// XW_DONE (nothing past `keep`), or -errno.
 fn xw_cut(v: u64, ino: u64, keep: u64, now: u64, p: u64) -> u64 {
     let w = xw_walk(v, ino, 0xffffffff, p)
     if w != 0 {
@@ -6943,6 +6944,7 @@ fn xw_cut(v: u64, ino: u64, keep: u64, now: u64, p: u64) -> u64 {
     w32(p + XW_G, 0)
     var removed: u64 = 0
     var cutlen: u64 = 0
+    var low = keep // the first file block this step frees
     var j = n
     while j > 0 && removed < XW_CUT && cutlen == 0 {
         let node = if d == 0 { inode(v, ino) } else { xw_read_node(v, xw_lv(p, d, 0)) }
@@ -6963,8 +6965,10 @@ fn xw_cut(v: u64, ino: u64, keep: u64, now: u64, p: u64) -> u64 {
         xw_note_run(p, pl + stay, len - stay)
         if stay == 0 {
             removed += 1
+            low = s
         } else {
             cutlen = stay
+            low = keep
         }
         j -= 1
     }
@@ -7040,6 +7044,11 @@ fn xw_cut(v: u64, ino: u64, keep: u64, now: u64, p: u64) -> u64 {
             e = neg(EIO)
         } else {
             xw_iblocks(a, freed, bs(v), false)
+            // the size this step has reached: a power cut before the next one leaves a shorter file, not a whole one
+            // with zeros at its end
+            if low * bs(v) < size(v, ino) {
+                xw_set_size(a, low * bs(v))
+            }
         }
     }
     let fin = journal.x_finish(v, tok)
@@ -7050,8 +7059,9 @@ fn xw_cut(v: u64, ino: u64, keep: u64, now: u64, p: u64) -> u64 {
 }
 
 /// A partial last block's bytes past size `n` zeroed (data, through the cache) when it is mapped and
-/// initialized. 0 or -errno.
-fn xw_tail(v: u64, ino: u64, n: u64) -> u64 {
+/// initialized; without `write` only read, so that a block that cannot be read is known before anything changes.
+/// 0 or -errno.
+fn xw_tail(v: u64, ino: u64, n: u64, write: bool) -> u64 {
     let o = n % bs(v)
     if o == 0 {
         return 0
@@ -7067,6 +7077,9 @@ fn xw_tail(v: u64, ino: u64, n: u64) -> u64 {
     if a == 0 {
         return neg(EIO)
     }
+    if !write {
+        return 0
+    }
     zero_bytes(a + o, bs(v) - o)
     ddirty(v, blk, a)
 }
@@ -7074,7 +7087,7 @@ fn xw_tail(v: u64, ino: u64, n: u64) -> u64 {
 /// X2a: extent file `ino` on volume `v` (opened by `wx_open`) cut to `n` bytes: a partial last block's
 /// bytes past `n` zeroed; every block from the next whole block on freed, in steps from the last leaf
 /// (each one admitted operation); the size set (raised, when `n` is past it, with nothing made).
-/// One step and the size are one transaction; a cut of more steps may be committed between two of them. An inode on
+/// A cut of more steps may be committed between two of them: each step stores the size it has reached. An inode on
 /// the orphan list (one the mount is ending, `orphans_end`) stays on it until its last step. No cut puts one on it.
 /// `now` as `wx_write`'s. 0 or -errno as `wx_write`'s; the blocks freed before a failure stay freed, and an inode
 /// on the list stays on it.
@@ -7094,7 +7107,7 @@ pub fn wx_truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
     var listed = false
     let cur = size(v, ino)
     if r == 0 && n <= cur {
-        r = xw_tail(v, ino, n)
+        r = xw_tail(v, ino, n, false)
         let keep = (n + bs(v) - 1) / bs(v)
         if r == 0 && journal.x_shares(v) && orphan_on(v, ino) != 0 {
             r = orphan_in(v, ino, n)
@@ -7108,6 +7121,9 @@ pub fn wx_truncate(v: u64, ino: u64, n: u64, now: u64) -> u64 {
             }
             r = c
             steps += 1
+        }
+        if r == 0 {
+            r = xw_tail(v, ino, n, true) // last: a cut between two steps finds the block as it was
         }
     }
     if r == 0 && listed {
