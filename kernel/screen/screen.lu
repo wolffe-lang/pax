@@ -2361,8 +2361,6 @@ pub fn scale() -> u64 { sv(S_SCALE) }
 /// invalidates the front grid and draws the complete picture with margins.
 pub fn emergency(first: u64) {
     select_line(0)
-    put_sv(S_SHOWN, 0)
-    put_sv(S_HIDDEN, 0)
     if sv(S_ON) == 0 || sv(S_BOOT) != 0 { return }
     put_sv(S_ON, 0) // a second fault in the redraw must not enter it again
     put_sv(S_HELD, 1)
