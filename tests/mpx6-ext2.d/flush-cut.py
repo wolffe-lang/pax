@@ -3,6 +3,7 @@
 
     flush-cut.py run REPO WORK [CASE...]   every case, or those named; exit 1 when a PAX row fails or a control
                                            does not hold, 2 when a tool or a guest did not run
+    flush-cut.py volumes REPO WORK BASE... the volumes named made and checked, no guest
     flush-cut.py selftest                  the judge on states made up here, each planted fault seen
 
 PAX mounts the volume from its fstab, as an installed system does, and writes back; the case named -written-through has the
@@ -83,7 +84,10 @@ The cases:
   run-*                /f, 64 blocks, written longer by calls of many blocks, on a volume whose every free block holds bytes no file
                        has (OTHERS). `one`: 32 blocks in one call. `two`: 32, a sync, then 100. `full`: 100 blocks, the running
                        transaction at 127 of its 128 blocks before. `hole`: 5 blocks past a hole of 10, then 32 over the hole and
-                       on. A size the file has on the disk must have its data there: each cut the old file, the new
+                       on. `gaps`: 160 blocks in one call onto 12 pieces of 16 free blocks, each in a group of its own, the running
+                       transaction at 119: each piece adds its group's bitmap, so a commit falls between two runs of the one call, and
+                       a cut must show it (`short`). Linux keeps more blocks back than this volume has, so PAX alone writes it.
+                       A size the file has on the disk must have its data there: each cut the old file, the new
                        one, or (`short`) whole blocks of the new one up to its size, which only grows. Never a zero, never OTHERS.
 
 WORK holds what flush-cut-row's build made. WORK/results gets rows.txt, cuts.tsv and the guests' logs.
@@ -115,6 +119,7 @@ WANTED, SEEN = {"hand"}, set()  # the lists known to be there: which the reader 
 LISTS = False  # whether this kernel puts a file on the orphan list
 PIECES_N, SPREAD_GROUPS, BUSY_GROUPS, BUSY_FILL = 256, 160, 8, 119
 PAIR_N, SOON_N, SOON_FILL = 90, 12, 115
+GAPS, GAP = 12, 16
 
 
 class ToolError(Exception):
@@ -161,6 +166,8 @@ def cases():
                               ("full", "reusemany", [f"fillrun /mnt/many {FILL}", "wrun /mnt/f 64 100 100", "sync"]),
                               ("hole", "reuse", ["wrun /mnt/f 74 5 5", "wrun /mnt/f 64 32 32", "sync"])):
         out[f"run-{which}"] = dict(kind="run", fs="ext4", base=f"{base}-ext4", blocks=PLAIN_N, to={"one": 96, "two": 196, "full": 164, "hole": 96}[which], plan=plan)
+    out["run-gaps"] = dict(kind="run", fs="ext4", base="gaps-ext4", blocks=PLAIN_N, to=PLAIN_N + 160, writers=("pax",), between=True,
+                           plan=[f"fillrun /mnt/many {BUSY_FILL}", f"wrun /mnt/f {PLAIN_N} 160 160", "sync"])
     out["run-two" + THROUGH] = dict(out["run-two"], through=True)
     out["unlink-wide"] = dict(kind="gone", fs="ext4", base="wide-ext4", blocks=WIDE_N, path="/mnt/f",
                               plan=["unlink /mnt/f"])
@@ -471,6 +478,64 @@ def make_wide(work, image, fs, n=WIDE_N, groups=WIDE_N, *more):
             f.write(block_of(k))
 
 
+def free_runs(work, image):
+    """(the first block, how many) of every run of free blocks."""
+    out = []
+    for m in re.finditer(r"^\s+Free blocks: (.*)$", tool(work, "dumpe2fs", image)[1], re.M):
+        for part in filter(None, m[1].replace(" ", "").split(",")):
+            lo, _, hi = part.partition("-")
+            out.append((int(lo), int(hi or lo) - int(lo) + 1))
+    return out
+
+
+def filled(work, image):
+    """Every free block filled with bytes no file has."""
+    runs = free_runs(work, image)
+    with image.open("r+b") as f:
+        for lo, n in runs:
+            f.seek(lo * BS)
+            f.write(OTHERS * n)
+
+
+def make_gaps(work, image):
+    """/f and /many, and all other space taken but GAPS pieces of GAP blocks, each in a group of its own. The pad's blocks are never written
+    (fallocate), so the image stays small."""
+    mkfs(work, image, f"{GAPS * GROUP * BS >> 20}M", "ext4", "-N", 4096, "-d", many_tree(work))
+    (work / "first").write_bytes(content(PLAIN_N))
+    (work / "none").write_bytes(b"")
+    debugfs(work, image, [f"write {work / 'first'} f", f"write {work / 'none'} pad"], write=True)
+    best = {}
+    for lo, n in free_runs(work, image):
+        if n > best.get(lo // GROUP, (0, 0))[1]:
+            best[lo // GROUP] = (lo, n)
+    if len(best) != GAPS or min(n for _lo, n in best.values()) < 8 * GAP:
+        raise ToolError(f"gaps-ext4: room in {len(best)} groups only")
+    holes = [lo + n // 2 for lo, n in best.values()]
+    keep = [f"setb {h} {GAP}" for h in holes]
+    debugfs(work, image, keep, write=True)
+    left = sum(n for _lo, n in free_runs(work, image))
+    text = debugfs(work, image, [f"fallocate /pad 0 {left - 9}", f"sif /pad size {(left - 8) * BS}"] + [f"freeb {h} {GAP}" for h in holes], write=True)
+    runs = free_runs(work, image)
+    if sum(1 for _lo, n in runs if n == GAP) < GAPS - 1 or max(n for _lo, n in runs) > GAP:
+        raise ToolError(f"gaps-ext4: the free runs are {[n for _lo, n in runs][:20]}: {text[-300:]}")
+    filled(work, image)
+
+
+def volumes(repo, work, named):
+    """The volumes named, made and checked with the real tools."""
+    rig = Rig(repo, Path(work).resolve(), linux=False)
+    made = make_volumes(rig, named)
+    for b in named:
+        if b in made:
+            image = rig.work / "fix" / f"{b}.img"
+            runs = free_runs(rig.work / "fix", image)
+            print(f"PASS FC-volume {b}: {sum(n for _lo, n in runs)} blocks free in {len(runs)} runs of {min(n for _lo, n in runs)} to {max(n for _lo, n in runs)}, "
+                  f"{image.stat().st_blocks >> 11} MiB of {image.stat().st_size >> 20} written", flush=True)
+        else:
+            print(f"FAIL FC-volume {b}", flush=True)
+    return 0 if set(named) <= made else 1
+
+
 def make_volumes(rig, need):
     fix = rig.work / "fix"
     shutil.rmtree(fix, ignore_errors=True)
@@ -512,16 +577,13 @@ def make_volume(rig, fix, base):
         make_wide(fix, image, "ext4", PIECES_N, SPREAD_GROUPS)
     elif base == "busy-ext4":
         make_wide(fix, image, "ext4", PIECES_N, BUSY_GROUPS, "-d", many_tree(fix))
+    elif base == "gaps-ext4":
+        make_gaps(fix, image)
     elif base.startswith("reuse"):
         mkfs(fix, image, "64M", "ext4", *(["-d", many_tree(fix)] if base == "reusemany-ext4" else []))
         (fix / "first").write_bytes(content(PLAIN_N))
         debugfs(fix, image, [f"write {fix / 'first'} f"], write=True)
-        with image.open("r+b") as f:
-            for m in re.finditer(r"^\s+Free blocks: (.*)$", tool(fix, "dumpe2fs", image)[1], re.M):
-                for part in filter(None, m[1].replace(" ", "").split(",")):
-                    lo, _, hi = part.partition("-")
-                    f.seek(int(lo) * BS)
-                    f.write(OTHERS * (int(hi or lo) - int(lo) + 1))
+        filled(fix, image)
     elif base == "link":
         mkfs(fix, image, "64M", "ext4", "-d", many_tree(fix))
     else:
@@ -537,7 +599,7 @@ def make_volume(rig, fix, base):
         text = debugfs(fix, image, [f"stat {what}"])
         flags = int(re.search(r"Flags: 0x([0-9a-f]+)", text)[1], 16)
         size = int(re.search(r"Size: (\d+)", text)[1])
-        want = BS * (1 if base == "dir" else {"plain": PLAIN_N, "reuse": PLAIN_N, "reusemany": PLAIN_N, "wide": WIDE_N, "pair": PAIR_N, "soon": SOON_N}.get(base.split("-")[0], PIECES_N))
+        want = BS * (1 if base == "dir" else {"plain": PLAIN_N, "reuse": PLAIN_N, "gaps": PLAIN_N, "reusemany": PLAIN_N, "wide": WIDE_N, "pair": PAIR_N, "soon": SOON_N}.get(base.split("-")[0], PIECES_N))
         if bool(flags & 0x80000) != (not base.endswith("ext3")) or size != want:
             raise ToolError(f"{base}: flags {flags:#x}, size {size}")
         if base != "dir" and dump_file(fix, image, "/f", want) != content(want // BS):
@@ -920,6 +982,8 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
         ok, control, said = judge(calls, cuts, cname in tails, short, grows)
         control |= grows and judge(calls, cuts, short=True, grows=True)[0]
         said += f" ended={ended[r]}"
+        if case.get("between") and writer == "pax" and not any(c[0] == "short" for c in cuts):
+            ok, said = False, said + " no commit between two runs"
         if uses_list and r == "pax":
             ok = ok and ended[r] > 0
         spared = [(c, d, 0 if (r, k) in leaks else f) for k, (c, d, f) in enumerate(cuts)]
@@ -1171,7 +1235,7 @@ def selftest():
     rises = [("old", "", 0), ("short", f"size {5 * BS}", 0), ("short", f"size {6 * BS}", 0), ("new", "", 0)]
     assert judge([], rises, short=True, grows=True)[0] and not judge([], rises, short=True)[0] and not judge([], rises)[0]
     assert not judge([], [rises[0], rises[2], rises[1], rises[3]], short=True, grows=True)[0] and not judge([], [rises[1], rises[0], rises[3]], short=True, grows=True)[0]
-    assert wrote(link, {}) and len(cases()) == 30
+    assert wrote(link, {}) and len(cases()) == 31
     assert fstab(["mount /dev/vda /mnt ext4 rw"]) == "/dev/vda /mnt ext4 rw 0 0\n" and fstab(["mount /dev/vda /mnt ext4 rw sync"]) == "/dev/vda /mnt ext4 rw,sync 0 0\n"
     assert fstab(["mount dev /dev devtmpfs rw"]) == "" and write_plan(cases()["shrink-ext4-pair-zero" + THROUGH])[0].endswith(" rw sync")
     mode_said("x", ["mount /dev/vda /mnt ext4 rw"], "fstab: /dev/vda on /mnt: ext4, read-write, data=ordered\r\n")
@@ -1218,7 +1282,7 @@ def selftest():
     assert lists_well(True, 2, 2, True) and lists_well(False, 0, 0, True)
     assert not lists_well(True, 1, 0, True)  # what a reader blind to the log counted on Linux's cuts of open-one
     assert not lists_well(True, 0, 0, True) and not lists_well(False, 1, 1, True) and not lists_well(False, 0, 0, False)
-    print("PASS FC-selftest: the classes, the judge and thirty cases")
+    print("PASS FC-selftest: the classes, the judge and thirty-one cases")
 
 
 if __name__ == "__main__":
@@ -1227,6 +1291,8 @@ if __name__ == "__main__":
             selftest()
         elif len(sys.argv) >= 4 and sys.argv[1] == "run":
             sys.exit(run(sys.argv[2], sys.argv[3], sys.argv[4:]))
+        elif len(sys.argv) >= 5 and sys.argv[1] == "volumes":
+            sys.exit(volumes(sys.argv[2], sys.argv[3], sys.argv[4:]))
         else:
             sys.exit(__doc__)
     except ToolError as e:
