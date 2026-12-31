@@ -17,6 +17,7 @@ of `cases` need no list here: a row is the case's name up to its first comma or 
   N-LOOK      the program that looks first loses files on PAX too
   N-UNREAD    a directory that cannot be read is an error, never a free name
   N-RO        a volume mounted read-only: nothing is moved
+  N-KIND      a taken name on devtmpfs, devpts, proc, sysfs and tmpfs, and a rename between two file systems, tmpfs ones included
   N-EXCHANGE  RENAME_EXCHANGE is refused by name, once for each time it or an unknown flag was asked
   N-END       each command ended with status 0, the run list ended, no panic
   N-FSCK      each volume is clean after the boot (IMAGES/TIER/LEG-BOOT.fsck, written by the suite)
@@ -109,6 +110,24 @@ def lost(lines):
     return bool(m and m[2] == "NO" and int(m[3]) > 0)
 
 
+# A taken name on each file system (RENAME_NOREPLACE: EEXIST), a name of another one (EXDEV): the same on Linux.
+KINDS = {"devtmpfs": "EEXIST", "devtmpfs, one name": "EEXIST", "devpts": "EEXIST", "proc": "EEXIST", "sysfs": "EEXIST", "between two of them": "EXDEV",
+         "tmpfs, a name that is taken": "EEXIST", "tmpfs, a free name": "0", "tmpfs, from it": "EXDEV", "tmpfs, into it": "EXDEV", "tmpfs, to another tmpfs": "EXDEV",
+         "tmpfs, onto the . of one": "EXDEV", "tmpfs, what is left": "'one' 'two' 'four'"}
+
+
+def kind_rows(lines, host):
+    """[(row, reasons)]; on the host a file system that is read-only, or a tmpfs that cannot be mounted, is passed by name."""
+    got = dict(l[len("kind, "):].split(": ", 1) for l in lines if l.startswith("kind, ") and ": " in l)
+    out = []
+    for name, want in KINDS.items():
+        here = got.get(name)
+        if host and (here == "read-only here" or (name.startswith("tmpfs") and got.get("tmpfs") == "cannot mount here")):
+            continue
+        out.append(("N-KIND " + name, [] if here == want else [f"{here!r}, not {want!r}"]))
+    return out
+
+
 def linux_rows(sides):
     """sides: {name: the lines}: memory, disk, top, race, twostep."""
     out, onto = [], roots(sides)
@@ -120,6 +139,8 @@ def linux_rows(sides):
     if len([l for l in sides["memory"] if l[0] != "~"]) < 50:
         bad.append(f"only {len(sides['memory'])} lines of cases")
     out.append(("N-LINUX", bad))
+    kinds = kind_rows(sides.get("kinds", []), True)
+    out.append(("N-LINUX-KINDS", [f"{r}: {w[0]}" for r, w in kinds if w] + ([] if any(r == "N-KIND between two of them" for r, _ in kinds) else ["no lines"])))
     out.append(("N-CONTROL", [] if lost(sides["twostep"]) else [f"it lost none: {sides['twostep'][:1]}"]))
     return out
 
@@ -148,6 +169,9 @@ def boot_rows(text, sides, smp, fsck):
             if smp > 1:
                 got = raced(mine)
                 add("N-RACED" + where, [f"NO-READING: {n} of {of} rounds, {what}" for what, n, of in got if 2 * n < of] + ([] if len(got) == 3 else [f"{len(got)} readings, not 3"]))
+        elif w[0] == "kinds":
+            for row, why in kind_rows(mine, False):
+                add(row, why)
         elif w[0] == "unread":
             want = ["~unread, into a directory that cannot be read: EIO with the flag, EIO without", "~unread, the file is where it was: a file 'a' links 1", "~unread, into one that can: 0"]
             add("N-UNREAD", [] if mine[:3] == want else [repr(mine[:3])])
@@ -183,7 +207,7 @@ def read(path):
 
 
 def main(images, tiers, legs):
-    sides = {n: own(read(os.path.join(images, f"linux-{n}.txt")).split("\n")) for n in ("memory", "disk", "top", "race", "twostep")}
+    sides = {n: own(read(os.path.join(images, f"linux-{n}.txt")).split("\n")) for n in ("memory", "disk", "top", "race", "twostep", "kinds")}
     red = report("linux", linux_rows(sides))
     boots = 0
     for tier in tiers.split():
@@ -239,7 +263,7 @@ def made_boot(cmds, **bad):
 
 def selftest():
     same_fs = ["dots, onto /, of this file system: EEXIST" if l.startswith("dots, onto /") else l for l in CASES]
-    sides = {"memory": CASES, "disk": CASES, "top": same_fs, "race": made_race(2000), "twostep": made_race(300, LOST)}
+    sides = {"kinds": [f"kind, {k}: {v}" for k, v in KINDS.items()], "memory": CASES, "disk": CASES, "top": same_fs, "race": made_race(2000), "twostep": made_race(300, LOST)}
     cmds = ["/bin/noreplace cases /t /v2", "/bin/noreplace cases /v2 /t", "/bin/noreplace race /t 2000", "/bin/noreplace race /t 300 twostep", "/bin/noreplace unread /u", "/bin/noreplace ro /ro"]
     change = lambda a, b: [l.replace(a, b) if a in l else l for l in CASES[:-1] + ["~exchange: EINVAL"] + CASES[-1:]]
     race = lambda k, a, b: [l.replace(a, b) if i == k else l for i, l in enumerate(made_race(2000))]
@@ -266,6 +290,12 @@ def selftest():
         ("Linux, its disk is that of /", [r for r, w in linux_rows(dict(sides, disk=same_fs)) if w], []), ("Linux, never of this file system", [r for r, w in linux_rows(dict(sides, top=[])) if w], ["N-LINUX"]),
         ("Linux, the control loses none", [r for r, w in linux_rows(dict(sides, twostep=made_race(300))) if w], ["N-CONTROL"]),
         ("Linux, no such call", [r for r, w in linux_rows(dict(sides, memory=["cases: done"], disk=["cases: done"])) if w], ["N-LINUX"])]
+    kl = [f"kind, {k}: {v}" for k, v in KINDS.items()]
+    kred = lambda lines, host=False: [r for r, w in kind_rows(lines, host) if w]
+    cases += [("each file system as Linux", kred(kl), []), ("devtmpfs answers EXDEV", kred([kl[0].replace("EEXIST", "EXDEV")] + kl[1:]), ["N-KIND devtmpfs"]),
+              ("a kind is missing", kred(kl[:3] + kl[4:]), ["N-KIND proc"]),
+              ("a host passes what it cannot ask", kred(kl[:4] + ["kind, sysfs: read-only here", kl[5], "kind, tmpfs: cannot mount here"], True), []),
+              ("PAX passes nothing", kred(kl[:4] + ["kind, sysfs: read-only here"] + kl[5:]), ["N-KIND sysfs"])]
     bad = [f"{n}: red {g}, not {w}" for n, g, w in cases if g != w]
     for b in bad:
         print("selftest FAIL: " + b)

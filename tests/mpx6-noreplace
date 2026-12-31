@@ -76,12 +76,16 @@ MAIN_RUN='/bin/noreplace cases /t /v2
 /bin/noreplace cases /v4 /t
 /bin/noreplace race /t 2000
 /bin/noreplace race /v3 2000
+/bin/noreplace race /v4 2000
 /bin/noreplace race /t 300 twostep
-/bin/noreplace ro /ro'
+/bin/noreplace ro /ro
+/bin/noreplace kinds /t'
 ONE_RUN='/bin/noreplace cases /t /v2
 /bin/noreplace race /t 300
+/bin/noreplace race /v3 300
+/bin/noreplace race /v4 300
 /bin/noreplace cost /t'
-drives_of() { case $1 in main) echo "v2 v3 v4 ro" ;; one) echo v2 ;; *) echo ;; esac; }
+drives_of() { case $1 in main) echo "v2 v3 v4 ro" ;; one) echo "v2 v3 v4" ;; *) echo ;; esac; }
 smp_of() { case $1 in main) echo 4 ;; *) echo 1 ;; esac; }
 
 if [ -z "$images" ]; then
@@ -112,7 +116,7 @@ if [ -z "$images" ]; then
         why+=" the block of the directory /bad;"
     fi
     image main "$MAIN_FSTAB" "$MAIN_RUN" || why+=" the image main;"
-    image one 'LABEL=nr-v2 /v2 ext2 defaults 0 0' "$ONE_RUN" || why+=" the image one;"
+    image one "$(printf '%s\n' "$MAIN_FSTAB" | grep -v ' /ro ')" "$ONE_RUN" || why+=" the image one;"
     image unread 'LABEL=nr-u /u ext2 defaults 0 0' '/bin/noreplace unread /u' || why+=" the image unread;"
     printf 'timeout: 0\nquiet: yes\n\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    cmdline: nonet pax.nobeep\n' > "$work/limine.conf"
     for tier in $tiers; do
@@ -156,6 +160,7 @@ chmod 755 "$top"
 linux_side top cases "$top" "$shm"
 linux_side race race "$shm" 2000
 linux_side twostep race "$shm" 300 twostep
+linux_side kinds kinds "$shm" host
 say "linux: $(uname -r), memory $(stat -f -c %T "$shm"), disk $(stat -f -c %T "$work/disk"), $(nproc) processors"
 
 if [ "$accel" = auto ]; then

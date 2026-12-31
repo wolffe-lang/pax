@@ -5,6 +5,9 @@
  *   noreplace cases DIR OTHER       every case, in a new directory of DIR; OTHER is on another file system
  *   noreplace race DIR N [twostep]  four races of N rounds; with `twostep` the program looks first and renames after,
  *                                   as a program must that has no such call: files are lost, and the rows must see it
+ *   noreplace kinds DIR [host]      a taken name on each file system, and two tmpfs mounted under DIR
+ *   noreplace cut A B [twostep]     rename on two volumes until the machine is cut off
+ *   noreplace cutlook A B           the names on them afterwards
  *   noreplace unread DIR            DIR/bad is a directory whose block cannot be read, DIR/a a file
  *   noreplace ro DIR                DIR is mounted read-only and holds a, b
  *   noreplace cost DIR              what a rename takes, as an ordinary user
@@ -23,6 +26,8 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/mount.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -623,6 +628,55 @@ static void race(const char *dir, int rounds)
     say("race: nothing is left: %s\n", !e && rmdir("race") == 0 ? "yes" : "NO");
 }
 
+/* --- each file system, a name that is taken and a name of another ------------------ */
+/* Nothing here can change a system it runs on: every call asks not to replace, and between names that are there but
+   for the ones in the tmpfs it mounts itself. With `host`, a file system mounted read-only here is passed by name: its
+   answer would be EROFS. */
+static void kind(const char *label, const char *in, const char *old, const char *new, int host)
+{
+    struct statvfs v;
+    if (host && statvfs(in, &v) == 0 && (v.f_flag & ST_RDONLY))
+        say("kind, %s: read-only here\n", label);
+    else
+        say("kind, %s: %s\n", label, ename(re2(AT_FDCWD, old, AT_FDCWD, new, NOREPLACE)));
+}
+
+static void kinds(const char *dir, int host)
+{
+    char b[160];
+    kind("devtmpfs", "/dev", "/dev/stdin", "/dev/stdout", host);
+    kind("devtmpfs, one name", "/dev", "/dev/stdin", "/dev/stdin", host);
+    kind("devpts", "/dev/pts", "/dev/pts/ptmx", "/dev/pts/ptmx", host);
+    kind("proc", "/proc", "/proc/meminfo", "/proc/self", host);
+    kind("sysfs", "/sys", "/sys/class", "/sys/block", host);
+    say("kind, between two of them: %s\n", ename(re2(AT_FDCWD, "/dev/stdin", AT_FDCWD, "/proc/meminfo", NOREPLACE)));
+    if (chdir(dir) != 0 || (mkdir("kinds", 0755) != 0 && errno != EEXIST) || chdir("kinds") != 0 || mkdir("a", 0755) != 0 || mkdir("b", 0755) != 0) {
+        say("kinds: %s: %s\n", dir, ename(errno));
+        return;
+    }
+    if (mount("none", "a", "tmpfs", 0, 0) != 0 || mount("none", "b", "tmpfs", 0, 0) != 0)
+        say("kind, tmpfs: cannot mount here\n");
+    else {
+        put("a/f", "one");
+        put("a/g", "two");
+        put("b/g", "three");
+        put("out", "four");
+        say("kind, tmpfs, a name that is taken: %s\n", ename(re2(AT_FDCWD, "a/f", AT_FDCWD, "a/g", NOREPLACE)));
+        say("kind, tmpfs, a free name: %s\n", ename(re2(AT_FDCWD, "a/f", AT_FDCWD, "a/n", NOREPLACE)));
+        say("kind, tmpfs, from it: %s\n", ename(re2(AT_FDCWD, "a/n", AT_FDCWD, "n", NOREPLACE)));
+        say("kind, tmpfs, into it: %s\n", ename(re2(AT_FDCWD, "out", AT_FDCWD, "a/n2", NOREPLACE)));
+        say("kind, tmpfs, to another tmpfs: %s\n", ename(re2(AT_FDCWD, "a/n", AT_FDCWD, "b/n", NOREPLACE)));
+        say("kind, tmpfs, onto the . of one: %s\n", ename(re2(AT_FDCWD, "out", AT_FDCWD, "a/.", NOREPLACE)));
+        char c[160], d[160];
+        say("kind, tmpfs, what is left: '%s' '%s' '%s'\n", get("a/n", b, sizeof b), get("a/g", c, sizeof c), get("out", d, sizeof d));
+        unlink("a/n"), unlink("a/f"), unlink("a/g"), unlink("b/g"), unlink("b/n"), unlink("a/n2"), unlink("out"), unlink("n");
+    }
+    umount("a"), umount("b");
+    rmdir("a"), rmdir("b");
+    chdir("..");
+    rmdir("kinds");
+}
+
 /* --- a directory that cannot be read, a volume that cannot be written ------------- */
 static void unread(const char *dir)
 {
@@ -646,6 +700,74 @@ static void ro(const char *dir)
     }
     int gone = re2(AT_FDCWD, "a", AT_FDCWD, "n", NOREPLACE), taken = re2(AT_FDCWD, "a", AT_FDCWD, "b", NOREPLACE);
     say("~ro, a free name: %s; a taken one: %s; a is %s\n", ename(gone), ename(taken), what("a", b, sizeof b));
+}
+
+/* --- a power cut ------------------------------------------------------------------- */
+/* Each volume holds p/ and q/ with four files f0..f3 and four folders f4.. named d4..d7, each made as `<item>.0` in p/.
+   `cut` renames each on to `<item>.<n+1>`, in q/ when n + 1 is odd, for ever, while a second process syncs; the machine
+   is cut off under it. Exactly one name of each must be there afterwards. With `twostep` a file gets its new name by
+   link(2) and loses the old one after a sync, which a cut must be able to catch with two names. */
+#define ITEMS 8
+#define VOLS 2
+
+static void item(char *out, size_t n, const char *vol, int k, long gen)
+{
+    snprintf(out, n, "%s/%c/%c%d.%ld", vol, gen & 1 ? 'q' : 'p', k < ITEMS / 2 ? 'f' : 'd', k, gen);
+}
+
+static void cut(char **vol, int split)
+{
+    pid_t k = fork();
+    if (k == 0)
+        for (;;) {
+            sync();
+            usleep(500);
+        }
+    say("cut: ready\n");
+    for (long gen = 0; gen < 1000000; gen++) {
+        for (int v = 0; v < VOLS; v++)
+            for (int i = 0; i < ITEMS; i++) {
+                char a[200], b[200];
+                item(a, sizeof a, vol[v], i, gen), item(b, sizeof b, vol[v], i, gen + 1);
+                int e;
+                if (split && i < ITEMS / 2) {
+                    e = link(a, b) == 0 ? 0 : errno;
+                    sync();
+                    if (e == 0 && unlink(a) != 0)
+                        e = errno;
+                } else
+                    e = re2(AT_FDCWD, a, AT_FDCWD, b, NOREPLACE);
+                if (e != 0) {
+                    say("cut: %s to %s: %s\n", a, b, ename(e));
+                    kill(k, SIGKILL);
+                    return;
+                }
+            }
+        say("cut: round %ld\n", gen + 1);
+    }
+    kill(k, SIGKILL);
+}
+
+static void cutlook(char **vol)
+{
+    for (int v = 0; v < VOLS; v++)
+        for (int side = 0; side < 2; side++) {
+            char p[200], q[500], b[64];
+            snprintf(p, sizeof p, "%s/%c", vol[v], "pq"[side]);
+            DIR *d = opendir(p);
+            struct dirent *e;
+            if (!d) {
+                say("look: %s: %s\n", p, ename(errno));
+                continue;
+            }
+            while ((e = readdir(d)) != 0) {
+                if (e->d_name[0] == '.')
+                    continue;
+                snprintf(q, sizeof q, e->d_name[0] == 'd' ? "%s/%s/inside" : "%s/%s", p, e->d_name);
+                say("look %d %c/%s '%s'\n", v, "pq"[side], e->d_name, get(q, b, sizeof b));
+            }
+            closedir(d);
+        }
 }
 
 /* --- what it takes ----------------------------------------------------------------- */
@@ -726,6 +848,12 @@ int main(int argc, char **argv)
         cases(argv[2], argv[3]);
     else if (!strcmp(w, "race") && argc >= 4)
         twostep = argc == 5 && !strcmp(argv[4], "twostep"), race(argv[2], atoi(argv[3]));
+    else if (!strcmp(w, "kinds"))
+        kinds(argv[2], argc == 4 && !strcmp(argv[3], "host"));
+    else if (!strcmp(w, "cut") && (argc == 4 || argc == 5))
+        cut(argv + 2, argc == 5 && !strcmp(argv[4], "twostep"));
+    else if (!strcmp(w, "cutlook") && argc == 4)
+        cutlook(argv + 2);
     else if (!strcmp(w, "unread"))
         unread(argv[2]);
     else if (!strcmp(w, "ro"))
@@ -733,7 +861,7 @@ int main(int argc, char **argv)
     else if (!strcmp(w, "cost"))
         cost(argv[2]);
     else {
-        say("usage: noreplace cases DIR OTHER | race DIR ROUNDS [twostep] | unread DIR | ro DIR | cost DIR\n");
+        say("usage: noreplace cases DIR OTHER | race DIR ROUNDS [twostep] | kinds DIR [host] | cut DIR DIR [twostep] | cutlook DIR DIR | unread DIR | ro DIR | cost DIR\n");
         return 2;
     }
     say("%s: done\n", w);
