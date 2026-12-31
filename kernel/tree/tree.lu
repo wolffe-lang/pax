@@ -3279,10 +3279,16 @@ pub fn writeback(i: u64) -> u64 {
 
 /// What a page written back leaves free at a sync's start: its own buffers, and the margin of any write there.
 const WB_ROOM: u64 = P1_MARGIN + 3
+/// The pages a sync writes back before it lets the other processors have the kernel lock.
+const WB_TURN: u64 = 64
 
 /// `writeback`; at a sync's start (`place`, kernel/block's P1) from the page the call has come to (SY_N). When the
 /// cache is full of data on its way to a disk the page is kept there and AGAIN answered: the call waits off the kernel
-/// lock and goes on from it, so a file larger than the cache does not hold the lock for as long as its disk takes.
+/// lock and goes on from it, so a file larger than the cache does not hold the lock for as long as its disk takes. It does
+/// so after WB_TURN pages too, and when the disk's chain is long: written through, the pages leave no dirty buffer behind,
+/// the cache never fills, and the whole file went in one hold (or waited in it for a chain with no entry free). A page
+/// written after the call has passed it stays marked, for the next sync; every page marked when the call began is
+/// passed once, so all it had then is written.
 fn writeback_from(i: u64, place: bool) -> u64 {
     let r = writeback_pages(i, place)
     if place && r != block.AGAIN {
@@ -3300,9 +3306,15 @@ fn writeback_pages(i: u64, place: bool) -> u64 {
     let sz = bytes(i)
     let from = if place { block.p1_word(SY_N) } else { 0 }
     var pg = from
+    var n: u64 = 0
     while pg * PAGE < sz && pg < PTRS * PTRS {
         let at = leaf_at(i, pg)
         if at != 0 && rd(at) & SHARED_DIRTY != 0 {
+            if place && (n == WB_TURN || block.chain_long(block.disk_of(volume.dev_of(vol(i))))) {
+                block.put_p1_word(SY_N, pg)
+                return block.again(block.disk_of(volume.dev_of(vol(i))))
+            }
+            n += 1
             if place && !block.room(WB_ROOM) && block.make_room(WB_ROOM + P1_BATCH) {
                 block.put_p1_word(SY_N, pg)
                 return block.again(block.disk_of(volume.dev_of(vol(i))))
