@@ -17,6 +17,7 @@
  *                            cuts it to 1 MiB: what the call answered, the copy's length and its first wrong byte
  *   full-cache FS offsets M  the same by copy_file_range(2) with both offsets in memory, which a sibling thread changes
  *   full-cache FS position M the same by sendfile(2), while another process writes a page through the same open file
+ *   full-cache FS self M     a file of M MiB on the disk copied onto its own end by one copy_file_range(2) of 1 GiB
  *   full-cache FS sibling S  for S seconds one thread copies by copy_file_range(2) with its offsets in memory, its
  *                            sibling maps and unmaps 256 MiB filled at once, and another process times getppid(2):
  *                            how many answers came later than 30 ms, with and without the copies
@@ -304,6 +305,24 @@ static void position(size_t len) {
     printf("CF position errno=%d bytes=%zd of=%zu written=%d page=%lld length=%lld wrong=%lld\n", e, r, len, st == 0, page, size, bad);
 }
 
+static void self(size_t len) {
+    from_path = "/mnt/s";
+    int fd = in_memory(len);
+    if (fd < 0) { printf("CF self-failed errno=%d\n", errno); return; }
+    sync();
+    off_t from = 0, to = (off_t)len;
+    errno = 0;
+    ssize_t r = copy_file_range(fd, &from, fd, &to, 1 << 30, 0);
+    int e = r < 0 ? errno : 0;
+    long long size = lseek(fd, 0, SEEK_END), at = 0, bad = -1;
+    ssize_t n;
+    lseek(fd, 0, SEEK_SET);
+    while (bad < 0 && (n = read(fd, a, sizeof a)) > 0)
+        for (ssize_t k = 0; k < n && bad < 0; k++, at++)
+            if (a[k] != at_of(at % (long long)len)) bad = at;
+    printf("CF self errno=%d bytes=%zd of=%zu from=%lld to=%lld length=%lld wrong=%lld\n", e, r, len, (long long)from, (long long)to, size, bad);
+}
+
 static struct { volatile int stop, late, asked; volatile long long most; } *seen;
 static volatile int over;
 
@@ -386,6 +405,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[2], "shrink")) shrink((size_t)n << 20);
         else if (!strcmp(argv[2], "offsets")) offsets((size_t)n << 20);
         else if (!strcmp(argv[2], "position")) position((size_t)n << 20);
+        else if (!strcmp(argv[2], "self")) self((size_t)n << 20);
         else if (!strcmp(argv[2], "sibling")) sibling(n);
         else copies(n, !strcmp(argv[2], "delete"));
         int u = umount("/mnt");
