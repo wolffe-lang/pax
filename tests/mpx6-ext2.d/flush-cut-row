@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# The flush-cut rows (FC): one change on a journalled volume, a power cut at
+# every point where the disk had been told to keep what it was given, and
+# each cut disk replayed by PAX and by Linux on copies of their own.
+# tests/mpx6-ext2.d/flush-cut.py says what each case is and holds every
+# expectation.
+#
+#   flush-cut-row build WORK [KERNEL.elf]   the static probe and the kernel
+#   flush-cut-row run WORK [CASE...]        every case, or those named
+#
+# The Linux guest boots PAX_LINUX_KERNEL (its virtio block driver and ext4
+# built in); without one the rows fail: Linux is half of what they compare.
+# mke2fs, debugfs and e2fsck come from PATH (PAX_E2FS_DIR names another
+# directory); the run prints their version.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ "$#" -ge 2 ] || die 'flush-cut-row build|run WORK [KERNEL.elf|CASE...]'
+mode=$1 work=$2
+shift 2
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+D=$PAX_ROOT/tests/mpx6-ext2.d
+case $mode in
+build)
+    need cc readelf
+    cc -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
+        "$D/xr-probe.c" -o "$work/xr-probe"
+    readelf -lW "$work/xr-probe" > "$work/xr-probe.segments"
+    if grep -q INTERP "$work/xr-probe.segments"; then die 'the probe is not static'; fi
+    "$PAX_ROOT/tools/fetch-limine"
+    kernel=${1:-}
+    if [ -z "$kernel" ]; then
+        export PAX_WOLF
+        PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
+        kernel=$("$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/kernel")
+    fi
+    cp "$kernel" "$work/kernel.elf"
+    ;;
+run)
+    need python3 nm qemu-system-x86_64
+    python3 -I -B "$D/flush-cut.py" selftest
+    python3 -I -B "$D/flush-cut.py" run "$PAX_ROOT" "$work" "$@"
+    ;;
+*) die 'flush-cut-row takes build or run' ;;
+esac

@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+"""flush-cut.py: the flush-cut rows (FC): what one change on a journalled volume leaves at every durable point.
+
+    flush-cut.py run REPO WORK [CASE...]   every case, or those named; exit 1 when a PAX row fails or a control
+                                           does not hold, 2 when a tool or a guest did not run
+    flush-cut.py selftest                  the judge on states made up here, each planted fault seen
+
+A case is one volume, one short plan of system calls (tests/mpx6-ext2.d/xr-probe's language) and the two states
+the plan may leave: the old one and the new one. The plan runs once in PAX and once in Linux, each on a fresh
+copy behind tests/mpx6-install.d/flushdisk.py, a disk that keeps only what was flushed and records each FLUSH
+(and each FUA write) as one epoch. The volume as it was plus the first k epochs is what a power cut right after
+durable point k leaves, everything not flushed lost. No timer and no debugger picks the cuts: all of them are
+taken, from the mount to the unmount.
+
+Each cut disk is then copied twice. One copy is mounted read-only by PAX, the other by Linux: each replays the
+journal its own way and reads the files back. After that `e2fsck -fn` reads the copy, with nothing repaired
+before it. Each cut has one class:
+
+  old      the state before the plan, whole
+  new      the state after it, whole
+  tail     (shrink) the old size, only the bytes between the new size and the end of its block read as zeros
+  part     (shrink) the old size, whole blocks past the new size read as zeros
+  other    anything else, said in cuts.tsv
+  refused  the mount was refused; the guest's own line is in cuts.tsv
+
+A PAX row passes when every cut is old or new, no cut goes back from new to old, the last one is new, every call
+of the plan answered 0 and every e2fsck exits 0. The Linux rows are the control: they are counted and printed the
+same way, and must only have run to their end with every call answering 0 and the last cut new.
+
+Of each cut disk, before anything replays it, two marks are read as well: the journal superblock's s_start (not
+zero: the log holds transactions) and needs_recovery in the superblock (ext4's Super Block and Journal documents).
+`marks` counts the four pairs; a log in use without needs_recovery is a disk whose writer let the flag go too soon.
+
+The cases:
+
+  shrink-FS-SHAPE-TO   FS ext4 (an extent map) or ext3 (an indirect map); one truncate(2) of /f.
+                       SHAPE plain: 64 blocks in one run. SHAPE wide: 100 blocks, each in a block group of its
+                       own, as a file of some gigabytes is spread; the extent writer frees at most 48 groups a
+                       step, so its truncation needs more than one step.
+                       TO few: 5000 bytes, two blocks, the second partly used. TO zero: 0 bytes.
+  grow-create          /d, a directory made by Linux with 56 names of 64 bytes, which fill its one block, gets
+  grow-rename          a 57th by open(2) with O_CREAT, or by rename(2) from the root directory.
+  link-full            symlink(2) with a target of 200 bytes, the running transaction already at 127 blocks.
+
+WORK holds what flush-cut-row's build made. WORK/results gets rows.txt, cuts.tsv and the guests' logs.
+"""
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+
+BS = 4096
+EPOCH = "1700000000"
+GROUP = BS * 8  # blocks in a group: the only layout an extent volume is mounted read-write in
+PLAIN_N, WIDE_N, FEW = 64, 100, 5000
+NAMES, NAME_LEN, FILL = 56, 64, 127
+TARGET = "t" * 200
+PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,"
+           "^orphan_file")
+UUID = "6d5c4b3a-2918-4f7e-8d9c-0b1a2c3d4e5f"
+CLASSES = ("old", "tail", "part", "new", "other", "refused")
+
+
+class ToolError(Exception):
+    pass
+
+
+def block_of(k):
+    return bytes([(k * 7 + 3) % 251 + 1]) * BS
+
+
+def content(n):
+    return b"".join(block_of(k) for k in range(n))
+
+
+def name(k):
+    return f"{k:0{NAME_LEN}d}"
+
+
+def cases():
+    out = {}
+    for fs in ("ext4", "ext3"):
+        for shape, n in (("plain", PLAIN_N), ("wide", WIDE_N)):
+            for to, size in (("few", FEW), ("zero", 0)):
+                out[f"shrink-{fs}-{shape}-{to}"] = dict(kind="shrink", fs=fs, base=f"{shape}-{fs}", blocks=n, to=size,
+                                                        plan=[f"trunc /mnt/f {size}"])
+    out["grow-create"] = dict(kind="grow", fs="ext4", base="dir", plan=[f"create /mnt/d/{name(57)}"])
+    out["grow-rename"] = dict(kind="grow", fs="ext4", base="dir", plan=[f"rename /mnt/src /mnt/d/{name(57)}"])
+    out["link-full"] = dict(kind="link", fs="ext4", base="link",
+                            plan=[f"fillrun /mnt/many {FILL}", f"symlink {TARGET} /mnt/slow"])
+    return out
+
+
+READ = {"shrink": ["stat /mnt/f", "file /mnt/f"],
+        "grow": ["stat /mnt/d", "list /mnt/d", "stat /mnt/src"],
+        "link": ["readlink /mnt/slow"]}
+
+
+def write_plan(case):
+    return [f"mount /dev/vda /mnt {case['fs']} rw"] + case["plan"] + ["umount /mnt"]
+
+
+def read_plan(case):
+    return [f"mount /dev/vda /mnt {case['fs']} ro"] + READ[case["kind"]] + ["umount /mnt"]
+
+
+# --- the judge: pure functions of what the guests printed and what the disk holds --------------------------------
+
+def answers(text):
+    """A guest's serial: {plan line: {rc, errno, ...}}, {directory: [names]}, whether the probe ended."""
+    ops, names, end = {}, {}, False
+    for line in text.replace("\r", "").splitlines():
+        at = line.find("XRO")
+        if at < 0:
+            continue
+        line = line[at:]
+        if line.strip() == "XRO-END":
+            end = True
+        m = re.match(r"XRO ent (\S+) (\S+)$", line)
+        if m:
+            names.setdefault(m[1], []).append(m[2])
+            continue
+        m = re.match(r"XRO (.*?) rc=(-?\d+) errno=(\d+)(?: (.*))?$", line)
+        if m:
+            got = dict(rc=int(m[2]), errno=int(m[3]))
+            got.update(p.split("=", 1) for p in (m[4] or "").split() if "=" in p)
+            ops[m[1]] = got
+    return ops, names, end
+
+
+def ranges(ks):
+    out = []
+    for k in ks:
+        if out and out[-1][1] == k - 1:
+            out[-1][1] = k
+        else:
+            out.append([k, k])
+    return ",".join(f"{a}-{b}" if a != b else str(a) for a, b in out)
+
+
+def shrink_class(old, to, size, data):
+    """(class, detail) of a file that was `old`, was being cut to `to` bytes, and now reads as `data`."""
+    if size == to and data == old[:to]:
+        return "new", ""
+    if size != len(old) or len(data) != len(old):
+        return "other", f"size {size}, {len(data)} bytes read"
+    if data == old:
+        return "old", ""
+    keep = (to + BS - 1) // BS
+    tail = data[to:keep * BS] != old[to:keep * BS]
+    zero, wrong = [], []
+    if data[:to] != old[:to]:
+        wrong.append("the kept bytes")
+    if tail and data[to:keep * BS].strip(b"\0"):
+        wrong.append("the tail")
+    for k in range(keep, len(old) // BS):
+        b = data[k * BS:(k + 1) * BS]
+        if b == old[k * BS:(k + 1) * BS]:
+            continue
+        if b.strip(b"\0"):
+            wrong.append(f"block {k}")
+        else:
+            zero.append(k)
+    if wrong:
+        return "other", "changed: " + ", ".join(wrong[:4])
+    said = [f"{len(zero)} of {len(old) // BS} blocks zero ({ranges(zero)})"] if zero else []
+    if tail:
+        said.append(f"bytes {to}-{keep * BS - 1} zero")
+    return ("part" if zero else "tail"), "; ".join(said)
+
+
+def state(case, ops, names, dump):
+    """(class, detail) of one replayed cut; `dump()` gives the file's bytes from the disk image."""
+    mount = ops.get(read_plan(case)[0])
+    if mount is None:
+        return "other", "no mount answer"
+    if mount["rc"] != 0:
+        return "refused", f"mount errno {mount['errno']}"
+    if case["kind"] == "shrink":
+        st, f = ops.get("stat /mnt/f"), ops.get("file /mnt/f")
+        if not st or not f or st["rc"] or f["rc"]:
+            return "other", f"stat {st}, read {f}"
+        data = dump()
+        if hashlib.sha256(data).hexdigest() != f.get("sha256"):
+            return "other", "the guest read other bytes than the disk's map gives"
+        return shrink_class(content(case["blocks"]), case["to"], int(st["size"]), data)
+    if case["kind"] == "grow":
+        d, src, ls = ops.get("stat /mnt/d"), ops.get("stat /mnt/src"), ops.get("list /mnt/d")
+        if not d or not src or not ls or d["rc"] or ls["rc"]:
+            return "other", f"stat {d}, list {ls}"
+        got, first = sorted(names.get("/mnt/d", [])), [name(k) for k in range(1, NAMES + 1)]
+        moved = "rename" in case["plan"][0]
+        if got == first and d["size"] == str(BS) and src["rc"] == 0:
+            return "old", ""
+        if got == first + [name(57)] and d["size"] == str(2 * BS) and (src["rc"] != 0) == moved:
+            return "new", ""
+        return "other", f"{len(got)} names, size {d['size']}, source {'there' if src['rc'] == 0 else 'gone'}"
+    r = ops.get("readlink /mnt/slow")
+    if not r:
+        return "other", "no readlink answer"
+    if r["rc"] != 0:
+        return ("old", "") if r["errno"] == 2 else ("other", f"readlink errno {r['errno']}")
+    return ("new", "") if r.get("target") == TARGET else ("other", "another target")
+
+
+def wrote(case, ops):
+    """What went wrong in the plan's own calls, or []."""
+    out = []
+    for line in write_plan(case):
+        a = ops.get(line)
+        if a is None or a["rc"] != 0:
+            out.append(f"{' '.join(w if len(w) < 40 else w[:6] + '..' for w in line.split())}: "
+                       + ("no answer" if a is None else f"errno {a['errno']}"))
+    return out
+
+
+def judge(calls, cuts):
+    """(ok, control ok, summary) of one case, writer and reader: `calls` from wrote(), `cuts` a list of
+    (class, detail, e2fsck's exit)."""
+    count = {c: sum(1 for x in cuts if x[0] == c) for c in CLASSES}
+    bad = sum(1 for x in cuts if x[2] != 0)
+    seen, back = False, False
+    for c, _d, _f in cuts:
+        back |= seen and c != "new"
+        seen |= c == "new"
+    last = cuts[-1][0] if cuts else "none"
+    ok = not calls and bool(cuts) and count["old"] + count["new"] == len(cuts) and not bad and not back and last == "new"
+    said = f"cuts={len(cuts)} " + " ".join(f"{c}={count[c]}" for c in CLASSES) + f" e2fsck-bad={bad} last={last}"
+    if back:
+        said += " went-back"
+    if calls:
+        said += " calls: " + "; ".join(calls)
+    return ok, not calls and last == "new", said
+
+
+# --- the volumes ---------------------------------------------------------------------------------------------------
+
+def tool(work, *args, ok=(0,)):
+    env = {**os.environ, "E2FSPROGS_FAKE_TIME": EPOCH, "SOURCE_DATE_EPOCH": EPOCH, "LC_ALL": "C"}
+    prog = str(Path(os.environ["PAX_E2FS_DIR"]) / args[0]) if "PAX_E2FS_DIR" in os.environ else args[0]
+    p = subprocess.run([prog, *map(str, args[1:])], cwd=work, env=env, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    text = p.stdout.decode("utf-8", "replace")
+    if ok is not None and p.returncode not in ok:
+        raise ToolError(f"{args[0]} exit {p.returncode}: {text[-400:]}")
+    return p.returncode, text
+
+
+def debugfs(work, image, commands, write=False):
+    with tempfile.NamedTemporaryFile("w", dir=work, suffix=".cmd") as f:
+        f.write("\n".join(commands) + "\n")
+        f.flush()
+        return tool(work, "debugfs", *(["-w"] if write else []), "-f", f.name, image)[1]
+
+
+def mkfs(work, image, size, fs, *more):
+    image.unlink(missing_ok=True)
+    feature = PROFILE + ("" if fs == "ext4" else ",^extent")
+    tool(work, "mke2fs", "-q", "-F", "-t", "ext4", "-b", BS, "-I", 256, "-O", feature, "-U", UUID, "-J", "size=4",
+         "-E", "lazy_itable_init=0,lazy_journal_init=0", *more, image, size)
+
+
+def copy(src, dst):
+    subprocess.run(["cp", "--sparse=always", str(src), str(dst)], check=True)
+    return dst
+
+
+def check_clean(work, image):
+    rc, text = tool(work, "e2fsck", "-fn", image, ok=None)
+    if rc != 0:
+        raise ToolError(f"{image.name} is not clean before the test: e2fsck -fn exit {rc}: {text[-400:]}")
+
+
+def make_wide(work, image, fs):
+    """/f: WIDE_N blocks, block k the last free block of the k-th group that has one."""
+    mkfs(work, image, f"{WIDE_N * GROUP * BS >> 20}M", fs, "-N", 4096)
+    last = {}
+    for m in re.finditer(r"^\s+Free blocks: (.*)$", tool(work, "dumpe2fs", image)[1], re.M):
+        for part in m[1].replace(" ", "").split(","):
+            if part:
+                lo, _, hi = part.partition("-")
+                hi = int(hi or lo)
+                last[hi // GROUP] = max(hi, last.get(hi // GROUP, 0))
+    where = [last[g] for g in sorted(last)][:WIDE_N]
+    if len(where) != WIDE_N:
+        raise ToolError(f"only {len(where)} groups with a free block")
+    (work / "empty").write_bytes(b"")
+    debugfs(work, image, [f"write {work}/empty f"] + [f"setb {b}" for b in where]
+            + [f"bmap /f {k} {b}" for k, b in enumerate(where)] + [f"sif /f size {WIDE_N * BS}"], write=True)
+    tool(work, "e2fsck", "-fy", image, ok=(0, 1))
+    with image.open("r+b") as f:
+        for k, b in enumerate(where):
+            f.seek(b * BS)
+            f.write(block_of(k))
+
+
+def make_volumes(rig, need):
+    fix = rig.work / "fix"
+    shutil.rmtree(fix, ignore_errors=True)
+    fix.mkdir()
+    made = set()
+    for base in need:
+        try:
+            make_volume(rig, fix, base)
+            made.add(base)
+            print(f"NOTE FC-volume {base}: made, e2fsck -fn clean", flush=True)
+        except ToolError as e:
+            print(f"FC-ERROR volume {base}: {e}", flush=True)
+    return made
+
+
+def make_volume(rig, fix, base):
+    image = fix / f"{base}.img"
+    if base.startswith("plain"):
+        tree = fix / "plain-tree"
+        tree.mkdir(exist_ok=True)
+        (tree / "f").write_bytes(content(PLAIN_N))
+        mkfs(fix, image, "64M", base[6:], "-d", tree)
+    elif base.startswith("wide"):
+        make_wide(fix, image, base[5:])
+    elif base == "link":
+        tree = fix / "link-tree"
+        (tree / "many").mkdir(parents=True)
+        for k in range(FILL * 16 + 64):
+            (tree / "many" / f"n{k}").write_bytes(b"")
+        mkfs(fix, image, "64M", "ext4", "-d", tree)
+    else:
+        mkfs(fix, image, "64M", "ext4")
+        text = rig.linux(fix / "dir-made", image, ["mount /dev/vda /mnt ext4 rw", "mkdir /mnt/d",
+                         f"names /mnt/d {NAMES} {NAME_LEN}", "create /mnt/src", "umount /mnt"], raw=True)
+        ops, _n, end = answers(text)
+        if not end or any(a["rc"] for a in ops.values()):
+            raise ToolError(f"Linux did not make the directory: {ops}")
+    check_clean(fix, image)
+    if base != "link":
+        what = "/d" if base == "dir" else "/f"
+        text = debugfs(fix, image, [f"stat {what}"])
+        flags = int(re.search(r"Flags: 0x([0-9a-f]+)", text)[1], 16)
+        size = int(re.search(r"Size: (\d+)", text)[1])
+        want = BS if base == "dir" else BS * (PLAIN_N if base.startswith("plain") else WIDE_N)
+        if bool(flags & 0x80000) != (not base.endswith("ext3")) or size != want:
+            raise ToolError(f"{base}: flags {flags:#x}, size {size}")
+        if base != "dir" and dump_file(fix, image, "/f", want) != content(want // BS):
+            raise ToolError(f"{base}: /f does not hold its pattern")
+
+
+def journal_block(work, image):
+    """The first block of the journal, inode 8: its superblock."""
+    m = re.search(r"^(\d+)", tool(work, "debugfs", "-R", "blocks <8>", image)[1].splitlines()[-1].strip())
+    if not m:
+        raise ToolError(f"{image.name}: no journal block")
+    return int(m[1])
+
+
+def marks(f, jb):
+    """'log' or 'empty', and '+flag' or '-flag', of an open disk image whose journal superblock is block `jb`."""
+    f.seek(jb * BS)
+    head = f.read(32)
+    if head[:4] != b"\xc0\x3b\x39\x98":
+        raise ToolError(f"block {jb} is no journal superblock")
+    f.seek(1024 + 0x60)
+    flag = int.from_bytes(f.read(4), "little") & 4
+    return ("log" if int.from_bytes(head[28:32], "big") else "empty") + ("+flag" if flag else "-flag")
+
+
+def dump_file(work, image, path, size):
+    with tempfile.TemporaryDirectory(dir=work) as t:
+        out = Path(t) / "bytes"
+        debugfs(work, image, [f"dump {path} {out}"])
+        data = out.read_bytes() if out.exists() else b""
+    return data + bytes(max(0, size - len(data)))  # a hole at the end may be left off
+
+
+# --- the guests ----------------------------------------------------------------------------------------------------
+
+class Rig:
+    def __init__(self, repo, work):
+        self.repo, self.work = Path(repo), Path(work)
+        self.flushdisk = runpy.run_path(str(self.repo / "tests/mpx6-install.d/flushdisk.py"))["FlushDisk"]
+        self.kernel = os.environ.get("PAX_LINUX_KERNEL", "")
+        if not self.kernel or not os.access(self.kernel, os.R_OK):
+            raise ToolError("PAX_LINUX_KERNEL names no readable kernel: Linux is half of what these rows compare")
+        self.kvm = os.access("/dev/kvm", os.W_OK)
+        self.isos = {}
+
+    def cpio(self, out, plan):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "plan").write_text("\n".join(plan) + "\n")
+        (out / "pax-run").write_text("/bin/xr-probe\n")
+        p = subprocess.run([str(self.repo / "tools/mkinitramfs"), str(out / "fc.cpio"), "/mnt/:755", "/dev/:755",
+                            f"/bin/xr-probe={self.work / 'xr-probe'}:755", f"/etc/xr/plan={out / 'plan'}:644",
+                            f"/etc/pax-run={out / 'pax-run'}:644"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if p.returncode:
+            raise ToolError("mkinitramfs: " + p.stdout.decode()[-300:])
+        return out / "fc.cpio"
+
+    def iso(self, plan):
+        """The PAX image that runs `plan`, made once."""
+        key = hashlib.sha256("\n".join(plan).encode()).hexdigest()[:12]
+        if key not in self.isos:
+            d = self.work / "iso" / key
+            cpio = self.cpio(d, plan)
+            p = subprocess.run([str(self.repo / "tools/mkimage"), "--conf", str(self.repo / "boot/limine-initramfs.conf"),
+                                "--add", str(cpio), "initramfs.cpio", str(self.work / "kernel.elf"), str(d / "fc.iso")],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if p.returncode:
+                raise ToolError("mkimage: " + p.stdout.decode()[-300:])
+            self.isos[key] = d / "fc.iso"
+        return self.isos[key]
+
+    @staticmethod
+    def drive(image, sock):
+        if sock:
+            back = ["-blockdev", f"driver=nbd,node-name=n0,server.type=unix,server.path={sock}",
+                    "-blockdev", "driver=raw,node-name=d0,file=n0"]
+        else:
+            back = ["-drive", f"file={image},if=none,id=d0,format=raw,cache=unsafe"]
+        return back + ["-device", "virtio-blk-pci,drive=d0,write-cache=on"]
+
+    def pax(self, out, image, plan, sock=None):
+        out.mkdir(parents=True, exist_ok=True)
+        serial = out / "pax.serial"
+        extra = [a for q in ["-m", "1G", *self.drive(image, sock)] for a in ("--qemu", q)]
+        p = subprocess.run([str(self.repo / "tools/qemu-halt"), "--firmware", "bios", "--serial", str(serial),
+                            "--timeout", "180", "--elf", str(self.work / "kernel.elf"), "--marker", "halt|PANIC .*",
+                            *extra, str(self.iso(plan))], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        (out / "pax.verdict").write_bytes(p.stdout)
+        text = serial.read_text(errors="replace") if serial.exists() else ""
+        if p.returncode or not answers(text)[2]:
+            raise ToolError(f"{out}: the PAX guest did not end: exit {p.returncode}: "
+                            f"{p.stdout.decode(errors='replace')[-300:]} {text[-300:]}")
+        return text
+
+    def linux(self, out, image, plan, sock=None, raw=False):
+        out.mkdir(parents=True, exist_ok=True)
+        cpio = self.cpio(out, ["mount dev /dev devtmpfs rw"] + plan)
+        acc = ["-accel", "kvm", "-cpu", "host"] if self.kvm else ["-accel", "tcg", "-cpu", "max"]
+        # The probe is the first process. When it ends the kernel panics, which with panic=-1 ends the machine.
+        args = ["qemu-system-x86_64", "-machine", "q35", *acc, "-m", "1G", "-nographic", "-no-reboot", "-nic", "none",
+                "-kernel", self.kernel, "-initrd", str(cpio), "-append",
+                "console=ttyS0 quiet loglevel=4 panic=-1 rdinit=/bin/xr-probe", *self.drive(image, sock)]
+        with (out / "linux.serial").open("wb") as log:
+            try:
+                rc = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                    timeout=300).returncode
+            except subprocess.TimeoutExpired:
+                rc = "timeout"
+        text = (out / "linux.serial").read_text(errors="replace")
+        if rc != 0 or not answers(text)[2]:
+            raise ToolError(f"{out}: the Linux guest did not end: exit {rc}: {text[-500:]}")
+        return text
+
+    def guest(self, who, *args, **kw):
+        return (self.pax if who == "pax" else self.linux)(*args, **kw)
+
+
+def run_case(rig, cname, case, writer, pool, rows, table):
+    base = rig.work / "fix" / f"{case['base']}.img"
+    out = rig.work / "cut" / f"{cname}-{writer}"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    logs = rig.work / "results" / "logs"
+    disk = copy(base, out / "disk.img")
+    sock = out / "s"
+    held = rig.flushdisk(disk, sock)
+    held.start()
+    text = rig.guest(writer, out / "write", disk, write_plan(case), sock=sock)
+    held.join(timeout=60)
+    if held.is_alive() or held.error:
+        raise ToolError(f"{cname} {writer}: the recording disk: {held.error or 'still running'}")
+    if not held.epochs:
+        raise ToolError(f"{cname} {writer}: no durable point recorded: {held.stats}")
+    ops, _names, _end = answers(text)
+    calls = wrote(case, ops)
+    (logs / f"{cname}-{writer}.write.txt").write_text(text)
+    disk.unlink()
+    print(f"NOTE FC-{cname} {writer} wrote: {len(held.epochs)} durable points, {json.dumps(held.stats)}", flush=True)
+    readers = ("pax", "linux")
+    now = copy(base, out / "now.img")
+    jobs = {r: [] for r in readers}
+
+    def one(reader, k, image):
+        at = out / f"{reader}-{k}"
+        try:
+            text = rig.guest(reader, at, image, read_plan(case))
+            ops, names, _end = answers(text)
+            cls, why = state(case, ops, names, lambda: dump_file(at, image, "/f", int(ops["stat /mnt/f"]["size"])))
+            if cls == "refused":
+                said = [l.strip() for l in text.replace("\r", "").splitlines() if re.search(r"ext[234]|EXT4|JBD2", l)]
+                why += ": " + " / ".join(said[-2:])
+            rc, fsck = tool(at, "e2fsck", "-fn", image, ok=None)
+            if rc:
+                (logs / f"{cname}-{writer}-{reader}-{k}.e2fsck.txt").write_text(fsck)
+            if cls not in ("old", "new"):
+                (logs / f"{cname}-{writer}-{reader}-{k}.read.txt").write_text(text)
+            return cls, why, rc
+        finally:
+            shutil.rmtree(at, ignore_errors=True)
+            image.unlink(missing_ok=True)
+
+    for r in readers:  # the images made before the threads need them
+        if r == "pax":
+            rig.iso(read_plan(case))
+    jb = journal_block(out, now)
+    seen = {m: 0 for m in ("empty-flag", "empty+flag", "log+flag", "log-flag")}
+    with now.open("r+b", buffering=0) as f:
+        for k, epoch in enumerate(held.epochs):
+            for sector, data in epoch:
+                f.seek(sector * 512)
+                f.write(data)
+            seen[marks(f, jb)] += 1
+            for r in readers:
+                jobs[r].append(pool.submit(one, r, k, copy(now, out / f"{r}-{k}.img")))
+            for r in readers:  # no more copies on the disk than the guests can use
+                if k >= 4:
+                    jobs[r][k - 4].result()
+    print(f"NOTE FC-{cname} written-by={writer} marks " + " ".join(f"{m}={n}" for m, n in seen.items()), flush=True)
+    for r in readers:
+        cuts = [j.result() for j in jobs[r]]
+        for k, (cls, why, rc) in enumerate(cuts):
+            table.append(f"{cname}\t{writer}\t{r}\t{k}\t{cls}\t{rc}\t{why}")
+        ok, control, said = judge(calls, cuts)
+        if writer == "pax":
+            word = "PASS" if ok else "FAIL"
+        elif r == "linux":
+            word = "CONTROL" if control else "FAIL"
+        else:
+            word = "NOTE"  # PAX on a disk Linux wrote: told, not judged here
+        rows.append((word, cname, writer, r, cuts))
+        print(f"{word} FC-{cname} written-by={writer} replayed-by={r}: {said}", flush=True)
+        for k, (cls, why, rc) in enumerate(cuts):
+            if cls not in ("old", "new") or rc:
+                print(f"  cut {k}: {cls}, e2fsck {rc}{': ' + why if why else ''}", flush=True)
+    now.unlink()
+    shutil.rmtree(out)
+
+
+def run(repo, work, named):
+    every = cases()
+    unknown = [c for c in named if c not in every]
+    if unknown:
+        raise ToolError(f"no such case: {unknown}")
+    pick = {c: every[c] for c in (named or every)}
+    rig = Rig(repo, Path(work).resolve())
+    results = rig.work / "results"
+    shutil.rmtree(results, ignore_errors=True)
+    (results / "logs").mkdir(parents=True)
+    print("NOTE FC-tools " + tool(rig.work, "mke2fs", "-V")[1].splitlines()[0], flush=True)
+    made = make_volumes(rig, list(dict.fromkeys(c["base"] for c in pick.values())))
+    broken = [c for c in pick if pick[c]["base"] not in made]
+    rows, table = [], ["case\twriter\treader\tcut\tclass\te2fsck\tdetail"]
+    threads = max(2, min(8, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else 2))
+    try:
+        with ThreadPoolExecutor(threads) as pool:
+            for cname, case in pick.items():
+                for writer in ("pax", "linux") if cname not in broken else ():
+                    try:
+                        run_case(rig, cname, case, writer, pool, rows, table)
+                    except ToolError as e:
+                        broken.append(cname)
+                        print(f"FC-ERROR {cname} {writer}: {e}", flush=True)
+    finally:
+        (results / "cuts.tsv").write_text("\n".join(table) + "\n")
+    print(f"FC-COMPLETE cases={len(pick)} rows={len(rows)} broken={len(set(broken))}", flush=True)
+    if broken:
+        return 2
+    return 1 if any(r[0] == "FAIL" for r in rows) else 0
+
+
+def selftest():
+    old = content(10)
+
+    def cut(*zero, tail=False):
+        b = bytearray(old)
+        for k in zero:
+            b[k * BS:(k + 1) * BS] = bytes(BS)
+        if tail:
+            b[FEW:2 * BS] = bytes(2 * BS - FEW)
+        return bytes(b)
+
+    def cls(data, to=FEW, size=None):
+        return shrink_class(old, to, len(data) if size is None else size, data)[0]
+    wrong = bytearray(old)
+    wrong[5 * BS] ^= 1
+    kept = bytearray(old)
+    kept[10] = 0
+    assert cls(old) == "old" and cls(old[:FEW]) == "new" and cls(b"", 0) == "new"
+    assert cls(cut(tail=True)) == "tail" and cls(cut(9, 8, tail=True)) == "part" and cls(cut(9)) == "part"
+    assert cls(cut(*range(10)), 0) == "part"
+    assert cls(bytes(wrong)) == "other" and cls(bytes(kept)) == "other" and cls(old[:3 * BS]) == "other"
+    assert shrink_class(old, FEW, len(old), cut(7, 8, 9))[1] == "3 of 10 blocks zero (7-9)"
+    good = [("old", "", 0), ("old", "", 0), ("new", "", 0)]
+    assert judge([], good)[:2] == (True, True)
+    for bad in ([("old", "", 0)], [("old", "", 4), ("new", "", 0)], [("new", "", 0), ("old", "", 0), ("new", "", 0)],
+                [("part", "", 0), ("new", "", 0)], [("tail", "", 0), ("new", "", 0)], []):
+        assert not judge([], bad)[0], bad
+    assert not judge(["trunc: errno 28"], good)[0] and not judge([], good[:2])[1]
+    case = cases()["grow-create"]
+    text = "XRO mount /dev/vda /mnt ext4 ro rc=0 errno=0\r\nXRO stat /mnt/d rc=0 errno=0 mode=40755 size=%d nlink=2\n"
+    text += "XRO stat /mnt/src rc=0 errno=0 mode=100644 size=0 nlink=1\n%sXRO list /mnt/d rc=0 errno=0 count=0\nXRO-END\n"
+
+    def grown(size, n):
+        ents = "".join(f"XRO ent /mnt/d {name(k)}\n" for k in range(1, n + 1))
+        ops, names, end = answers(text % (size, ents))
+        assert end
+        return state(case, ops, names, None)[0]
+    assert grown(BS, 56) == "old" and grown(2 * BS, 57) == "new"
+    assert grown(2 * BS, 56) == "other" and grown(BS, 57) == "other" and grown(BS, 55) == "other"
+    link = cases()["link-full"]
+    head = "XRO mount /dev/vda /mnt ext4 ro rc=0 errno=0\nXRO readlink /mnt/slow "
+    for rest, want in ((f"rc=0 errno=0 len=200 target={TARGET}", "new"), ("rc=-1 errno=2", "old"),
+                       ("rc=-1 errno=5", "other"), ("rc=0 errno=0 len=3 target=ttt", "other")):
+        assert state(link, *answers(head + rest + "\n")[:2], None)[0] == want, rest
+    refused = answers("XRO mount /dev/vda /mnt ext4 ro rc=-1 errno=22\n")
+    assert state(link, *refused[:2], None)[0] == "refused"
+    assert wrote(link, {}) and len(cases()) == 11
+    print("PASS FC-selftest: the classes, the judge and eleven cases")
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:] == ["selftest"]:
+            selftest()
+        elif len(sys.argv) >= 4 and sys.argv[1] == "run":
+            sys.exit(run(sys.argv[2], sys.argv[3], sys.argv[4:]))
+        else:
+            sys.exit(__doc__)
+    except ToolError as e:
+        print(f"FC-ERROR {e}", flush=True)
+        sys.exit(2)
