@@ -36,6 +36,8 @@ SAID_LATE = 'The upgrade is decided but not finished'
 LIST = '/etc/pax-install/switch'
 limine = next(Path(os.environ['PAX_CACHE']).glob('limine-*/limine')).parent
 failed = []
+# The program the images ship as pax-install, and in `ci` mode the durable points judged (a set, or None for all).
+PROGRAM, SAMPLE = 'pax-install', None
 
 
 def row(name, ok, why):
@@ -165,7 +167,7 @@ def programs():
     # The shipped program has no finisher: its images hold none.
     shipped = sys.argv[5:] in (['rerun'], ['bios-today'])
     return {name: (bins / src).read_bytes() for name, src in (
-        ('/bin/pax-install', 'pax-install'), ('/bin/paxgpt', 'paxgpt'), ('/bin/paxfat', 'paxfat'),
+        ('/bin/pax-install', PROGRAM), ('/bin/paxgpt', 'paxgpt'), ('/bin/paxfat', 'paxfat'),
         ('/bin/go', 'pax-whole-go'), ('/bin/started', 'pax-whole-started'),
         ('/bin/pax-finish', 'pax-finish'), ('/bin/pax-finish-paxfat', 'pax-finish-paxfat'))
         if not (shipped and 'finish' in src)}
@@ -473,7 +475,7 @@ def torn_rows(case, epochs):
     tried, mixed, unreadable = 0, [], []
     for k, epoch in enumerate(epochs, 1):
         esp = [x for x in epoch if 4096 <= x[0] < ROOT_START // 512]
-        if len(esp) >= 2:
+        if len(esp) >= 2 and (SAMPLE is None or k in SAMPLE(len(epochs))):
             for label, part in (('first', esp[:len(esp) // 2]), ('second', esp[len(esp) // 2:])):
                 torn = sparse(image, case.top / f'torn-{k}-{label}.img')
                 apply_epoch(torn, part)
@@ -508,6 +510,7 @@ def cut_rows(case, epochs):
         elif conf != case.installed_conf:
             finishing.append(k)
     chosen = spread(finishing)
+    judged = None if SAMPLE is None else SAMPLE(len(epochs)) | set(finishing[:2])
     image = sparse(case.image, case.top / 'cut.img')
     seen, mixed, switching, wide_menu = [], [], [], []
     began = time.time()
@@ -519,6 +522,8 @@ def cut_rows(case, epochs):
                 wide_menu.append(k)
             if k not in chosen:
                 continue
+        if judged is not None and k not in judged:
+            continue
         cls = start_of(case, image, f'cut-{k}')[0]
         seen.append(cls.split()[0])
         if cls.startswith('mixed'):
@@ -530,6 +535,35 @@ def cut_rows(case, epochs):
     row(f'{case.name}-menu', bool(switching) and not wide_menu,
         f'{len(switching)} points start the finisher; with another choice in the menu: {wide_menu[:5]}')
     return switching
+
+
+def planted():
+    """The control of the `ci` rows: an upgrade that puts one new file in place before its decision must be seen
+    mixed at a cut. A run that does not see it could not see a broken upgrade either."""
+    global PROGRAM
+    PROGRAM = 'pax-install-plant'
+    try:
+        case = Case('plant')
+        _text, epochs, _image = upgrade(case, 'run')
+        image = sparse(case.image, case.top / 'walk.img')
+        decided = 0
+        for k, epoch in enumerate(epochs, 1):
+            apply_epoch(image, epoch)
+            if esp_conf(image) != case.installed_conf:
+                decided = k
+                break
+        image = sparse(case.image, case.top / 'cut.img')
+        mixed = []
+        for k, epoch in enumerate(epochs[:max(0, decided - 1)], 1):
+            apply_epoch(image, epoch)
+            if k >= decided - 6 and classify(case, read_root(image)).startswith('mixed'):
+                mixed.append(k)
+        row('C-plant', bool(mixed), f'one file put in place before the decision (point {decided}): mixed after points {mixed[:3]}')
+    except Exception:
+        traceback.print_exc()
+        row('C-plant', False, 'the harness failed; the trace is above')
+    finally:
+        PROGRAM = 'pax-install'
 
 
 def brief(x):
@@ -1143,6 +1177,18 @@ def main():
         ending()
     if mode == 'bios-today':
         bios_today()
+        ending()
+    if mode == 'ci':
+        # A few points of each kind, for a change that breaks the property to be seen: cuts and torn writes from
+        # the stick and staged, failed writes, the finisher, and the planted control.
+        globals()['SAMPLE'] = lambda n: spread(list(range(1, n + 1)), 16)
+        stick = whole_case('stick')
+        if stick:
+            write_errors(stick[0])
+        no_space()
+        whole_case('armed', armed=True)
+        finish_of(stick)
+        planted()
         ending()
     if mode == 'many':
         # Thousands of files: the upgrade must come to its decision and be finished in the memory the guest has.
