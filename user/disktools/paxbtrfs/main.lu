@@ -1,0 +1,17 @@
+//! paxbtrfs: read an unmounted btrfs disk or image. It writes nothing to it.
+//! paxbtrfs list [--nologreplay] DEV
+
+fn usage() -> int {
+    eprint("usage: paxbtrfs list [--nologreplay] DEV")
+    2
+}
+
+fn main() -> int {
+    let args = env_args()
+    if args.len == 0 || args[0] != "list" { return usage() }
+    let older = args.len > 1 && args[1] == "--nologreplay"
+    let at = if older then 2 else 1
+    if args.len != at + 1 || args[at].len == 0 || args[at].starts_with("-") { return usage() }
+    eprint("paxbtrfs: {args[at]}: not implemented")
+    1
+}
