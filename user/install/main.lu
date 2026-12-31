@@ -23,6 +23,7 @@ fn options(args: List[str]) -> Options ! {invalid} {
         games: "",
         confirm: "",
         reviewed: "",
+        progress: "",
         profile: "",
         source: "/",
         payload: "/usr/share/pax-install",
@@ -58,6 +59,7 @@ fn options(args: List[str]) -> Options ! {invalid} {
             "--games" => { o.games = value },
             "--confirm" => { o.confirm = value },
             "--reviewed" => { o.reviewed = value },
+            "--progress" => { o.progress = value },
             "--source" => { o.source = value },
             "--payload" => { o.payload = value },
             "--tool-dir" => { o.tools = value },
@@ -72,7 +74,7 @@ fn options(args: List[str]) -> Options ! {invalid} {
     if o.mode == "--install" && ((o.confirm.len == 0) == (o.reviewed.len == 0) || o.seed.len == 0) {
         return invalid
     }
-    if o.reviewed.len != 0 && o.mode != "--install" { return invalid }
+    if (o.reviewed.len != 0 || o.progress.len != 0) && o.mode != "--install" { return invalid }
     if o.mode == "--review" && (o.target.len == 0 || o.user.len == 0 || o.games.len == 0 || o.confirm.len != 0) {
         return invalid
     }
@@ -131,6 +133,16 @@ fn main() -> int {
     let work = "/tmp/pax-install-{os_pid()}"
     fs_create_dir_mode(work, 448) else |_| { eprint("pax-install: scratch {work}"); return 1 }
     if o.mode == "--upgrade" { return upgrade_main(o, work) } // px93
+    // A new file, so that no file of anybody else is written, and one that
+    // every user can read: the program that shows the progress need not be root.
+    var progress = apply_progress(-1)
+    if o.progress.len != 0 {
+        let sink = fs_open_perm(o.progress, 4, 420) else |e| {
+            eprint("pax-install: refused before writes: the progress file {o.progress} cannot be made: {e}")
+            return 1
+        }
+        progress = apply_progress(sink)
+    }
     let ts = inventory() else |e| match e {
         denied => { return 1 }, // px87 (pax#266): open_disk named the node and why
         _ => { eprint("pax-install: inventory: {e}"); return 1 },
@@ -189,12 +201,19 @@ fn main() -> int {
             if d.target.name == o.target { why = d.reason; t = copy d.target }
         }
         if o.reviewed.len != 0 {
-            let no = review_refusal(disks, o.reviewed, o.target)
-            if no.len != 0 { return stop(mut lg, "pax-install: refused before writes: {no}") }
+            let (code, no) = review_refusal(disks, o.reviewed, o.target)
+            if no.len != 0 {
+                progress_fail(mut progress, code, no)
+                return stop(mut lg, "pax-install: refused before writes: {no}")
+            }
         }
-        if why.len != 0 { return stop(mut lg, "pax-install: refused: {why}: /dev/{o.target}") }
+        if why.len != 0 {
+            progress_fail(mut progress, "disk", why)
+            return stop(mut lg, "pax-install: refused: {why}: /dev/{o.target}")
+        }
         p = make_plan(t, seed, o.user, o.games, profile) else |e| {
             let why = "{e}"
+            progress_fail(mut progress, "plan", why)
             return stop(mut lg, "pax-install: refused: {why}{small_ext3_hint(why)}")
         }
     }
@@ -204,9 +223,15 @@ fn main() -> int {
     }
     if o.mode == "--dry-run" { print_raw(plan_text(p)); return 0 }
     if o.mode != "guided" && o.reviewed.len == 0 {
-        confirm_plan(p, p.target, o.confirm) else |e| { return stop(mut lg, "pax-install: before writes: {e}") }
+        confirm_plan(p, p.target, o.confirm) else |e| {
+            progress_fail(mut progress, "unconfirmed", "{e}")
+            return stop(mut lg, "pax-install: before writes: {e}")
+        }
     }
-    let source = fs_realpath(o.source) else |e| { return stop(mut lg, "pax-install: source: {e}") }
+    let source = fs_realpath(o.source) else |e| {
+        progress_fail(mut progress, "source", "{e}")
+        return stop(mut lg, "pax-install: source: {e}")
+    }
     // px106: the guided install asks for root's password and the user's (passwd -R on the
     // accounts it will write: the source tree's, as configure_tree writes them), or leaves them
     // locked; the scripted one leaves both locked.
@@ -216,7 +241,7 @@ fn main() -> int {
             return stop(mut lg, "pax-install: cancelled/refused before writes: {e}")
         }
     }
-    execute_plan(mut lg, p, source, o.payload, o.tools, work, shadow) else |e| {
+    execute_plan_progress(mut lg, p, source, o.payload, o.tools, work, shadow, mut progress) else |e| {
         if "{e}" == "no_room" {
             return stop(mut lg, "pax-install: refused before writes; the target is unchanged")
         }
