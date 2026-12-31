@@ -32,9 +32,10 @@ The records, in this order:
 {"v":1,"record":"disk","disk":"vda","model":"","serial":"SCREEN-DATA","bytes":"268435456","size":"0.3 GB","table":"gpt","table_id":"0f3c...","fate":"erased","because":"the disk chosen"}
 {"v":1,"record":"volume","disk":"vda","slot":1,"bytes":"16777216","size":"less than 0.1 GB","system":"ext2","name":"Archive","fate":"lost"}
 {"v":1,"record":"disk","disk":"sda","model":"QEMU HARDDISK","serial":"paxboot","bytes":"70254592","size":"less than 0.1 GB","table":"gpt","table_id":"8d73...","fate":"kept","because":"the boot stick"}
-{"v":1,"record":"write","entry":1,"phase":"log","disk":"vda","what":"the install record","ranges":[["65536","65536"]],"size":"less than 0.1 GB"}
-{"v":1,"record":"write","entry":2,"phase":"gpt","disk":"vda","what":"a new partition table","ranges":[["0","17408"],["268418560","16896"]],"size":"less than 0.1 GB"}
-{"v":1,"record":"end","writes":2}
+{"v":1,"record":"write","entry":1,"phase":"stick-log","disk":"sda","what":"the install log, on the boot stick","ranges":[["2097152","67108864"]],"size":"less than 0.1 GB"}
+{"v":1,"record":"write","entry":2,"phase":"log","disk":"vda","what":"the install record","ranges":[["65536","65536"]],"size":"less than 0.1 GB"}
+{"v":1,"record":"write","entry":3,"phase":"gpt","disk":"vda","what":"a new partition table","ranges":[["0","17408"],["268418560","16896"]],"size":"less than 0.1 GB"}
+{"v":1,"record":"end","writes":3}
 ```
 
 - `disk`: `disk` is the name today, `model` and `serial` as the system gives
@@ -44,7 +45,10 @@ The records, in this order:
   or `not recognized`), `name` is its label or empty, `fate` is `lost` or
   `kept`. A system that is not recognized is not shown to be unused.
 - `write`: `entry` counts from 1; `phase` is the name the apply's progress
-  events use; `ranges` are `[offset, length]` pairs on `disk`. Where the
+  events use; `ranges` are `[offset, length]` pairs on `disk`. The apply also
+  keeps a log on the boot stick, so the first `write` of a list made with one
+  stick attached has `phase` `stick-log`, the stick as its `disk` and the
+  stick's first partition as its range. It is not a step with progress events. Where the
   formatter chooses the blocks, the range is the whole partition. Steps that
   only read back have no record.
 
@@ -63,9 +67,10 @@ sector, type and unique identifier. The kernel's name for the disk and its
 attach order are not facts of the disk.
 
 `pax-install --install ... --reviewed ID` takes the id in place of the typed
-line. Before the first write it reads the disks again and goes on only if the
-disk named by `--target` has exactly the reviewed facts. Otherwise it writes
-nothing and says which of these holds:
+line. Before the first write to a disk other than the boot stick's log it reads
+the disks again and goes on only if the disk named by `--target` has exactly
+the reviewed facts. Otherwise it writes nothing but that log and says which of
+these holds:
 
 - the reviewed disk is now under another name (the name is given);
 - the disk under that name has changed since the review;

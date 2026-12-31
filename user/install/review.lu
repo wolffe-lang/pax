@@ -170,14 +170,48 @@ fn print_write(entry: int, phase: str, disk: str, what: str, ranges: List[List[i
     )
 }
 
+/// Where the apply keeps its log besides the target: the first partition of
+/// the one boot stick. No list when there is no stick or more than one, as
+/// then no log is opened (open_log).
+struct StickLog { disk: str, first: int, bytes: int }
+
+fn stick_logs(disks: List[Disk]) -> List[StickLog] {
+    var out = List[StickLog]()
+    for d in disks {
+        if !d.live { continue }
+        var w = StickLog { disk: d.target.name, first: 0, bytes: d.target.bytes }
+        for part in disk_facts(d.target).parts {
+            if part.first * reader.SECTOR == d.part1_at {
+                w.first = d.part1_at
+                w.bytes = (part.last - part.first + 1) * reader.SECTOR
+            }
+        }
+        (mut out).push(w)
+    }
+    if out.len != 1 { return List[StickLog]() }
+    out
+}
+
 /// The steps the apply runs, from the same actions and clears, with where
 /// each may write. Steps that only read back have no record.
-fn print_writes(p: Plan, tools: str) -> int {
+fn print_writes(p: Plan, sticks: List[StickLog], tools: str) -> int {
     let disk = p.target.name
     let start = root_start(p.profile)
     let esp = [[ESP_START, start - ESP_START]]
-    print_write(1, "log", disk, "the install record", [[LOG_OFFSET, LOG_CAPACITY]])
-    var entry = 1
+    var entry = 0
+    // The stick's log is opened before anything else is written.
+    for s in sticks {
+        entry += 1
+        print_write(
+            entry,
+            "stick-log",
+            s.disk,
+            "the install log, on the boot stick",
+            [[s.first, s.bytes]],
+        )
+    }
+    entry += 1
+    print_write(entry, "log", disk, "the install record", [[LOG_OFFSET, LOG_CAPACITY]])
     for a in writing_actions(p, "", "", tools) {
         entry += 1
         if a.phase == "gpt" {
@@ -254,7 +288,7 @@ fn review_main(
         if d.target.name == target { continue }
         print_disk(disk_facts(d.target), false, kept_because(d))
     }
-    let writes = print_writes(p, tools)
+    let writes = print_writes(p, stick_logs(disks), tools)
     print("{{\"v\":1,\"record\":\"end\",\"writes\":{writes}}}")
     0
 }
