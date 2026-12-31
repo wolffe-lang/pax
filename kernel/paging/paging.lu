@@ -754,6 +754,30 @@ pub fn drop_tables(pml4: u64, lo: u64, hi: u64, keep: u64) -> u64 {
     free_tables(t)
 }
 
+/// The two tables above the page tables of the 1 GiB at `va`, in the kernel half, made if they are not there: whether
+/// they are. At boot, before a space copies the PML4 (`new_space`): the entries it copies must be there.
+pub fn kernel_upper(pml4: u64, va: u64) -> bool {
+    let pdpt = descend(pml4, index(va, 4))
+    pdpt > 1 && descend(pdpt, index(va, 3)) > 1
+}
+
+/// The page table of the 2 MiB at `va` in the kernel half given back when it maps nothing; the tables above it stay, for
+/// every space shares them. The caller holds the kernel lock and has no batch open, and every processor has answered
+/// for the pages that were there.
+pub fn drop_kernel_table(pml4: u64, va: u64) {
+    if va < KERNEL_HALF || va % LARGE != 0 {
+        panic.fail("paging: not the start of a kernel page table's range", va)
+    }
+    // The neighbour's address is under the same upper tables and never under this one.
+    let t = unlink_empty(pml4, 4, va, va + LARGE, va ^ LARGE, 0)
+    if t != 0 {
+        // # Safety: cpu.S's INVLPG; it only drops TLB entries, the upper ones of this processor with them.
+        unsafe { pax_invlpg(va) }
+        tlb.page(pml4, va)
+        let _n = free_tables(t)
+    }
+}
+
 /// `drop_tables`' first step: its tables taken out of the structures, in a chain, and what this processor kept of the
 /// entries above them dropped. 0: none. Every other processor must be asked before `free_tables`.
 pub fn unlink_tables(pml4: u64, lo: u64, hi: u64, keep: u64) -> u64 {
