@@ -96,6 +96,9 @@ def boot(label, size):
         booted = subprocess.run([str(repo / 'tools/qemu-halt'), '--firmware', firmware, '--elf', str(kernel),
                                  '--accel', 'auto', '--serial', str(log), '--timeout', '1200', '--marker', 'halt',
                                  '--no-screen', '--boot-ahci', '--drive', f'{target};serial=SCREEN-DATA',
+                                 # The row holds the payload twice in memory (the source and the staged
+                                 # copy), and UEFI firmware keeps some: 256 MiB is not enough there.
+                                 '--qemu', '-m', '--qemu', '512M',
                                  str(stick)], stdout=halt, stderr=halt, timeout=1500)
     text = log.read_text(errors='replace').replace('\r\n', '\n')
     if 'PAX_SCREEN_RECORDS' in os.environ:
@@ -106,6 +109,12 @@ def boot(label, size):
         raise RuntimeError(f'{label}: no verified halt: {(here / f"halt-{label}.log").read_text()[-600:]!r}')
     meta = log.with_suffix('.log.meta').read_text().splitlines()
     ACCEL.update(line.split(': ', 1)[1] for line in meta if line.startswith('accel: '))
+    for line in text.split('\n'):
+        if line.startswith('memory: '):
+            print(f'{label}: guest {line}', flush=True)
+    stopped = [line for line in text.split('\n') if line.startswith('pax-install: staging ')]
+    if stopped:
+        raise RuntimeError(f'{label}: the install stopped before the room check was reached: {stopped}')
     if text.count('FIT-DRYRUN-EXIT-0\n') != 1:
         raise RuntimeError(f'{label}: the dry run failed: {text[-2000:]!r}')
     unchanged = before == digests(here, f'after-{label}.sha256', (target,))
