@@ -2,6 +2,8 @@
 """plain-calls.py: the PC rows: ordinary calls that change names and sizes answer as they should, with no power cut.
 
     plain-calls.py run REPO WORK     every row; exit 1 when a PAX row or a control fails, 2 when a tool or guest did not run
+    plain-calls.py pax REPO WORK     the PAX rows alone, where no Linux kernel is at hand: PC-dir's directories are then
+                                     made by mke2fs -d, extent-mapped and as full as Linux's
     plain-calls.py selftest          the judge on lines made up here
 
 They run before the flush cuts (flush-cut-row): a call refused for the kernel's own limits shows here in the first
@@ -42,22 +44,40 @@ def judge(text, rc, fsck):
     return out
 
 
-def run(repo, work):
+def tool_dir(fc, out, image):
+    """The volume of PC-dir with no Linux at hand."""
+    tree = out / "tree"
+    (tree / "d").mkdir(parents=True)
+    (tree / "e").mkdir()
+    for k in range(fc["NAMES"]):
+        (tree / "d" / fc["name"](k)).write_bytes(b"")
+    (tree / "src").write_bytes(b"")
+    fc["mkfs"](out, image, "64M", "ext4", "-d", tree)
+    text = fc["debugfs"](out, image, ["stat /d"])
+    if not re.search(r"Flags: 0x8[0-9a-f]{4}\b", text) or not re.search(r"Size: 4096\b", text):
+        raise fc["ToolError"](f"/d is not one extent-mapped block: {text[-300:]}")
+    fc["check_clean"](out, image)
+
+
+def run(repo, work, linux=True):
     fc = runpy.run_path(str(Path(repo) / "tests/mpx6-ext2.d/flush-cut.py"))
     fail = fc["ToolError"]
-    rig = fc["Rig"](repo, Path(work).resolve())
+    rig = fc["Rig"](repo, Path(work).resolve(), linux)
     base = rig.work / "plain"
     shutil.rmtree(base, ignore_errors=True)
     base.mkdir()
     # the guests of flush-cut.py run a plan with the probe: here the program is the probe, and FS its one word
     bad = broken = 0
     for name, (volume, fs) in ROWS.items():
-        for who in ("linux", "pax"):
+        for who in ("linux", "pax") if linux else ("pax",):
             out = base / f"{name}-{who}"
             out.mkdir()
             try:
-                fc["make_volume"](rig, out, volume)
                 image = out / f"{volume}.img"
+                if volume == "dir" and not linux:
+                    tool_dir(fc, out, image)
+                else:
+                    fc["make_volume"](rig, out, volume)
                 text = guest(fc, rig, out, who, image, fs)
                 (rig.work / "results-plain").mkdir(exist_ok=True)
                 (rig.work / "results-plain" / f"{name}-{who}.serial.txt").write_text(text)
@@ -72,7 +92,7 @@ def run(repo, work):
                 broken += 1
                 print(f"PC-ERROR {name} {who}: {e}", flush=True)
             shutil.rmtree(out, ignore_errors=True)
-    print(f"PC-COMPLETE rows={2 * len(ROWS)} broken={broken}", flush=True)
+    print(f"PC-COMPLETE rows={(1 + linux) * len(ROWS)} broken={broken}", flush=True)
     return 2 if broken else 1 if bad else 0
 
 
@@ -126,7 +146,7 @@ def selftest():
 if __name__ == "__main__":
     if sys.argv[1:] == ["selftest"]:
         selftest()
-    elif len(sys.argv) == 4 and sys.argv[1] == "run":
-        sys.exit(run(sys.argv[2], sys.argv[3]))
+    elif len(sys.argv) == 4 and sys.argv[1] in ("run", "pax"):
+        sys.exit(run(sys.argv[2], sys.argv[3], sys.argv[1] == "run"))
     else:
         sys.exit(__doc__)

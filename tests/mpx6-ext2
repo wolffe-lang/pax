@@ -166,6 +166,12 @@
 #      either an error or, after the machine is ended and the journal
 #      replayed, every page as written. e2fsck clean. Its self-test (the
 #      judges, no boot) first. The Linux controls and the copies run by hand.
+#   E19 (every tier of rows) ordinary calls that make, link, rename, shorten
+#      and remove answer as they should: tests/mpx6-ext2.d/plain-calls.py's
+#      PAX rows on the first tier's kernel, BIOS, with nothing synced between
+#      the rounds, so a call refused for the journal's own limits shows. Its
+#      self-test (the judge, no boot) first. The Linux controls and the power
+#      cuts (flush-cut-row) run by hand.
 #   E17 (px264, every tier of rows) large plain-ext2 directories: tests/
 #      mpx6-ext2.d/dirhint.py's 23 rows on the first tier's kernel, BIOS, one
 #      processor: the exact listing of 8,193 names and of 3,000 whose hint
@@ -1048,6 +1054,18 @@ elif bash "$D/full-cache-row" run "$cw" CF-map-ext4 CF-map-ext3 CF-nospace-ext4 
     say "PASS E18 $cut_tier bios: a page written through a shared mapping that gets no block is said by msync, ext4 and ext3"
 else
     bad "E18 $cut_tier bios: full-cache-row (its named rows above)"
+fi
+# --- ordinary calls that change names and sizes (E19) ----------------------------
+pw=$PAX_BUILD/mpx6-ext2-plain-calls
+rm -rf "$pw" && mkdir -p "$pw"
+if [ ! -f "$k" ]; then
+    bad "E19: no $cut_tier kernel at $k"
+elif ! bash "$D/flush-cut-row" build "$pw" "$k" > "$pw.build.log" 2>&1; then
+    bad "E19 build: $(tail -n 3 "$pw.build.log" | tr '\n' '|')"
+elif bash "$D/flush-cut-row" plain-pax "$pw"; then
+    say "PASS E19 $cut_tier bios: every ordinary call that changes a name or a size answers as wanted, ext4 and ext3, in new, empty and full directories and on a file in 100 block groups"
+else
+    bad "E19 $cut_tier bios: plain-calls.py (its named rows above)"
 fi
 
 [ "$rows" = all ] && xw_rows

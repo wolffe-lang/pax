@@ -409,11 +409,11 @@ def dump_file(work, image, path, size):
 # --- the guests ----------------------------------------------------------------------------------------------------
 
 class Rig:
-    def __init__(self, repo, work):
+    def __init__(self, repo, work, linux=True):
         self.repo, self.work = Path(repo), Path(work)
         self.flushdisk = runpy.run_path(str(self.repo / "tests/mpx6-install.d/flushdisk.py"))["FlushDisk"]
         self.kernel = os.environ.get("PAX_LINUX_KERNEL", "")
-        if not self.kernel or not os.access(self.kernel, os.R_OK):
+        if linux and (not self.kernel or not os.access(self.kernel, os.R_OK)):
             raise ToolError("PAX_LINUX_KERNEL names no readable kernel: Linux is half of what these rows compare")
         self.kvm = os.access("/dev/kvm", os.W_OK)
         self.isos = {}

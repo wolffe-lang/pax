@@ -7,6 +7,7 @@
 #
 #   flush-cut-row build WORK [KERNEL.elf]   the static probe and the kernel
 #   flush-cut-row plain WORK                ordinary calls and no cut (plain-calls.py), in a minute
+#   flush-cut-row plain-pax WORK            the same in PAX alone, with no Linux kernel (the suite's E19)
 #   flush-cut-row run WORK [CASE...]        those named, or the ordinary calls and then every case
 #
 # The Linux guest boots PAX_LINUX_KERNEL (its virtio block driver and ext4
@@ -15,7 +16,7 @@
 # directory); the run prints their version.
 set -euo pipefail
 . "$(dirname "$0")/../../tools/lib.sh"
-[ "$#" -ge 2 ] || die 'flush-cut-row build|plain|run WORK [KERNEL.elf|CASE...]'
+[ "$#" -ge 2 ] || die 'flush-cut-row build|plain|plain-pax|run WORK [KERNEL.elf|CASE...]'
 mode=$1 work=$2
 shift 2
 mkdir -p "$work"
@@ -41,10 +42,10 @@ build)
     fi
     cp "$kernel" "$work/kernel.elf"
     ;;
-plain)
+plain|plain-pax)
     need python3 nm qemu-system-x86_64
     python3 -I -B "$D/plain-calls.py" selftest
-    python3 -I -B "$D/plain-calls.py" run "$PAX_ROOT" "$work"
+    python3 -I -B "$D/plain-calls.py" "$([ "$mode" = plain ] && echo run || echo pax)" "$PAX_ROOT" "$work"
     ;;
 run)
     # a call refused for the kernel's own limits shows here, before hours of cuts
@@ -53,5 +54,5 @@ run)
     python3 -I -B "$D/flush-cut.py" selftest
     python3 -I -B "$D/flush-cut.py" run "$PAX_ROOT" "$work" "$@"
     ;;
-*) die 'flush-cut-row takes build, plain or run' ;;
+*) die 'flush-cut-row takes build, plain, plain-pax or run' ;;
 esac
