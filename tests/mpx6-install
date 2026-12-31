@@ -52,6 +52,7 @@ upgrade_esp_unit() {
     truncate -s $((68 * 1024 * 1024)) "$work/upgrade-esp.img"
     "$work/bin/pax-upgrade-esp" "$work/esp-disktools" "$work/upgrade-esp.img" "$work/upgrade-esp"
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/esp-space.py" "$work/esp-disktools/paxfat" "$work/upgrade-esp/forecast"
+    python3 -I "$PAX_ROOT/tests/mpx6-install.d/esp-mirror.py" "$work/esp-disktools/paxfat" "$work/upgrade-esp/mirror"
     rm -f "$work/upgrade-esp.img"
 }
 # px115: pax-upgrade's commands and refusals on Linux, an image for the installed disk
