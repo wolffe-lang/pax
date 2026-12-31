@@ -14,6 +14,9 @@
               again (its pages and buffers let go, so the next read reaches the disk), twice, three passes in all:
               the clock hand writes d's block home, refused, and sweeps the cache again after; wait five turns
      check    the second boot of jnl's image, no fault: read /m/d/new
+     rename   rename /m/d/b over /m/d/a (the directory's block refused); fsync /m/d, syncfs; wait five turns
+     unlink   remove /m/d/g; the rest as rename
+     names    the second boot of those two, no fault: open and read /m/d/a, b and g
      hello    say so
    Every line `GIVE <what> ...` at column 0; the count rows also print /proc/pax-io's io-given-up lines as
    `PROC <line>` at the end (and `PROC-EARLY <line>` early). Linux ABI calls only. */
@@ -298,6 +301,39 @@ int main(int argc, char **argv) {
         }
         until(t0, 26000);
         proc_given("PROC");
+    } else if (!strcmp(scn, "rename") || !strcmp(scn, "unlink")) {
+        t0 = now_ms();
+        errno = 0;
+        long r = scn[0] == 'r' ? rename("/m/d/b", "/m/d/a") : unlink("/m/d/g");
+        op(scn, r, r ? errno : 0);
+        int dfd = open("/m/d", O_RDONLY | O_DIRECTORY);
+        errno = 0;
+        r = dfd >= 0 ? fsync(dfd) : -1;
+        op("fsync1", r, r ? errno : 0);
+        errno = 0;
+        r = dfd >= 0 ? syncfs_call(dfd) : -1;
+        op("syncfs1", r, r ? errno : 0);
+        if (dfd >= 0) close(dfd);
+        until(t0, 26000);
+    } else if (!strcmp(scn, "names")) {
+        static const char *const names[3] = {"a", "b", "g"};
+        for (int i = 0; i < 3; i++) {
+            char path[16], b[8] = {0};
+            snprintf(path, sizeof(path), "/m/d/%s", names[i]);
+            errno = 0;
+            int fd = open(path, O_RDONLY);
+            int err = fd < 0 ? errno : 0;
+            long n = -1;
+            if (fd >= 0) {
+                errno = 0;
+                n = read(fd, b, sizeof(b) - 1);
+                if (n < 0) err = errno;
+                close(fd);
+            }
+            /* a file's own bytes: a name's letter and a newline, whichever file the name holds now */
+            int right = n == 2 && b[1] == '\n' && b[0] >= 'a' && b[0] <= 'z';
+            say("name %s open=%d errno=%d right=%d", names[i], fd < 0 ? -1 : 0, err, right);
+        }
     } else if (!strcmp(scn, "check")) {
         char b[32] = {0};
         int fd = open("/m/d/new", O_RDONLY);

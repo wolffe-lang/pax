@@ -37,6 +37,12 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
                  INODE): the inode's block is what was lost.
   passing-1      /m/f, 256 KiB; one rule, `once`, on its first data block: refused once, then healed. fsync and
                  syncfs after two turns all answer 0; nothing given up; the image holds the bytes written.
+  rename-1       /m/d holds a, b and g; /m/d's directory block refused. The probe renames b over a, fsyncs /m/d and
+                 syncfs, waits five turns. OP: the rename answered 0. FSYNC: both answer -1 errno 5. IMAGE: e2fsck -fn
+                 names no deleted inode (the inode the rename would have freed is still the one `a` names on the disk, so
+                 it must not be freed there). NAMES, a second boot with no fault: each of a, b and g opens and reads a
+                 file's bytes, or answers ENOENT; any other answer is bad.
+  unlink-1       the same directory, its block refused; the probe removes g. Bounds as rename-1.
   jnl-1          ext3: /m/d's directory block refused at home. The probe creates d/new and fsyncs it and d (the
                  commit), reads /other's 4 MiB, unmounts and mounts /other again (its pages and buffers let go, so
                  the next pass reaches the disk), three passes in all, so the cache's hand writes d's committed block
@@ -67,7 +73,9 @@ HERE = Path(__file__).resolve().parent
 M = runpy.run_path(str(HERE / "mapped.py"))
 MIB = M["MIB"]
 KIB = 1024
-ROWS = ["count-256k-1", "one-256k-1", "merged-256k-1", "writes-6m-1", "writes-6m-4", "meta-1", "passing-1", "jnl-1"]
+ROWS = ["count-256k-1", "one-256k-1", "merged-256k-1", "writes-6m-1", "writes-6m-4", "meta-1", "passing-1", "rename-1",
+        "unlink-1", "jnl-1"]
+NAMES = ("a", "b", "g")  # rename-1's and unlink-1's directory
 ONE_AT = 20 # one-256k-1's refused block: /f's logical block 20, inside the first 32-block (128 KiB) request
 
 
@@ -114,7 +122,11 @@ def fail_volume(d, row):
     seed.mkdir()
     (seed / "which").write_text("fail\n")
     fs = "ext3" if scn == "jnl" else "ext2"
-    if scn == "jnl":
+    if scn in ("rename", "unlink"):
+        (seed / "d").mkdir()
+        for name in NAMES:
+            (seed / "d" / name).write_text(f"{name}\n")
+    elif scn == "jnl":
         (seed / "d").mkdir()
         (seed / "d" / "old").write_text("old\n")
     else:
@@ -126,7 +138,7 @@ def fail_volume(d, row):
     opts = ["-q", "-F", "-t", fs, "-b", "4096", "-E", "nodiscard"] + (["-J", "size=4"] if fs == "ext3" else [])
     M["run"](["mke2fs", *opts, "-d", seed, img])
     shutil.rmtree(seed)
-    if scn == "jnl":
+    if scn in ("jnl", "rename", "unlink"):
         out = M["run"](["debugfs", "-R", "blocks /d", img])
         text = rules([int(w) for w in out.split() if w.isdigit()])
     elif scn == "passing":
@@ -228,6 +240,7 @@ def facts(text, disk="vda"):
          "remounts": re.findall(r"^GIVE remount other umount=(-?\d+) errno=\d+ mount=(-?\d+) errno=\d+$", text, re.M),
          "cache": re.findall(r"cache \d+ buffers, .* (\d+) dirty, policy (\S+)$", text, re.M),
          "check": re.findall(r"^GIVE check open=(-?\d+) right=(\d)$", text, re.M),
+         "names": {m[0]: m[1:] for m in re.findall(r"^GIVE name (\w+) open=(-?\d+) errno=(\d+) right=(\d)$", text, re.M)},
          "done": bool(re.search(r"^GIVE DONE$", text, re.M)),
          "halt": bool(re.search(r"^halt$", text, re.M)),
          "panic": "PANIC" in text}
@@ -312,6 +325,19 @@ def judge(row, text, extra=None, problem=""):
         bound("FSYNC0", ok, fact)
         bound("NOGIVE", f["given"] == 0 and proc_count(f) == 0, f"lines={f['given']} proc={f['proc']}")
         bound("DATA", extra.get("data") is True, f"image_bytes_right={extra.get('data')}")
+    if scn in ("rename", "unlink"):
+        bound("OP", f["ops"].get(scn) == (0, 0), f"{scn}={f['ops'].get(scn)}")
+        ok, fact = want_ops(["fsync1", "syncfs1"], (-1, 5))
+        bound("FSYNC", ok, fact)
+        said = extra.get("fsck_text")
+        dead = re.findall(r"^.*has deleted/unused inode.*$", said or "", re.M)
+        bound("IMAGE", said is not None and extra.get("fsck") in (0, 4) and not dead,
+              f"e2fsck={extra.get('fsck')} {dead[:2]}")
+        names = extra.get("names", {})
+        # (open, errno, right): a file read whole, or no such name
+        wrong = [f"{n}={names.get(n)}" for n in NAMES
+                 if names.get(n) not in (("0", "0", "1"), ("-1", "2", "0"))]
+        bound("NAMES", not wrong, "; ".join(wrong) or "each a file or absent")
     if scn == "jnl":
         ok, fact = want_ops(["fsyncnew", "fsyncdir"], (0, 0))
         bound("COMMIT", ok, fact)
@@ -387,6 +413,16 @@ def boot(args, row):
         M["run"](["debugfs", "-R", f"dump /f {dump}", img])
         extra["data"] = dump.read_bytes() == guest_pattern(256 * KIB, ord("p"))
         dump.unlink()
+    if scn in ("rename", "unlink"):
+        keep = d / "fsck.txt"
+        extra["fsck"], extra["fsck_tail"] = e2fsck(img, keep)
+        extra["fsck_text"] = keep.read_text()
+        plain = ["-smp", cpus, "-drive", f"file={img},format=raw,if=none,id=fail", "-device", "virtio-blk-pci,drive=fail",
+                 *tail]
+        text2, problem2 = boot_once(args, d, args.kernel, ["/bin/giveup names"], plain, table, "boot2")
+        extra["names"] = facts(text2)["names"]
+        if problem2:
+            problem = (problem + " second boot: " + problem2).strip()
     if scn == "jnl":
         plain = ["-smp", cpus, "-drive", f"file={img},format=raw,if=none,id=fail", "-device", "virtio-blk-pci,drive=fail",
                  *tail]
@@ -418,6 +454,8 @@ def check_images(d):
             bad.append(f"{row}: e2fsck {code} {tail}")
         n = text.count("[inject-error]")
         want = {"count": 64, "one": 1, "merged": 1, "meta": 1, "writes": 1536, "passing": 1}.get(row.split("-")[0])
+        if row.split("-")[0] in ("rename", "unlink"):
+            want = 1
         if want is not None and n != want:
             bad.append(f"{row}: {n} rules for {want}")
         if row.startswith("jnl") and n < 1:
@@ -569,6 +607,19 @@ def selftest():
         bad.append("a refused block retried more than once passed")
     if v("jnl-1", jnl.replace(", 2 errors,", ", 9 errors,"), {"check": [("0", "1")], "fsck": 0})["TWICE"] != "bad":
         bad.append("a refused block retried at every turn passed")
+    held = ("GIVE op rename rc=0 errno=0\nGIVE op fsync1 rc=-1 errno=5\nGIVE op syncfs1 rc=-1 errno=5\nGIVE DONE\n"
+            + passing.split("GIVE DONE\n")[1])
+    his = {"fsck": 4, "fsck_text": "Pass 2: Checking directory structure\n",
+           "names": {"a": ("0", "0", "1"), "b": ("0", "0", "1"), "g": ("-1", "2", "0")}}
+    if [b for b, k in v("rename-1", held, his).items() if k != "ok"]:
+        bad.append(f"a right rename row judged {v('rename-1', held, his)}")
+    if v("rename-1", held, dict(his, fsck_text="Entry 'a' in /d (12) has deleted/unused inode 13.  Clear? no\n"))["IMAGE"] != "bad":
+        bad.append("a name of a deleted inode passed")
+    if v("rename-1", held, dict(his, names=dict(his["names"], a=("-1", "5", "0"))))["NAMES"] != "bad" or \
+            v("rename-1", held, {})["NAMES"] != "bad" or v("rename-1", held, {})["IMAGE"] != "bad":
+        bad.append("a name that answers EIO, or one never read, passed")
+    if v("unlink-1", held, his)["OP"] != "bad":
+        bad.append("an unlink never made passed")
     if len(rules([3, 4]).split("[inject-error]")) != 3 or 'once = "on"' not in rules([3], once=True):
         bad.append("the rule file")
     if guest_pattern(3, ord("p")) != bytes([112, 119, 126]):
