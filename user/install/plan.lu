@@ -132,6 +132,17 @@ fn valid_disk(s: str) -> bool {
     s != "." && s != ".."
 }
 
+/// Validated by the planner, without prompts, source paths or write authority.
+/// Games is an explicit decision, not a CLI answer or an empty default.
+struct InstallChoices {
+    user: str,
+    hostname: str,
+    games: bool,
+    profile: str,
+}
+
+/// The legacy scripted adapter and existing direct callers keep their
+/// yes/no grammar and their default host name.
 fn make_plan(t: Target, seed: str, user: str, games: str, profile: str) -> Plan ! {
     invalid,
     running_root,
@@ -142,12 +153,29 @@ fn make_plan(t: Target, seed: str, user: str, games: str, profile: str) -> Plan 
     too_small_for_ext3,
     too_small_for_ext4,
 } {
-    if !valid_disk(t.name) || !valid_name(user) || seed.len < 1 || seed.len > 128 { return invalid }
+    if GAMES_REQUIRE_ANSWER && games != "yes" && games != "no" { return invalid }
+    let choices = InstallChoices { user: user, hostname: DEFAULT_HOSTNAME, games: games == "yes", profile: profile }
+    make_fresh_plan(t, seed, choices)?
+}
+
+fn make_fresh_plan(t: Target, seed: str, choices: InstallChoices) -> Plan ! {
+    invalid,
+    running_root,
+    mounted,
+    readonly,
+    sector_size,
+    too_small,
+    too_small_for_ext3,
+    too_small_for_ext4,
+} {
+    if !valid_disk(t.name) || !valid_name(choices.user) || !valid_hostname(choices.hostname) || seed.len < 1 || seed.len > 128 {
+        return invalid
+    }
     for c in seed.bytes() {
         let n = c as int
         if n < 33 || n > 126 { return invalid }
     }
-    if GAMES_REQUIRE_ANSWER && games != "yes" && games != "no" { return invalid }
+    let profile = choices.profile
     if profile != PROFILE_EXT3 && profile != PROFILE_EXT2 && profile != PROFILE_EXT4 { return invalid }
     if t.running_root { return running_root }
     if t.mounted { return mounted }
@@ -164,9 +192,9 @@ fn make_plan(t: Target, seed: str, user: str, games: str, profile: str) -> Plan 
     Plan {
         target: copy t,
         seed: seed,
-        user: user,
-        hostname: DEFAULT_HOSTNAME,
-        games: games == "yes",
+        user: choices.user,
+        hostname: choices.hostname,
+        games: choices.games,
         root_bytes: root,
         tail_bytes: t.bytes - end,
         unused_bytes: available - root,

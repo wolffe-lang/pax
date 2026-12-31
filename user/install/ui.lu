@@ -100,6 +100,26 @@ fn pick_target(mut lg: Log, disks: List[Disk]) -> Target ! {cancelled, io, inval
     }
 }
 
+fn guided_choices(mut lg: Log, profile: str) -> InstallChoices ! {cancelled, io} {
+    note(mut lg, "root {profile}")
+    var user = ""
+    loop {
+        user = answer(mut lg, "New user name (uid/gid 1000; q cancels): ")?
+        if valid_name(user) { break }
+        say(mut lg, "Use 1-32 lowercase letters, digits, _ or -; start with a letter or _. Not root.")
+    }
+    let hostname = ask_hostname(mut lg)?
+    loop {
+        let s = answer(mut lg, "Install the lair, the wolf games? y/n (no default): ")?
+        if s == "y" || s == "n" {
+            return InstallChoices { user: user, hostname: hostname, games: s == "y", profile: profile }
+        }
+        say(mut lg, "An explicit y or n is required.")
+    }
+}
+
+/// Keep the legacy review text and approval beside the console, not in
+/// the planner. The legacy password prompts still follow this confirmation.
 fn guided_plan(mut lg: Log, disks: List[Disk], seed: str, requested: str) -> Plan ! {
     cancelled,
     io,
@@ -115,24 +135,9 @@ fn guided_plan(mut lg: Log, disks: List[Disk], seed: str, requested: str) -> Pla
 } {
     let t = pick_target(mut lg, disks)?
     let profile = if requested.len == 0 then PROFILE_EXT3 else requested
-    note(mut lg, "root {profile}")
-    var user = ""
-    loop {
-        user = answer(mut lg, "New user name (uid/gid 1000; q cancels): ")?
-        if valid_name(user) { break }
-        say(mut lg, "Use 1-32 lowercase letters, digits, _ or -; start with a letter or _. Not root.")
-    }
-    let hostname = ask_hostname(mut lg)?
-    var games = ""
-    loop {
-        let s = answer(mut lg, "Install the lair, the wolf games? y/n (no default): ")?
-        if s == "y" { games = "yes"; break }
-        if s == "n" { games = "no"; break }
-        say(mut lg, "An explicit y or n is required.")
-    }
-    var p = make_plan(t, seed, user, games, profile)?
-    p.hostname = hostname
-    if (os_isatty(0) else |_| false) { say(mut lg, "System hostname: {hostname}") }
+    let choices = guided_choices(mut lg, profile)?
+    let p = make_fresh_plan(t, seed, choices)?
+    if (os_isatty(0) else |_| false) { say(mut lg, "System hostname: {p.hostname}") }
     print_raw(plan_body(p))
     // The log keeps the confirmation line as its record of what was erased.
     lg.pending += plan_text(p)
