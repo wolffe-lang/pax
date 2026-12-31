@@ -5682,11 +5682,11 @@ fn put_tw(t: u64, w: u64, v: u64) {
 }
 
 fn tsid(t: u64) -> u64 {
-    if t == 0 || (t >= TTYS && !vterm.extra(t)) { 0 } else { tw(t, 0) }
+    if t == 0 || t >= TTYS && !vterm.extra(t) { 0 } else { tw(t, 0) }
 }
 
 fn tpgrp(t: u64) -> u64 {
-    if t == 0 || (t >= TTYS && !vterm.extra(t)) { 0 } else { tw(t, 1) }
+    if t == 0 || t >= TTYS && !vterm.extra(t) { 0 } else { tw(t, 1) }
 }
 
 fn set_tsid(t: u64, v: u64) {

@@ -3345,10 +3345,14 @@ fn stat(base: u64, s: u64, area: u64, t: u64, group: bool) -> u64 {
     let ct = sched.proc_word(s, 12)
     if vterm.extra(ct) {
         let n = vterm.number(ct)
-        k = put_dec(base, k, (vterm.major(n) << 8) | (n & 255) | ((n >> 8) << 20))
+        k = put_dec(base, k, vterm.major(n) << 8 | n & 255 | n >> 8 << 20)
     } else {
         let pn = if ct >= 2 { ct - 2 } else { 0 }
-        k = put_dec(base, k, if ct == 1 { 0x440 } else if ct >= 2 { ((136 + pn / 256) << 8) | (pn % 256) } else { 0 })
+        k = put_dec(
+            base,
+            k,
+            if ct == 1 { 0x440 } else if ct >= 2 { 136 + pn / 256 << 8 | pn % 256 } else { 0 },
+        )
     }
     k = put_b(base, k, 32)
     k = put_sdec(base, k, if ct != 0 { sched.tty_pgrp_of(ct) } else { 0xffffffffffffffff })
