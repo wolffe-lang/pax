@@ -87,9 +87,9 @@ def verdict(kind, text, before, after):
                 ('R2-login-prompt-clean', meaningful and before == after)]
     if kind == 'enumeration':
         found = re.findall(r'^<3>xhci 1: device enumeration failed 0x[0-9a-f]{16}$', log, re.M)
-        return [('R4-enumeration-error', len(found) == 1 and meaningful and before != after)]
+        return [('R4-enumeration-error', len(found) == 1 and meaningful and before == after)]
     name = 'R3-only-pointer-error' if kind == 'sole' else 'R5-detached-pointer-error'
-    return [(name, log.splitlines().count('<3>' + REFUSAL) == 1 and meaningful and before != after)]
+    return [(name, log.splitlines().count('<3>' + REFUSAL) == 1 and meaningful and before == after)]
 
 
 def selftest():
@@ -123,7 +123,7 @@ def selftest():
     assert not all(ok for _, ok in verdict('enumeration', transcript(4, err), pic, pic))
     assert not all(ok for _, ok in verdict('enumeration', transcript(3, err), pic, altered))
     socket_paths_selftest()
-    print('PASS refusal-judge-selftest descriptor shape, levels, blank log, framebuffer and error visibility')
+    print('PASS refusal-judge-selftest descriptor shape, levels, blank log, framebuffer and prompt isolation')
 
 
 def socket_paths_selftest():

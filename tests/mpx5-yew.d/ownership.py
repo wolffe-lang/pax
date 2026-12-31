@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exact known-red ownership witness. Raw isolation failure is never renamed PASS."""
+"""An owned screen stays unchanged even while a verbose kernel logs a child exit."""
 from pathlib import Path
 import hashlib
 import json
@@ -21,10 +21,10 @@ def classify(e):
     if e['between']!=e['kernel_line']:
         return dict(kind='FAIL',suite_exit=1,raw_exit=raw,reason='changed or additional output')
     if raw==0:
-        return dict(kind='XPASS',suite_exit=1,raw_exit=0,reason='isolation now holds; review pax#565 exception')
+        return dict(kind="PASS",suite_exit=0,raw_exit=0,reason="the child exit reached only the serial log")
     if e['after']!=e['overlay']:
         return dict(kind='FAIL',suite_exit=1,raw_exit=1,reason='not the exact known overlay')
-    return dict(kind='KNOWN-FAIL',suite_exit=0,raw_exit=1,reason='exact pax#565 overlay')
+    return dict(kind="FAIL",suite_exit=1,raw_exit=1,reason="the child exit overwrote the application")
 
 
 def extract(log,out):
@@ -39,7 +39,7 @@ def extract(log,out):
     printk=re.search(rb'(?m)^KLOG-PRINTK ([^\r\n]+)\r?$',data)
     assert cmdline and printk,'missing boot-policy evidence'
     assert b'quiet' not in cmdline[1].split(),'ownership row requires verbose kernel'
-    assert int(printk[1].split()[0])>6,'INFO must reach the console'
+    assert int(printk[1].split()[0])>6,'INFO must be above the display threshold without an owner'
     assert re.search(rb'(?m)^KLOG-DONE child='+str(child).encode()+rb' status=0\r?$',data),'child did not exit successfully'
     assert re.search(rb'user: klog-own pid '+str(parent).encode()+rb' exit_group 0 after [1-9][0-9]* runs\r?\n',data),'probe parent did not exit zero'
     assert b'PAX: init /bin/as ended with status 0; nothing left to run' in data
@@ -76,7 +76,7 @@ def main():
         result=classify(evidence)
     except (OSError,ValueError,AssertionError,IndexError) as error:
         info={'error':str(error)};result=classify({})
-    # Keep the ideal-isolation verdict separate from the known-defect classifier.
+    # Record the raw pixel comparison separately from the evidence checks.
     (out/'ownership.actual.exit').write_text(str(result['raw_exit'] if result['raw_exit'] is not None else 75)+'\n')
     (out/'ownership.result.json').write_text(json.dumps(dict(result, evidence=info),indent=2,sort_keys=True)+'\n')
     print(result['kind']+' KLOG-FULLSCREEN-565 raw_exit='+str(result['raw_exit'])+' '+result['reason'],flush=True)

@@ -90,8 +90,8 @@
 # Ctrl+Alt+Up/Down remain H-mode bindings in the carried editor; byte guards
 # do not claim an all-mode binding change.
 # --only ownership|nogit --images DIR runs prepared PAX witnesses. The
-# ownership row keeps raw exit 1 for the exact known pax#565 overlay;
-# only its exact-signature classifier succeeds. XPASS or any change fails.
+# ownership row requires an unchanged full-screen image while a verbose
+# kernel logs the exact child exit to the serial port.
 # Full runs also check absent-Git state/editing on Linux. NoGit's verbose
 # state/exit witness is not a pristine-document assertion; Y8 is quiet.
 #
@@ -728,7 +728,7 @@ sys.exit(0 if b"$ cat notes.txt\nalpha\nbeta\ngamma\ndelta\n" in d else 1)' "$ou
         else
             bad "Y8 $id: visible feature session"
         fi
-        bash "$here/mpx5-yew.d/ownership" "$images" "$tier" "$leg" "$PAX_BUILD/mpx5-yew-$tier-$leg-ownership" || bad "KLOG-FULLSCREEN-565 $tier $leg: unexpected classification"
+        bash "$here/mpx5-yew.d/ownership" "$images" "$tier" "$leg" "$PAX_BUILD/mpx5-yew-$tier-$leg-ownership" || bad "KLOG-FULLSCREEN-565 $tier $leg: child exit on the screen or invalid evidence"
         bash "$here/mpx5-yew.d/nogit" "$images" "$tier" "$leg" "$PAX_BUILD/mpx5-yew-$tier-$leg-nogit" || bad "NOGIT $tier $leg: state, editing or exits differ"
         pointer_row "$tier" "$leg"
     done

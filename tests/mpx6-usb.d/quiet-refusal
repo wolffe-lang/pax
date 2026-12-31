@@ -36,7 +36,7 @@ printf 'root ALL=(ALL:ALL) NOPASSWD: ALL\n' > "$work/sudoers"
 if [ -z "$kernel" ]; then
     kernel=$("$PAX_ROOT/tools/build-kernel" "${flags[@]}" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work")
 fi
-# Explicit quiet is essential: it lowers the framebuffer threshold at init.
+# The installed quiet setting lowers the console threshold; ownership also keeps errors off the prompt.
 cp "$PAX_ROOT/boot/limine-initramfs.conf" "$work/limine.conf"
 printf '    cmdline: quiet pax.nobeep\n' >> "$work/limine.conf"
 "$PAX_ROOT/tools/fetch-limine"
