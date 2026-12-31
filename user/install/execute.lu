@@ -269,7 +269,29 @@ fn observed_action(
     progress_durable(mut progress)
 }
 
-fn actions(p: Plan, tree: str, attrs: str, tools: str) -> List[Action] ! {io} {
+/// The files on the EFI partition: where each comes from in the source
+/// tree, and where it goes.
+fn boot_sources() -> List[str] {
+    [
+        "/boot/pax",
+        "/boot/limine/limine-bios.sys",
+        "/boot/limine/limine.conf",
+        "/boot/EFI/BOOT/BOOTX64.EFI",
+    ]
+}
+
+fn boot_targets() -> List[str] {
+    [
+        "/boot/pax",
+        "/boot/limine/limine-bios.sys",
+        "/boot/limine/limine.conf",
+        "/EFI/BOOT/BOOTX64.EFI",
+    ]
+}
+
+/// The steps that write, in order. They need no staged file, so the review
+/// list can name them before there is any.
+fn writing_actions(p: Plan, tree: str, attrs: str, tools: str) -> List[Action] {
     let dev = "/dev/{p.target.name}"
     let start = root_start(p.profile)
     let first = start / 512
@@ -305,18 +327,8 @@ fn actions(p: Plan, tree: str, attrs: str, tools: str) -> List[Action] ! {io} {
         })
         index += 1
     }
-    let from = [
-        "/boot/pax",
-        "/boot/limine/limine-bios.sys",
-        "/boot/limine/limine.conf",
-        "/boot/EFI/BOOT/BOOTX64.EFI",
-    ]
-    let to = [
-        "/boot/pax",
-        "/boot/limine/limine-bios.sys",
-        "/boot/limine/limine.conf",
-        "/EFI/BOOT/BOOTX64.EFI",
-    ]
+    let from = boot_sources()
+    let to = boot_targets()
     for i in 0..from.len {
         (mut out).push(Action {
             phase: "copy-boot-{i}",
@@ -357,12 +369,22 @@ fn actions(p: Plan, tree: str, attrs: str, tools: str) -> List[Action] ! {io} {
         args: ["bios-install", dev, "3"],
         output_hash: "",
     })
+    out
+}
+
+/// The writing steps, then those that read back what was written against
+/// the staged files.
+fn actions(p: Plan, tree: str, attrs: str, tools: str) -> List[Action] ! {io} {
+    let dev = "/dev/{p.target.name}"
+    var out = writing_actions(p, tree, attrs, tools)
     (mut out).push(Action {
         phase: "verify-gpt",
         exe: "{tools}/paxgpt",
         args: ["--dump", dev],
         output_hash: "",
     })
+    let from = boot_sources()
+    let to = boot_targets()
     for i in 0..from.len {
         (mut out).push(Action {
             phase: "verify-boot-{i}",
