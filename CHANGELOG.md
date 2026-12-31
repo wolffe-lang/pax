@@ -7,6 +7,9 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Kernel messages leave a session’s screen alone.** A warning or a program exit no longer overwrites a prompt,
+  editor or terminal multiplexer. The serial port and the kernel log keep the messages. A panic takes a clean screen.
+
 - **An upgrade puts back a lost boot file.** When the kernel, the loader or its configuration was missing on the EFI
   partition, `pax-install --upgrade` stopped after it had written the root, and running it again stopped at the same
   place. It now makes the missing file, and its directories, and reads each boot file back.
