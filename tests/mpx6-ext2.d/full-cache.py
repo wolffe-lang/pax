@@ -5,6 +5,9 @@
                                            a tool or a guest did not run
     full-cache.py selftest                 the judges on lines made up here, each planted fault seen
 
+PAX mounts the volumes from its fstab, as an installed system does, and writes back; the rows named -written-through have the
+option `sync`, each block awaited as it is written. The kernel's `fstab:` line must say which it was.
+
 Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a virtio disk that QEMU holds to a limit
 (LIMITS). The block cache has 512 buffers, so a copy of SRC bytes in one call fills it many times over.
 
@@ -91,6 +94,9 @@ ROWS += [("CF-late-ext4-linux", "linux", "ext4", "late", "whole", "late")]
 ROWS += [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "slow") for fs in ("ext4", "ext3") for kind in TWO]
 ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "slow") for kind in TWO]
 ROWS += [("CF-again-one-free-linux", "linux", "ext4", "again", "one", "free")]
+# one row of each kind of write with each block awaited as it is written (the fstab's `sync`); every other row writes back
+THROUGH = "-written-through"
+ROWS += [(f"CF-{kind}-ext4{THROUGH}", "pax", "ext4", kind, "whole", "slow" if kind == "worn" else "bps") for kind in ("copy", "map", "next", "worn")]
 PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,"
            "^orphan_file")
 UNTIL = {**{k: r"^CF end$" for k in ("copy", "delete", "again", "shrink", "offsets", "position", "self", "sibling") + HOLDS + SIZED},
@@ -339,7 +345,14 @@ def in_pieces(out, image, run):
         raise ToolError(f"free space not in pieces of {run}: {pieces[0]} blocks in them, {pieces[1]} in longer ones")
 
 
-def boot(repo, work, out, who, image, args, until, limit, two=None):
+def mode_said(name, text, through):
+    """Stops a row whose volume was not mounted from the fstab, or not written as the row says."""
+    said = re.findall(r"^fstab: /dev/vda on /mnt: .*$", text, re.M)
+    if len(said) != 1 or ("write-through" in said[0]) != through:
+        raise ToolError(f"{name}: the volume should be written {'through' if through else 'back'}, and the kernel says {said or 'nothing'}")
+
+
+def boot(repo, work, out, who, image, args, until, limit, two=None, through=False):
     """One guest with its disk held to `limit` (and `two`, a second one, to nothing), ended by us when `until` is in its serial."""
     out.mkdir(parents=True)
     serial = out / "serial"
@@ -348,9 +361,11 @@ def boot(repo, work, out, who, image, args, until, limit, two=None):
     if two:
         drive += ["-drive", f"file={two},if=none,id=d1,format=raw,cache=writeback", "-device", "virtio-blk-pci,drive=d1,write-cache=on"]
     (out / "run").write_text("/bin/full-cache " + " ".join(args) + "\n")
+    (out / "fstab").write_text("".join(f"/dev/{d} {at} {args[0]} {'sync' if through else 'defaults'} 0 0\n"
+                                       for d, at in (("vda", "/mnt"), ("vdb", "/two"))[:2 if two else 1]))
     cpio = out / "cf.cpio"
     tool(out, repo / "tools/mkinitramfs", cpio, "/mnt/:755", "/two/:755", "/dev/:755", f"/bin/full-cache={work / 'full-cache'}:755",
-         f"/etc/pax-run={out / 'run'}:644")
+         f"/etc/pax-run={out / 'run'}:644", f"/etc/fstab={out / 'fstab'}:644")
     if who == "pax":
         iso = out / "cf.iso"
         tool(out, repo / "tools/mkimage", "--conf", repo / "boot/limine-initramfs.conf", "--add", cpio, "initramfs.cpio",
@@ -385,6 +400,8 @@ def boot(repo, work, out, who, image, args, until, limit, two=None):
     if not re.search(until, text, re.M):
         raise ToolError(f"{out.parent.name}: the guest did not get to its end: {text[-600:]} "
                         f"{(out / 'qemu.log').read_text(errors='replace')[-300:]}")
+    if who == "pax":
+        mode_said(out.parent.name, text, through)
     return text
 
 
@@ -411,7 +428,7 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
     n = {"map": MAP_MIB, "nospace": MAP_MIB, "again": ROUNDS.get(limit), "shrink": SHRINK_MIB, "offsets": SHRINK_MIB,
          "position": SHRINK_MIB, "self": SHRINK_MIB, "sibling": SIBLING_S}
     n = n.get(kind, TWO_MIB if two else MAP_MIB if kind in MEDDLED + HOLDS + SIZED else N)
-    text = boot(repo, work, out / "guest", who, image, [fs, kind, str(n)], UNTIL[kind], limit, two)
+    text = boot(repo, work, out / "guest", who, image, [fs, kind, str(n)], UNTIL[kind], limit, two, name.endswith(THROUGH))
     (work / "results" / f"{name}.serial.txt").write_text(text)
     first = 0  # the pages of the first volume's file that are not there
     if two:
@@ -534,7 +551,8 @@ def rehearse():
         def __init__(self, argv, **_kw):
             now["argv"] = " ".join(argv)
             serial = argv[argv.index("--serial") + 1] if "--serial" in argv else next(a[5:] for a in argv if a.startswith("file:"))
-            Path(serial).write_text(said_well(now["kind"], now["limit"]))
+            kernel_says = f"fstab: /dev/vda on /mnt: ext4, read-write, data=ordered{', write-through' if now['through'] else ''}\n"
+            Path(serial).write_text(kernel_says + said_well(now["kind"], now["limit"]))
 
         poll = staticmethod(lambda: None)
         terminate = staticmethod(lambda: None)
@@ -549,7 +567,7 @@ def rehearse():
         try:
             for row in ROWS:
                 for fsck in (0, 4):
-                    now.update(kind=row[3], limit=row[5], fsck=fsck)
+                    now.update(kind=row[3], limit=row[5], fsck=fsck, through=row[0].endswith(THROUGH))
                     lines.clear()
                     good = run_row(work, work, *row)
                     word = lines[-1].split()[0]
@@ -606,6 +624,13 @@ def selftest():
     for old, new in (("errno=0", "errno=5"), ("bytes=9 ", "bytes=48 "), ("wrong=-1", "wrong=4"), ("next=0", "next=7"),
                      ("length=9", "length=8"), ("cut=1", "cut=0")):
         assert judge_shrink(cut.replace(old, new), 0), old
+    for text, through in (("", False), ("fstab: /dev/vda on /mnt: ext4, read-write, data=ordered, write-through\n", False),
+                          ("fstab: /dev/vda on /mnt: ext4, read-write\n", True)):
+        try:
+            mode_said("x", text, through)
+        except ToolError:
+            continue
+        raise AssertionError("a volume written otherwise passed")
     two = ("CF sibling copying=0 errno=0 calls=0 bytes=0 asked=9 late=1 most_us=40000\n"
            "CF sibling copying=1 errno=0 calls=3 bytes=9 asked=9 late=3 most_us=40000\nCF end\n")
     assert judge_sibling(two, 0) == [] and judge_sibling(two, 4) and judge_sibling("", 0)
@@ -625,9 +650,9 @@ def selftest():
     assert judge_self(own, 0) == [] and judge_self(own, 4) and judge_self("", 0)
     for old, new in (("errno=0", "errno=5"), ("bytes=9", "bytes=17"), ("from=9", "from=8"), ("to=18", "to=17"), ("length=18", "length=26"), ("wrong=-1", "wrong=3")):
         assert judge_self(own.replace(old, new), 0), old
-    assert len(source(SRC)) == SRC and len(ROWS) == 66
+    assert len(source(SRC)) == SRC and len(ROWS) == 70
     rehearse()
-    print("PASS CF-selftest: the judges, and sixty-six rows from end to end with no machine")
+    print("PASS CF-selftest: the judges, and seventy rows from end to end with no machine")
 
 
 if __name__ == "__main__":

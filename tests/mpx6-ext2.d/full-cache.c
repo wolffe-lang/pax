@@ -64,6 +64,18 @@
 static char a[1 << 16], b[1 << 16];
 static char path[64];
 
+/* Whether `src` is on `dst` already: PAX mounts it from its fstab, as an installed system does, and so writes back. */
+static int there(const char *src, const char *dst) {
+    static char all[8192];
+    char want[1100];
+    int fd = open("/proc/self/mounts", O_RDONLY);
+    ssize_t n = fd < 0 ? 0 : read(fd, all, sizeof all - 1);
+    if (fd >= 0) close(fd);
+    all[n > 0 ? n : 0] = 0;
+    snprintf(want, sizeof want, "%s %s ", src, dst);
+    return strstr(all, want) != NULL;
+}
+
 static const char *name(int k) { snprintf(path, sizeof path, "/mnt/c%d", k); return path; }
 
 static long long blocks_free(void) {
@@ -589,7 +601,7 @@ static void two_volumes(const char *op, const char *fs, size_t len) {
     struct { volatile long long from, to; volatile int on, err; } *s =
         mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     double us = tsc_per_ms() / 1000; /* the clock moves in steps of 10 ms */
-    int gone = strcmp(op, "both") != 0, bad = s == MAP_FAILED || mount("/dev/vdb", "/two", fs, 0, NULL) != 0;
+    int gone = strcmp(op, "both") != 0, bad = s == MAP_FAILED || (!there("/dev/vdb", "/two") && mount("/dev/vdb", "/two", fs, 0, NULL) != 0);
     if (!strcmp(op, "worn")) /* the second disk has done more than the first before the sync begins */
         for (int k = 0; k < 8 && !bad; k++) {
             char pad[32];
@@ -637,7 +649,7 @@ static void meddled(const char *op, size_t len) {
 int main(int argc, char **argv) {
     if (argc != 4) { printf("CF usage\nCF end\n"); return 2; }
     if (access("/dev/vda", F_OK) != 0) mount("dev", "/dev", "devtmpfs", 0, NULL);
-    if (mount("/dev/vda", "/mnt", argv[1], 0, NULL) != 0) {
+    if (!there("/dev/vda", "/mnt") && mount("/dev/vda", "/mnt", argv[1], 0, NULL) != 0) {
         printf("CF mount-failed errno=%d\nCF end\n", errno);
     } else {
         int n = atoi(argv[3]);
