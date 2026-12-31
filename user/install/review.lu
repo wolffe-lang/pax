@@ -154,7 +154,7 @@ fn print_facts(d: DiskFacts, verdict: str, fate: str) {
     for p in d.parts {
         let bytes = (p.last - p.first + 1) * reader.SECTOR
         print(
-            "{{\"v\":1,\"record\":\"volume\",\"disk\":{q(d.name)},\"slot\":{p.slot},\"bytes\":\"{bytes}\"," +
+            "{{\"v\":1,\"record\":\"volume\",\"disk\":{q(d.name)},\"slot\":{p.slot},\"start\":\"{p.first * reader.SECTOR}\",\"bytes\":\"{bytes}\"," +
                 "\"size\":{q(review_size(bytes))},\"system\":{q(p.system)},\"name\":{q(p.label)}{fate}}}",
         )
     }
