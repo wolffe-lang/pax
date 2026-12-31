@@ -16,6 +16,8 @@ import struct
 import subprocess
 import tempfile
 import time
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parents[1]/'tools'
@@ -51,7 +53,7 @@ class Session:
             time.sleep(.025)
         self.qmp.connect(str(self.sock))
         self.reader = self.qmp.makefile('rb')
-        assert 'QMP' in self.receive()
+        qmp_greeting(self.reader, self.qmp, record=lambda line: (self.record.write("RX " + line.decode()), self.record.flush()))
         self.execute('qmp_capabilities')
 
     def receive(self):

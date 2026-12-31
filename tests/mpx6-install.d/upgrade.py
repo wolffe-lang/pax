@@ -90,6 +90,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import upgrade_screen as us
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 DEFAULT_ROWS = ['U1', 'U2', 'U0', 'U8', 'U3', 'U4', 'U5', 'U6', 'U7',
                 'U1d', 'U2d', 'U3d', 'U4d', 'U6d', 'U9', 'U10', 'U11', 'U12',
@@ -269,7 +271,7 @@ class QMP:
         self.s = socket.socket(socket.AF_UNIX)
         self.s.connect(str(path))
         self.f = self.s.makefile('rb')
-        self.f.readline()
+        qmp_greeting(self.f, self.s)
         self.i = 0
         self.call('qmp_capabilities')
 

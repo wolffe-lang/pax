@@ -6,6 +6,9 @@ keyboard command after recovery are independent of the probe's exit status.
 import json
 import socket
 import time
+import runpy
+from pathlib import Path
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 
 class Monitor:
@@ -15,7 +18,7 @@ class Monitor:
         self.sock.settimeout(15)
         self.sock.connect(str(con.out / 'seat.qmp'))
         self.rx = self.sock.makefile('rb')
-        json.loads(self.rx.readline())
+        qmp_greeting(self.rx, self.sock)
         self.call('qmp_capabilities')
 
     def close(self):

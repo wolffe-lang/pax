@@ -25,6 +25,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -235,7 +237,7 @@ class Session:
                 self.conn.settimeout(20)
                 self.conn.connect(str(self.sock))
                 self.reader = self.conn.makefile('rb')
-                json.loads(self.reader.readline())
+                qmp_greeting(self.reader, self.conn)
                 self.execute('qmp_capabilities')
                 self.wait(r' login: ', timeout=90)
                 identity = f'kernel: {self.args.kernel_commit} sha256 {self.args.kernel_sha},'

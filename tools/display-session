@@ -29,6 +29,7 @@ import struct
 import subprocess
 import sys
 import time
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parent / 'qmp_greeting.py'))['greeting']
 
 ROOT = Path(__file__).resolve().parents[1]
 REF = runpy.run_path(str(ROOT / 'tools/screen-ref'))
@@ -481,7 +482,7 @@ class Machine:
         self.conn.settimeout(30)
         self.conn.connect(str(self.sock))
         self.reader = self.conn.makefile('rb')
-        json.loads(self.reader.readline())
+        qmp_greeting(self.reader, self.conn)
         self.execute('qmp_capabilities')
 
     def execute(self, name, **arguments):

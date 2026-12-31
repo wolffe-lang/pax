@@ -23,6 +23,8 @@ Prints PASS/FAIL by name. Written from QEMU's gdb remote protocol and monitor, r
 boxes (the client is px77b's), and the Intel SDM vol. 3A ch. 15 (the status bits)."""
 import argparse, json, re, socket, subprocess, sys, time
 from pathlib import Path
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 p = argparse.ArgumentParser()
 for k in ('image', 'elf', 'output', 'at', 'kind', 'expect'):
@@ -63,7 +65,7 @@ for _ in range(300):
         fail('QEMU exited before its sockets')
     time.sleep(0.05)
 q = socket.socket(socket.AF_UNIX); q.connect(str(qsock)); q.settimeout(30)
-qr = q.makefile('rb'); json.loads(qr.readline())
+qr = q.makefile('rb'); qmp_greeting(qr, q)
 def qmp(n, args=None):
     q.sendall(json.dumps({'execute': n} | ({'arguments': args} if args is not None else {})).encode() + b'\n')
     while True:

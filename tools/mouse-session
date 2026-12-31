@@ -23,6 +23,8 @@ import struct
 import subprocess
 import sys
 import time
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parent / 'qmp_greeting.py'))['greeting']
 
 ROWS = ['mouse-open', 'mouse-move', 'mouse-left', 'mouse-right', 'mouse-middle',
         'mouse-wheel', 'mouse-drag', 'tablet-move', 'tablet-left', 'tablet-wheel',
@@ -261,7 +263,7 @@ def run(args):
             conn.settimeout(10)
             conn.connect(str(sock))
             reader = conn.makefile('rb')
-            json.loads(reader.readline())
+            qmp_greeting(reader, conn)
 
             def execute(name, arguments=None):
                 payload = {'execute': name}

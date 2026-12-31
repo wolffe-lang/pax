@@ -9,6 +9,8 @@ import socket
 import subprocess
 import tempfile
 import time
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 ROOT = Path(__file__).resolve().parents[2]
 SECTOR = 512
@@ -99,7 +101,7 @@ def qmp(address, cmd, args=None):
         finally:
             os.chdir(cwd)
         with server.makefile('rwb') as stream:
-            json.loads(stream.readline())
+            qmp_greeting(stream, server)
             for request in ({'execute': 'qmp_capabilities'}, {'execute': cmd, **({'arguments': args} if args else {})}):
                 stream.write(json.dumps(request).encode() + b'\n')
                 stream.flush()

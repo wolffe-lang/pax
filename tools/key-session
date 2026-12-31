@@ -32,6 +32,8 @@ import struct
 import subprocess
 import sys
 import time
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parent / 'qmp_greeting.py'))['greeting']
 
 LABELS = ['key-node', 'key-arrived', 'key-letter', 'key-all-usb', 'key-super-usb', 'key-modifiers', 'key-rollover',
           'key-held-usb', 'key-state-down', 'key-state-up', 'key-unplug', 'key-all-ps2', 'key-super-ps2',
@@ -274,7 +276,7 @@ def run(args):
             conn.settimeout(20)
             conn.connect(str(sock))
             reader = conn.makefile('rb')
-            json.loads(reader.readline())
+            qmp_greeting(reader, conn)
 
             def execute(name, arguments=None):
                 payload = {'execute': name}

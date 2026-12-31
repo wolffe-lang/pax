@@ -7,6 +7,8 @@ from pathlib import Path
 import socket
 import subprocess
 import time
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 p = argparse.ArgumentParser()
 p.add_argument('--image', required=True)
@@ -59,7 +61,7 @@ with (out / 'qemu.log').open('wb') as log:
         with socket.socket(socket.AF_UNIX) as sock:
             sock.connect(str(qmp))
             stream = sock.makefile('rb')
-            json.loads(stream.readline())
+            qmp_greeting(stream, sock)
             def command(name, arguments=None):
                 req = {'execute': name}
                 if arguments is not None: req['arguments'] = arguments

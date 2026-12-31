@@ -2,6 +2,8 @@
 """px76: no UART, no heap; inspect real QEMU pixels and halted guest RIP."""
 import argparse, json, re, socket, subprocess, time
 from pathlib import Path
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 p=argparse.ArgumentParser()
 p.add_argument('--image',required=True);p.add_argument('--elf',required=True)
 p.add_argument('--output',required=True);p.add_argument('--mode',default='3840x2160')
@@ -24,7 +26,7 @@ with (out/'runner.log').open('wb') as log:
                 conn.close();conn=None
                 if proc.poll() is not None: raise RuntimeError('QEMU exited before QMP')
                 time.sleep(.05)
-        assert conn,'QMP timeout';conn.settimeout(5);reader=conn.makefile('rb');json.loads(reader.readline())
+        assert conn,'QMP timeout';conn.settimeout(5);reader=conn.makefile('rb');qmp_greeting(reader,conn)
         def qmp(name,args=None):
             msg={'execute':name}
             if args is not None: msg['arguments']=args

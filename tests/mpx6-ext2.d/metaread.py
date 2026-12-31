@@ -61,6 +61,7 @@ import struct
 import subprocess
 import sys
 import time
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 ROOT = Path(__file__).resolve().parents[2]
 BLK = 4096
@@ -577,7 +578,7 @@ class Runner:
                 s.settimeout(5)
                 s.connect(str(sock))
                 with s.makefile("rw") as f:
-                    f.readline()
+                    qmp_greeting(f, s)
                     for cmd in ({"execute": "qmp_capabilities"},
                                 {"execute": "human-monitor-command", "arguments": {"command-line": "info registers"}}):
                         f.write(json.dumps(cmd) + "\n")
@@ -586,7 +587,7 @@ class Runner:
                             reply = json.loads(f.readline())
                             if "return" in reply or "error" in reply:
                                 break
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RuntimeError) as e:
             return f"registers unread: {e}"
         ret = reply.get("return") if isinstance(reply, dict) else None
         ip = re.search(r"\b([RE]IP)=([0-9a-f]+)", ret if isinstance(ret, str) else "")

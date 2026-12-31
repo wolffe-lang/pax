@@ -32,6 +32,8 @@ import socket
 import subprocess
 import sys
 import time
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parent / 'qmp_greeting.py'))['greeting']
 
 ROWS = ['pointer-drawn', 'pointer-scroll', 'no-mode', 'sgr-buttons', 'drag', 'wheel', 'modifiers',
         'relative', 'reset', 'unserved', 'owner-exits', 'owner-background', 'tracking-modes', 'alt-arrows', 'keys-interleaved', 'pty', 'alt-arrows-ps2']
@@ -317,7 +319,7 @@ def run(args):
             conn.settimeout(20)
             conn.connect(str(sock))
             reader = conn.makefile('rb')
-            json.loads(reader.readline())
+            qmp_greeting(reader, conn)
 
             def execute(name, arguments=None):
                 payload = {'execute': name}
@@ -774,7 +776,7 @@ def run_yew(args):
             conn.settimeout(20)
             conn.connect(str(sock))
             reader = conn.makefile('rb')
-            json.loads(reader.readline())
+            qmp_greeting(reader, conn)
 
             def execute(name, arguments=None):
                 conn.settimeout(max(.01, min(20, remaining())))

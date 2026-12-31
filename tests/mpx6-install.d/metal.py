@@ -70,6 +70,7 @@ import subprocess
 import sys
 import time
 import zlib
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 repo, inputs, work = map(Path, sys.argv[1:4])
 mode = sys.argv[4] if len(sys.argv) > 4 else 'all'
@@ -315,7 +316,7 @@ class QMP:
         self.s = socket.socket(socket.AF_UNIX)
         self.s.connect(str(path))
         self.f = self.s.makefile('rb')
-        self.f.readline()
+        qmp_greeting(self.f, self.s)
         self.i = 0
         self.call('qmp_capabilities')
 

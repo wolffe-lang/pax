@@ -9,6 +9,8 @@ import socket
 import subprocess
 import sys
 import time
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parent / 'qmp_greeting.py'))['greeting']
 
 KEYS = ['a', 'shift-a', 'shift-up', 'ctrl-left', 'a-b-c-d-e-f',
         'caps_lock', 'a', 'caps_lock', 'kp_enter', 'alt-x', 'a', None, None, None,
@@ -181,7 +183,7 @@ def run(args):
             conn.settimeout(5)
             conn.connect(str(sock))
             reader = conn.makefile('rb')
-            json.loads(reader.readline())
+            qmp_greeting(reader, conn)
 
             def execute(name, arguments=None):
                 payload = {'execute': name}

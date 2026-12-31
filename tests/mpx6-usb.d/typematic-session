@@ -7,6 +7,8 @@ import re
 import socket
 import subprocess
 import time
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 
 def judge(data, keyboard):
@@ -57,7 +59,7 @@ def run(args):
                     raise RuntimeError('QMP not started')
                 time.sleep(.02)
             conn = socket.socket(socket.AF_UNIX); conn.settimeout(5); conn.connect(str(sock))
-            reader = conn.makefile('rb'); json.loads(reader.readline())
+            reader = conn.makefile('rb'); qmp_greeting(reader, conn)
             def execute(name, arguments=None):
                 conn.sendall(json.dumps({'execute': name, **({'arguments': arguments} if arguments else {})}).encode() + b'\n')
                 while True:

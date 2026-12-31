@@ -12,6 +12,8 @@ Written from the Intel SDM vol. 3A (CR4.MCE is bit 6) and QEMU's monitor
 (`info registers`, `x`, `screendump`), run as a black box. No Linux source."""
 import argparse, json, re, socket, subprocess, sys, time
 from pathlib import Path
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 p = argparse.ArgumentParser()
 p.add_argument('--leg', required=True)
@@ -72,7 +74,7 @@ while time.monotonic() < end:
 if not conn:
     fail('no QMP')
 conn.settimeout(10)
-reader = conn.makefile('rb'); json.loads(reader.readline())
+reader = conn.makefile('rb'); qmp_greeting(reader, conn)
 def qmp(name, args=None):
     msg = {'execute': name}
     if args is not None:

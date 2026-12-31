@@ -7,6 +7,9 @@ that QEMU consumed the command. Keep the transcript for failed CI boots.
 """
 import json
 import socket
+import runpy
+from pathlib import Path
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 
 def quit_qmp(address, transcript):
@@ -55,9 +58,7 @@ def quit_qmp(address, transcript):
                     return
                 raise RuntimeError('too many QMP events before acknowledgement')
 
-            greeting = receive()
-            if greeting is None or 'QMP' not in greeting:
-                raise RuntimeError('missing QMP greeting')
+            qmp_greeting(stream, conn, record=lambda line: (log.write('RX ' + line.decode('utf-8')), log.flush()))
             command('qmp_capabilities', 'capabilities')
             acknowledge('capabilities')
             command('quit', 'quit')

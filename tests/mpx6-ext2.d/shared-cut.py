@@ -46,6 +46,8 @@ import socket
 import subprocess
 import sys
 import time
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/qmp_greeting.py'))['greeting']
 
 PAGE = 4096
 PAGES = 256
@@ -374,7 +376,7 @@ def qmp_stats(sock_path):
             m = json.loads(f.readline())
             if 'return' in m or 'error' in m:
                 return m
-    json.loads(f.readline())  # the greeting
+    qmp_greeting(f, s)
     for cmd in ('qmp_capabilities', 'query-blockstats'):
         f.write((json.dumps({'execute': cmd}) + '\n').encode())
         f.flush()

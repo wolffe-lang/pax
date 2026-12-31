@@ -74,6 +74,8 @@ import subprocess
 import sys
 import threading
 import time
+import runpy
+qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parent / 'qmp_greeting.py'))['greeting']
 
 ROWS = ['churn', 'boot-pointer', 'c1-mouse', 'c1-keyboard', 'c1-composite-mouse', 'c1-composite-keyboard',
         'c1-loop', 'c1-composite-loop', 'c2-hub-mouse', 'c2-composite-mouse', 'c2-refused-once',
@@ -607,7 +609,7 @@ def run(args):
             conn.settimeout(15)
             conn.connect(str(sock))
             reader = conn.makefile('rb')
-            json.loads(reader.readline())
+            qmp_greeting(reader, conn)
 
             def execute(name, arguments=None):
                 payload = {'execute': name}
