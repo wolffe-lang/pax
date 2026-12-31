@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **`fsck.ext2` says how much space deleted files still hold, and repairs a volume with an orphan list.** Kernels before the
+  one that waits for a full disk cache could leave deleted files on ext4 with their blocks still in use. `fsck.ext2 -fn`
+  counts them and their space in one line, and `-fy` gives it back. A volume with files on its orphan list was refused; what
+  is deleted on it is now freed, and a damaged list is emptied. A file with a name and a stray deletion time was taken for a
+  deleted one, and `-fy` freed it: it is kept now.
+
 - **A boot entry for package maintenance.** The boot menu of an installed ext3 or ext4 system has a second entry, `PAX package
   maintenance`, which opens the maintenance prompt. The system still starts by itself after the same five seconds. A new install
   has the entry, an image upgrade adds it to an older system, and `pax-boot` keeps it when the kernel changes.

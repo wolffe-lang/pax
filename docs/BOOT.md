@@ -1814,6 +1814,11 @@ staged until every pass finishes, the superblock made dirty first, and
 `clean` written only after metadata is flushed. This is not a transaction
 for an arbitrary power cut during repair; keep a copy of important images.
 
+A file that was deleted and kept its blocks (links 0, no deletion time) is a finding of its own, `Deleted inode N has
+zero dtime`; the line after pass 1 says how many there are and how much they hold, and `-fy` gives that space back. A
+volume whose orphan list is not empty is repaired too: what is deleted on it is freed, and a damaged list is emptied. A
+file on it that waits to be cut to its size is refused by name; mounting the volume once finishes it.
+
 Bounds and refusals are explicit. Every block count ext2 and ext3 can name
 (up to 2^32 - 1) is checked: ownership is one bit a block, and an inode's
 state three bytes only in the groups that hold an inode with a mode. Inode
