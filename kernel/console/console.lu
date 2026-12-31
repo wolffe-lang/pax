@@ -271,12 +271,18 @@ const C_MWITHHELD: u64 = 72 // reports withheld: the owner not in the foreground
 const C_MDROPPED: u64 = 73 // reports dropped: no room for the whole of one
 const C_MENDED: u64 = 74 // the modes ended with their owner
 const C_EATEN: u64 = 75 // the i8042 key last pressed while a process held the display, still down (its code; 0 none)
+
 // The person's side of a switch between text terminals, in the console's record alone. 96 and 97 are kernel/vterm's.
 const C_SEAT: u64 = 98 // kernel/screen's `switches` when the words below were last right
+
 const C_DROP: u64 = 99 // modifiers held since before the last switch (K_*): up for typing, still down for the next chord
+
 const C_PDROP: u64 = 100 // buttons held since before it: told to neither side
+
 const C_DOWN: u64 = 101 // the i8042 key last pressed and still down (its code; 0 none)
+
 const C_CHORDS: u64 = 102 // switch chords taken, wherever they led
+
 const C_MREC: u64 = 76 // the record being read, four words, 76 to 79
 const C_PDEV: u64 = 80 // sixteen pointers' buttons: number | buttons << 32 (number 0: free), 80 to 95
 const PDEVS: u64 = 16
@@ -1939,10 +1945,14 @@ fn finish_entry() {
     else if cp < 0x800 {
         key_in(0xc0 | (cp >> 6)); key_in(0x80 | (cp & 63))
     } else if cp < 0x10000 {
-        key_in(0xe0 | (cp >> 12)); key_in(0x80 | ((cp >> 6) & 63)); key_in(0x80 | (cp & 63))
+        key_in(0xe0 | cp >> 12)
+        key_in(0x80 | cp >> 6 & 63)
+        key_in(0x80 | cp & 63)
     } else {
-        key_in(0xf0 | (cp >> 18)); key_in(0x80 | ((cp >> 12) & 63))
-        key_in(0x80 | ((cp >> 6) & 63)); key_in(0x80 | (cp & 63))
+        key_in(0xf0 | cp >> 18)
+        key_in(0x80 | cp >> 12 & 63)
+        key_in(0x80 | cp >> 6 & 63)
+        key_in(0x80 | cp & 63)
     }
 }
 
@@ -1960,8 +1970,13 @@ fn navigation_key(k: u64, keys: u64, keypad: bool) {
         m = 1 + (if shift { 1 } else { 0 }) + (if alt { 2 } else { 0 }) + (if ctrl { 4 } else { 0 })
     }
     bump(CON, C_RX_KBD)
-    key_in(27); key_in(91)
-    if m > 1 { key_in(49); key_in(59); key_in(48 + m) }
+    key_in(27)
+    key_in(91)
+    if m > 1 {
+        key_in(49)
+        key_in(59)
+        key_in(48 + m)
+    }
     key_in(f & 0xff)
     if f > 0xff { key_in(126) }
 }
@@ -2031,7 +2046,11 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
         return
     }
     if !usb {
-        if pressed { put_sv(CON, C_DOWN, code) } else if sv(CON, C_DOWN) == code { put_sv(CON, C_DOWN, 0) }
+        if pressed {
+            put_sv(CON, C_DOWN, code)
+        } else if sv(CON, C_DOWN) == code {
+            put_sv(CON, C_DOWN, 0)
+        }
     }
     // While a process holds the display the keys are its: only the modifiers
     // are followed, so that one let go meanwhile is not down for ever after.
@@ -2127,7 +2146,9 @@ pub fn key_event(code: u64, pressed: bool, usb: bool) {
     // retain their earlier bytes (or suppression).
     if c == 9 && shift && keys & (K_LCTRL | K_RCTRL | K_LALT | K_RALT) == 0 {
         bump(CON, C_RX_KBD)
-        key_in(27); key_in(91); key_in(90)
+        key_in(27)
+        key_in(91)
+        key_in(90)
         return
     }
     if is_lower(c) {

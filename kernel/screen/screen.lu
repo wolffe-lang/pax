@@ -266,9 +266,13 @@ const S_BT0: u64 = 81 // the TSC when the outermost hold began (its cycles go to
 const S_COLON: u64 = 82 // bit i set when the CSI's parameter i followed a colon
 const S_HELD: u64 = 83 // 1 while a process holds the display: nothing here draws
 const S_KEPT: u64 = 84 // bytes written while held and busy, kept in the early buffer for `release`
+
 const S_SWITCHES: u64 = 92 // text terminals put on the screen since boot
+
 const S_HIDDEN: u64 = 93 // 1 while the words here are those of a line that is not on the screen
+
 const S_SHOWN: u64 = 94 // the line on the screen: its record's address, 0 the console
+
 const RQ_BYTES: u64 = 32
 
 const MAX_COLS: u64 = 320 // px129: 2560 pixels at scale 1 (pax#357); was 256
