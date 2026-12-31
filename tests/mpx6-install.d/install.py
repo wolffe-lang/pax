@@ -279,10 +279,10 @@ if fault:
         assert 'phase gpt' not in flat and 'Staging source' not in flat,flat[-4000:]
         print('PASS I-ext4-preview: flags checked, v3 dry run; an ext3 token cannot authorize an ext4 write',flush=True)
         sys.exit(0)
-    if fault in ['missing-boot','corrupt-boot','readonly','cancel','cancel-words','wrong-token','4kn']:
+    if fault in ['missing-boot','corrupt-boot','readonly','cancel','cancel-words','wrong-token','4kn','enospc']:
         assert sha(work/'target.img')==blank,'prewrite refusal changed target'
         # px78: a read-only disk is refused before the allow-list is read, by name.
-        expected={'missing-boot':'stopped: io','corrupt-boot':'corrupt_asset','readonly':'refused: read-only: /dev/vdb','cancel':'cancelled','cancel-words':'cancelled','wrong-token':'unconfirmed','4kn':'pax-install: refused: sector_size'}[fault]
+        expected={'missing-boot':'stopped: io','corrupt-boot':'corrupt_asset','readonly':'refused: read-only: /dev/vdb','cancel':'cancelled','cancel-words':'cancelled','wrong-token':'unconfirmed','4kn':'pax-install: refused: sector_size','enospc':'pax-install: refused before writes: the root needs '}[fault]
         assert expected in s,s[-8000:]
         if fault=='cancel-words':
             # A virtio disk shows no model (allow.lu); its serial is QEMU's serial=.
@@ -300,7 +300,7 @@ if fault:
     else:
         with (work/'target.img').open('rb') as f:f.seek(65536);raw=f.read(65536).split(b'\0',1)[0]
         records=[json.loads(x) for x in raw.splitlines()]
-        phase='root' if fault in ['enospc','invalid-manifest'] else ('gpt' if fault=='missing-tool' else fault)
+        phase='root' if fault=='invalid-manifest' else ('gpt' if fault=='missing-tool' else fault)
         assert records[-1]['phase']==phase and records[-1]['state']=='failed',records
         assert not any(x['state']=='complete' for x in records)
         if fault in ['gpt','fat','root','limine']:assert 'exit=2' in records[-1]['detail']
