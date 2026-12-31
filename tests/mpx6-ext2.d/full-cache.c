@@ -215,6 +215,16 @@ static void again(int n) {
     printf("CF free before=%lld after=%lld\n", before, blocks_free());
 }
 
+/* The kernel's own line of /proc/pax-io that begins with `what`, when there is one: why a wait was under the lock. */
+static void said(const char *what) {
+    int fd = open("/proc/pax-io", O_RDONLY);
+    ssize_t n = fd < 0 ? 0 : read(fd, a, sizeof a - 1);
+    if (fd >= 0) close(fd);
+    a[n > 0 ? n : 0] = 0;
+    char *p = strstr(a, what);
+    if (p) printf("CF said %.*s\n", (int)strcspn(p, "\n"), p);
+}
+
 struct seen { volatile int on, stop; unsigned long long longest, slow, asked, limit; };
 
 static double tsc_per_ms(void) {
@@ -290,6 +300,8 @@ static void hold(const char *op, size_t len) {
     if (fd >= 0) close(fd);
     printf("CF hold %s errno=%d took=%.1fms asked=%llu longest=%.1fms slow=%llu\n", op, e, (double)took / ms, s->asked,
            (double)s->longest / ms, s->slow);
+    said("io-late ");
+    said("io-under ");
 }
 
 static void mapped(size_t len) {
@@ -670,6 +682,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[2], "self")) self((size_t)n << 20);
         else if (!strcmp(argv[2], "sibling")) sibling(n);
         else copies(n, !strcmp(argv[2], "delete"));
+        for (int k = 3; k < 256; k++) close(k); /* a row's own files: an open one keeps the volume mounted */
         int u = umount("/mnt");
         printf("CF umount errno=%d\nCF end\n", u ? errno : 0);
     }
