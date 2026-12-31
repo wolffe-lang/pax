@@ -149,6 +149,7 @@ def listed():
     reviewed['text'] = text
     got = records(text)
     assert got and got[0]['record'] == 'review' and len(got[0]['id']) == 64, f'no review: {said(text)}'
+    reviewed['id'] = got[0]['id']
     assert got[-1] == {'v': 1, 'record': 'end', 'writes': sum(r['record'] == 'write' for r in got)}, got[-1]
     disks = {r['disk']: r for r in got if r['record'] == 'disk'}
     assert got[1]['record'] == 'disk' and got[1]['disk'] == 'vda', 'the target is not first'
@@ -166,7 +167,6 @@ def listed():
     sized = [r for r in got if r['record'] in ('disk', 'volume', 'write')]
     unit = re.compile(r'\d+\.\d (GB|TB)|less than 0\.1 GB')
     assert all(unit.fullmatch(r.get('size', '')) for r in sized), [r.get('size') for r in sized]
-    reviewed['id'] = got[0]['id']
     reviewed['writes'] = [r for r in got if r['record'] == 'write']
     return f'{len(disks)} disks, {len(volumes)} volumes, {len(reviewed["writes"])} writes; nothing written'
 
@@ -254,9 +254,9 @@ def refused(label, commands, drives, want, watched):
 
 
 def review_id():
-    # With no list there is no id: a stand-in still boots the case, so the
-    # guest itself is seen to refuse it for the wrong reason.
-    return reviewed.get('id', '0' * 64)
+    # A made-up id is refused as "changed" for any disk, which says nothing.
+    assert 'id' in reviewed, 'the review gave no id to hold an install to'
+    return reviewed['id']
 
 
 def moved():
