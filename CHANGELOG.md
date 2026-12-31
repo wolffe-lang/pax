@@ -7,6 +7,15 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An ext3 volume that Linux left with unfinished work gets its space back.** Linux lists the files that were deleted while a
+  program had them open, or were being shortened, when the power went. PAX finished that work on ext4 and ignored the list on
+  ext3, so the space stayed in use until `e2fsck` ran. It now finishes it on ext3 too, at the mount, and says how many files it
+  was. An ext3 volume whose list is damaged still mounts: PAX says why it left the list alone
+  and what repairs it, and counts it in `/proc/pax-io` (`ext2-lists left`).
+
+- **A file freed by the first mount of a staged upgrade has a deletion time.** That mount comes before the clock is read, and
+  `e2fsck` called the file it freed from such a list damaged. The file now gets the volume's last write time.
+
 - **A boot entry for package maintenance.** The boot menu of an installed ext3 or ext4 system has a second entry, `PAX package
   maintenance`, which opens the maintenance prompt. The system still starts by itself after the same five seconds. A new install
   has the entry, an image upgrade adds it to an older system, and `pax-boot` keeps it when the kernel changes.
