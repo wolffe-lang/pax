@@ -148,21 +148,31 @@ with tempfile.TemporaryDirectory(dir=work, prefix='progress-') as tmp:
                 ('witness', 'durable' if rc == 0 else 'failed')]
         if rc == 0:
             want.append(('result', 'complete'))
-        for mode in ('quiet', 'events'):
+        for mode in ('quiet', 'events', 'refused', 'pipe'):
             d = w / f'{exit_code}-{mode}'
             d.mkdir()
             disk = d / 'log.img'
             disk.write_bytes(b'g' * 65536 + bytes(65536) + b'old!' * 1024 + b'end')
             p = subprocess.run([program, '--apply-progress', disk, mock, d, exit_code, mode],
                                capture_output=True, timeout=10)
-            assert p.returncode == rc, (exit_code, mode, p.stdout, p.stderr)
             image = disk.read_bytes()
-            assert image[:65536] == b'g' * 65536 and image[131072:] == bytes(4096) + b'end', mode
-            raw = image[65536:131072].split(b'\0', 1)[0]
-            states = [(row['phase'], row['state']) for row in map(json.loads, raw.splitlines())]
-            assert states == want, (exit_code, mode, states)
+            # An unusable sink is judged whole against the quiet run below.
+            if mode in ('quiet', 'events'):
+                assert p.returncode == rc, (exit_code, mode, p.stdout, p.stderr)
+                assert image[:65536] == b'g' * 65536 and image[131072:] == bytes(4096) + b'end', mode
+                raw = image[65536:131072].split(b'\0', 1)[0]
+                states = [(row['phase'], row['state']) for row in map(json.loads, raw.splitlines())]
+                assert states == want, (exit_code, mode, states)
             before_after.append((image, p.stdout, p.stderr, p.returncode))
         assert before_after[0] == before_after[1], f'observer changed disk, output or status ({exit_code})'
+        for mode, got in zip(('refused', 'pipe'), before_after[2:]):
+            if got != before_after[0]:
+                print(f'FAIL I-apply-progress-lost: {mode} sink changed disk, output or status (exit {exit_code})',
+                      flush=True)
+                sys.exit(1)
+        assert (w / f'{exit_code}-refused/progress.jsonl').read_bytes() == b''
+        print(f'PASS I-apply-progress-lost: exit {exit_code}; a failing sink and a pipe leave the apply unchanged',
+              flush=True)
         assert not (w / f'{exit_code}-quiet/progress.jsonl').exists()
         actual = (w / f'{exit_code}-events/progress.jsonl').read_bytes()
         observed.append((rc, actual))

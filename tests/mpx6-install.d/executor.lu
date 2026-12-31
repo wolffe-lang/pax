@@ -69,15 +69,26 @@ fn root_check_witness(profile: str, path: str) -> int {
 /// observation stream is separate, so its absence cannot excuse a disk
 /// or CLI mismatch in the no-observer control.
 fn progress_witness(path: str, mock: str, work: str, status: str, observe: str) -> int {
-    if observe != "events" && observe != "quiet" { return 2 }
+    // "refused" is a sink whose writes fail; "pipe" is standard output
+    // handed over as one. Both must be lost without touching the apply.
+    let unusable = observe == "refused" || observe == "pipe"
+    if observe != "events" && observe != "quiet" && !unusable { return 2 }
     let fd = fs_open_mode(path, 3) else |_| { return 2 }
     defer fs_close(fd) else |_| {}
+    if observe == "refused" {
+        let made = fs_open_perm("{work}/progress.jsonl", 4, 384) else |_| { return 2 }
+        fs_close(made) else |_| { return 2 }
+    }
     let events = if observe == "events" {
         fs_open_perm("{work}/progress.jsonl", 4, 384) else |_| { return 2 }
+    } else if observe == "refused" {
+        fs_open_mode("{work}/progress.jsonl", 0) else |_| { return 2 }
+    } else if observe == "pipe" {
+        1
     } else {
         -1
     }
-    defer { if events >= 0 { fs_close(events) else |_| {} } }
+    defer { if events > 2 { fs_close(events) else |_| {} } }
     var progress = apply_progress(events)
     progress.steps = 2
     var used = 0
@@ -103,7 +114,7 @@ fn progress_witness(path: str, mock: str, work: str, status: str, observe: str) 
         return 1
     }
     progress_complete(mut progress)
-    if progress.lost { return 2 }
+    if progress.lost != unusable { return 2 }
     0
 }
 
