@@ -35,9 +35,29 @@ fn hole_maps(nodes: List[Node]) -> Holes ! {invalid, io} {
     out
 }
 
+/// One try, its memory given back: the node list is walked afresh each time,
+/// and a tree of 100,000 files would otherwise hold every walk at once.
+fn try_size(
+    nodes: List[Node],
+    known: Holes,
+    bytes: int,
+    inodes: int,
+    root_profile: bool,
+    extents: bool,
+    journal: int,
+    seed: str,
+    epoch: int,
+) -> Used ! {io} {
+    var out = Used { fits: false, free: 0, inodes: 0 }
+    region attempt {
+        out = try_once(nodes, known, bytes, inodes, root_profile, extents, journal, seed, epoch)?
+    }
+    out
+}
+
 /// One format of `bytes` with nothing written. A size the formatter would
 /// refuse, for whatever room, does not fit.
-fn try_size(
+fn try_once(
     nodes: List[Node],
     known: Holes,
     bytes: int,
@@ -87,6 +107,15 @@ fn try_size(
 struct Room { blocks: int, inodes: int, slack: int }
 
 fn room(bytes: int, requested: int, root_profile: bool) -> Room {
+    // A search asks thousands of sizes: each gives its layout back.
+    var out = Room { blocks: -1, inodes: 0, slack: 0 }
+    region asked {
+        out = room_once(bytes, requested, root_profile)
+    }
+    out
+}
+
+fn room_once(bytes: int, requested: int, root_profile: bool) -> Room {
     let fs = layout(-1, 0, bytes, requested, root_profile) else |_| {
         return Room { blocks: -1, inodes: 0, slack: 0 }
     }
