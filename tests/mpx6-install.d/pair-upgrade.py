@@ -6,9 +6,9 @@
     pair-upgrade.py STICK WORK --bin DIR --client FILE --rows setup-one,setup-613
     pair-upgrade.py --selftest
 
-STICK is a PAX live stick; it is copied, never written. DIR holds the pax-install (tools/mkinstall) that upgrades, and for
-`staged` the pax-upgrade too. FILE is the client the upgrading image brings: a static program that this host can run too.
-Its release is read from it, so no row names one.
+STICK is a PAX live stick; it is copied, never written. DIR holds the pax-install (tools/mkinstall) that upgrades, with the
+paxgpt, paxfat and paxext2 (tools/mkdisktools) it runs, and for `staged` the pax-upgrade too. FILE is the client the
+upgrading image brings: a static program that this host can run too. Its release is read from it, so no row names one.
 
 one     One row for each case of CASES, below: an installed disk whose packages the client itself set up, then only the two
         copies, the client's record and the manifest's rows changed. The upgrade decides about both copies as one.
@@ -221,7 +221,7 @@ def exits(said):
     codes = [int(x) for x in re.findall(r'^UPGRADE-EXIT-(\d+)$', said, re.M)]
     if len(codes) != 2:
         raise RuntimeError(f'the console has {len(codes)} exits of the two upgrades')
-    return NS(code=0 if 0 in codes else 1, again=re.search(r'^AGAIN-EXIT-0$', said, re.M) is not None and 'Nothing to change: ' in said,
+    return NS(code=0 if 0 in codes else 1, again=re.search(r'^AGAIN-EXIT-0$', said, re.M) is not None and 'No upgrade needed: ' in said,
               said=said)
 
 
@@ -632,7 +632,7 @@ class Bench:
                      'broken': b'no program\n' * 512}
         self.sha = {**{n: digest(b) for n, b in self.body.items()}, 'release': self.release}
         self.programs = {f'bin/{p.name}': p.read_bytes() for p in o.bin.iterdir()
-                         if p.name in ('pax-install', 'pax-upgrade')} if o.bin else {}
+                         if p.name in ('pax-install', 'pax-upgrade', 'paxgpt', 'paxfat', 'paxext2')} if o.bin else {}
         print(f'CLIENT the image brings {self.release} {self.sha["image"]}', flush=True)
 
     def rows(self, own=False, newer=False, over=False):
@@ -819,7 +819,7 @@ def copies(disk):
 def cut_upgrade(k, name, disk, stick):
     """The upgrade, cut when it says that its record is durable; the disk as the cut left it."""
     with Guest(k, name, disk, stick) as g:
-        g.need(r'^phase record: durable', 1200)
+        g.need(DURABLE[0][1], 1200)
     need('needs_recovery' in disk.features(), f'the cut left nothing to replay: {disk.features()}')
     return disk
 
@@ -883,7 +883,7 @@ def one(k, only=None, p='ONE'):
             after = k.upgrade(name, d, stick)
             after.__dict__.update(d.look().__dict__)
             codes = judge(c, k.sha, before, after)
-            told = '\n'.join(x for x in after.said.splitlines() if re.search(r'pxg|client|refused|EXIT|Nothing|complete', x))
+            told = '\n'.join(x for x in after.said.splitlines() if re.search(r'pxg|client|refused|EXIT|needed|complete', x))
             say(not codes, name, ' '.join(codes), told)
             if not codes and name in ('ONE-never', 'ONE-shipped', 'ONE-newer', 'ONE-damaged-newer', 'ONE-hand'):
                 attempt(name + '-start', started, d, c)
@@ -936,10 +936,10 @@ def work_of(disk):
         d.path.unlink()
 
 
-# Every step that the upgrade calls durable, in its order: (the row's name, the line).
-DURABLE = (('record', r'^phase record: durable'), ('recovery', r'^client: the recovery copy is written$'),
-           ('client', r'^client: /bin/pxg is written$'), ('root', r'^phase root: durable'),
-           ('kernel', r'^phase esp /boot/pax: durable'), ('manifest', r'^phase manifest: durable'))
+# Every step that the stick's upgrade says is on the disk, in its order: (the row's name, the line).
+DURABLE = (('record', r'^Recovery record written\.'), ('recovery', r'^client: the recovery copy is written$'),
+           ('client', r'^client: /bin/pxg is written$'), ('root', r'^Installed file changes are complete\.'),
+           ('kernel', r'^Saved EFI boot file: /boot/pax$'), ('manifest', r'^Saved the installation record\.'))
 
 
 def ext4(k):
@@ -1301,7 +1301,7 @@ def selftest():
             **{n: sha[c.shipped] for n in (CLIENT, RECOVERY)}, **({'client': named_line(c.named, sha)} if c.named else {})}))
     check('home', [received_at(h) for h in ('/', '/root', '/root/')], ['.pax-upgrade', 'root/.pax-upgrade', 'root/.pax-upgrade'])
     # A finished upgrade leaves the cursor behind the installer's last question; the script's own line end comes first.
-    end = 'Type reboot to reboot now: pax-install> \nUPGRADE-EXIT-{}\nNothing to change: X\n\nAGAIN-EXIT-0\n'
+    end = 'Type reboot to reboot now: pax-install> \nUPGRADE-EXIT-{}\nNo upgrade needed: X\n\nAGAIN-EXIT-0\n'
     for name, said, code in (('stick first', 'x\n\nUPGRADE-EXIT-1\n' + end.format(0), 0), ('refused', '\nUPGRADE-EXIT-1\n' + end.format(1), 1)):
         got = exits(said)
         check(f'exits, {name}', (got.code, got.again), (code, True))
