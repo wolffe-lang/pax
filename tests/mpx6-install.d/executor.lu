@@ -109,7 +109,7 @@ fn progress_witness(path: str, mock: str, work: str, status: str, observe: str) 
         return 1
     }
     disk_log(mut lg, fd, mut used, "result", "complete", "witness verified") else |e| {
-        progress_fail(mut progress, "{e}")
+        progress_fail(mut progress, "{e}", lg.failed)
         eprint("executor: {e}")
         return 1
     }
