@@ -1728,7 +1728,21 @@ fn feed(b: u64) {
 
 /// One byte the console wrote (kernel/serial's `put`): drawn when the
 /// screen is attached, kept for the replay before.
+///
+/// A kernel line written from inside a hidden line's byte run (a fault's
+/// report) belongs to the physical console, never to the private grid.
 pub fn put(b: u8) {
+    let other = selected()
+    if other != 0 {
+        select_line(0)
+        put_shown(b)
+        select_line(other)
+        return
+    }
+    put_shown(b)
+}
+
+fn put_shown(b: u8) {
     if sv(S_ON) == 0 || sv(S_BOOT) != 0 {
         let n = sv(S_EARLY)
         if n < EARLY {
@@ -1825,6 +1839,7 @@ pub fn batch_end() {
 pub fn release() {
     // # Safety: as `put`.
     let flags = unsafe { pax_irq_save() }
+    select_line(0) // an end from inside a hidden write draws the console
     put_sv(S_BATCH, 0)
     if sv(S_HELD) != 0 && sv(S_ON) != 0 {
         put_sv(S_BUSY, 0)
