@@ -25,7 +25,8 @@
 //!                                  from `blk_size` and reported (the
 //!                                  protocol's unit stays 512 bytes)
 //!     VIRTIO_BLK_F_SEG_MAX    (2)  how many data segments a request may
-//!                                  have (`seg_max`): this driver's are one
+//!                                  have (`seg_max`): `segments` is never more;
+//!                                  not offered, one
 //!     VIRTIO_BLK_F_GEOMETRY   (4)  px79: the cylinders, heads and sectors
 //!                                  the device gives (`geometry`), which
 //!                                  HDIO_GETGEO answers (measured: the
@@ -50,7 +51,8 @@
 //!     le32 type; le32 reserved; le64 sector
 //!
 //! (device-readable), the data (one buffer of `count` × 512 bytes inside
-//! one frame: device-writable for a read, readable for a write), and the
+//! one frame, or a list of frames, one buffer each, the last one's length
+//! what is left: device-writable for a read, readable for a write), and the
 //! status byte (device-writable: 0 OK, 1 IOERR, 2 UNSUPP). Types: IN 0,
 //! OUT 1, FLUSH 4 (no data; its sector 0, as the specification asks).
 //! px78: GET_ID 8, once at bring-up: 20 device-writable bytes, the
@@ -58,10 +60,16 @@
 //! the disk's serial (Linux shows it at `/sys/block/<disk>/serial`), the
 //! identity pax-install's allow-list names a virtio disk by. A device
 //! that answers UNSUPP (or not at all) has an empty serial.
-//! The queue (0, the only one: no MQ) is made 64 entries, its three
-//! parts in one frame; SLOTS (16) requests may be with the device at
+//! The queue (0, the only one: no MQ) is made 128 entries, the most whose
+//! three parts fit one frame, or 64 on a device that has no more; SLOTS
+//! (16) requests may be with the device at
 //! once, slot k's descriptors 3k, 3k + 1, 3k + 2 and its header and
-//! status in the header frame at 32k. A request is kernel/block's
+//! status in the header frame at 32k. The entries past the slots' are
+//! two equal runs: a request of several frames has its first frame's
+//! buffer in the slot's own and the others' in a run it holds until it is
+//! back, so LONG (two) such requests are with the device at most.
+//! kernel/block has one of its queue's there at a time, and one a
+//! processor waits for. A request is kernel/block's
 //! record (8 words): `submit` takes a free slot, writes the header and
 //! the descriptors, offers the head and notifies; `poll` takes every
 //! request the device has returned, writes its status into its record
@@ -102,7 +110,9 @@ use virtio
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
 
 const PAGE: u64 = 4096
-const QSIZE: u64 = 64
+const QSIZE: u64 = 64 // the queue's entries at the least
+const QSIZE_MOST: u64 = 128 // and at the most: more do not fit one frame (kernel/virtio's `layout`)
+const LONG: u64 = 2 // runs of descriptors for requests of several frames
 /// Requests the device may hold at once.
 pub const SLOTS: u64 = 16
 const SPIN: u64 = 400000000 // `wait`'s bound, in looks (about 10 s under TCG)
@@ -140,13 +150,14 @@ pub const REFUSED: u64 = 2
 // kernel/block's request record (8 words), which `submit` and `poll`
 // read and write: the type, the first sector, the sectors, the data's
 // physical address, the status, the state (0 free, 1 with the device,
-// 2 done).
+// 2 done), the kernel address of the frames' list (0: one frame, R_PA's).
 const R_OP: u64 = 0
 const R_SECTOR: u64 = 1
 const R_COUNT: u64 = 2
 const R_PA: u64 = 3
 const R_STATUS: u64 = 4
 const R_STATE: u64 = 5
+const R_LIST: u64 = 6
 /// A request record's states.
 pub const RS_FREE: u64 = 0
 pub const RS_QUEUED: u64 = 1
@@ -170,9 +181,13 @@ const W_FREE: u64 = 25 // free slots, a bit each
 const W_STATE: u64 = 26 // what `start` answered
 const W_BUSY: u64 = 27 // slots with the device
 const W_GEOM: u64 = 28 // px79: the geometry, cylinders << 16 | heads << 8 | sectors (0 when not offered)
+const W_QSIZE: u64 = 29 // the queue's entries
+const W_SEGS: u64 = 30 // the most frames a request may have
+const W_RUNS: u64 = 31 // the free runs, a bit each
 const W_SLOT: u64 = 32 // slot k's request record (its kernel address) at W_SLOT + k
 const W_ID: u64 = 48 // px78: GET_ID's 20 bytes, words 48-50
 const W_IDLEN: u64 = 51 // px78: their length before the first NUL
+const W_OWNER: u64 = 52 // run j's slot + 1 (0: free) at W_OWNER + j
 // Counters, from word 64 (the C_* constants).
 const W_COUNT: u64 = 64
 
@@ -446,7 +461,9 @@ fn bring_up(pml4: u64, i: u64, window: u64) -> u64 {
     }
     put_sw(W_FRAMES, 3)
     let q = base() + W_QUEUE * 8
-    if !virtio.queue_setup(q, 0, QSIZE, ring) {
+    let size = if virtio.queue_max(0) < QSIZE_MOST { QSIZE } else { QSIZE_MOST }
+    put_sw(W_QSIZE, size)
+    if !virtio.queue_setup(q, 0, size, ring) {
         return refuse("the request queue could not be laid out, used ring at", virtio.queue_word(q, virtio.Q_USED))
     }
     put_sw(W_HDR, hdr)
@@ -466,6 +483,9 @@ fn bring_up(pml4: u64, i: u64, window: u64) -> u64 {
     put_sw(W_SECTORS, cap)
     put_sw(W_BLKSIZE, if want & F_BLK_SIZE != 0 { virtio.device32(20) } else { 512 })
     put_sw(W_SEGMAX, if want & F_SEG_MAX != 0 { virtio.device32(12) } else { 0 })
+    let frames_most = run_length() + 1
+    put_sw(W_SEGS, if sw(W_SEGMAX) == 0 { 1 } else if sw(W_SEGMAX) < frames_most { sw(W_SEGMAX) } else { frames_most })
+    put_sw(W_RUNS, (1 << LONG) - 1)
     if want & F_GEOMETRY != 0 {
         // px79: le16 cylinders at 16, heads at 18, sectors at 19.
         put_sw(W_GEOM, (virtio.device16(16) << 16) | (virtio.device8(18) << 8) | virtio.device8(19))
@@ -525,8 +545,20 @@ pub fn identity_byte(k: u64, i: u64) -> u64 {
     (sw(W_ID + i / 8) >> ((i % 8) * 8)) & 0xff
 }
 
+/// How many descriptors each run past the slots' has.
+fn run_length() -> u64 {
+    (sw(W_QSIZE) - 3 * SLOTS) / LONG
+}
+
+/// The most frames a request to disk `k` may have (`submit`'s R_LIST).
+pub fn segments(k: u64) -> u64 {
+    sel(k)
+    if up() { sw(W_SEGS) } else { 1 }
+}
+
 /// Hand request record `r` (kernel/block's: R_OP, R_SECTOR, R_COUNT,
-/// R_PA filled; the data inside one frame) to the device: a free slot
+/// R_PA filled, the data inside one frame; or R_LIST, the data frame
+/// after frame, at most `segments` of them) to the device: a free slot
 /// taken (waiting for one when all are with the device), the header and
 /// the descriptors written, the head offered, the device told. The
 /// record is RS_QUEUED until `poll` sees it back. IF clear. px79: to
@@ -534,10 +566,12 @@ pub fn identity_byte(k: u64, i: u64) -> u64 {
 pub fn submit(k: u64, r: u64) {
     sel(k)
     let prev = virtio.use_words(base())
-    if sw(W_FREE) == 0 {
+    let list = if rw(r + R_OP * 8) == T_FLUSH { 0 } else { rw(r + R_LIST * 8) }
+    let bufs = if list == 0 { 1 } else { (rw(r + R_COUNT * 8) + 7) / 8 }
+    if sw(W_FREE) == 0 || (bufs > 1 && sw(W_RUNS) == 0) {
         bump(C_FULL, 1)
         var k: u64 = 0
-        while sw(W_FREE) == 0 && k < SPIN {
+        while (sw(W_FREE) == 0 || (bufs > 1 && sw(W_RUNS) == 0)) && k < SPIN {
             reap()
             sync.relax()
             k += 1
@@ -548,8 +582,8 @@ pub fn submit(k: u64, r: u64) {
     while s < SLOTS && free & (1 << s) == 0 {
         s += 1
     }
-    if s == SLOTS {
-        // Every slot still with the device after the bound: lost.
+    if s == SLOTS || (bufs > 1 && (sw(W_RUNS) == 0 || bufs > sw(W_SEGS))) {
+        // Every slot, or run, still with the device after the bound: lost.
         put_rw(r + R_STATUS * 8, S_LOST)
         put_rw(r + R_STATE * 8, RS_DONE)
         bump(C_ERR, 1)
@@ -570,7 +604,22 @@ pub fn submit(k: u64, r: u64) {
         virtio.set_desc_next(q, 3 * s, 3 * s + 2)
     } else {
         let n = rw(r + R_COUNT * 8)
-        virtio.set_desc(q, 3 * s + 1, rw(r + R_PA * 8), n * 512, virtio.DESC_NEXT | (if op == T_IN { virtio.DESC_WRITE } else { 0 }), 3 * s + 2)
+        let how = virtio.DESC_NEXT | (if op == T_IN { virtio.DESC_WRITE } else { 0 })
+        if bufs == 1 {
+            virtio.set_desc(q, 3 * s + 1, if list == 0 { rw(r + R_PA * 8) } else { rw(list) }, n * 512, how, 3 * s + 2)
+        } else {
+            let j: u64 = if sw(W_RUNS) & 1 != 0 { 0 } else { 1 }
+            put_sw(W_RUNS, sw(W_RUNS) & !(1 << j))
+            put_sw(W_OWNER + j, s + 1)
+            let run = 3 * SLOTS + j * run_length()
+            virtio.set_desc(q, 3 * s + 1, rw(list), PAGE, how, run)
+            var b: u64 = 1
+            while b < bufs {
+                let last = b + 1 == bufs
+                virtio.set_desc(q, run + b - 1, rw(list + b * 8), if last { n * 512 - b * PAGE } else { PAGE }, how, if last { 3 * s + 2 } else { run + b })
+                b += 1
+            }
+        }
         virtio.set_desc_next(q, 3 * s, 3 * s + 1)
         bump(if op == T_IN { C_SIN } else { C_SOUT }, n)
     }
@@ -603,6 +652,14 @@ fn reap() {
         put_sw(W_SLOT + s, 0)
         put_sw(W_FREE, sw(W_FREE) | (1 << s))
         put_sw(W_BUSY, sw(W_BUSY) - 1)
+        var j: u64 = 0
+        while j < LONG {
+            if sw(W_OWNER + j) == s + 1 {
+                put_sw(W_OWNER + j, 0)
+                put_sw(W_RUNS, sw(W_RUNS) | (1 << j))
+            }
+            j += 1
+        }
     }
 }
 
@@ -723,7 +780,7 @@ pub fn report(k: u64) {
     log.put(")")
     log.end()
     log.put("blk: request queue 0: ")
-    log.dec(QSIZE as int)
+    log.dec(sw(W_QSIZE) as int)
     log.put(" entries, ")
     log.dec(SLOTS as int)
     log.put(" slots; capacity ")
@@ -734,7 +791,9 @@ pub fn report(k: u64) {
     log.dec(sw(W_BLKSIZE) as int)
     log.put(", seg_max ")
     log.dec(sw(W_SEGMAX) as int)
-    log.put(", ")
+    log.put(", at most ")
+    log.dec(sw(W_SEGS) as int)
+    log.put(" a request, ")
     log.dec(sw(W_FRAMES) as int)
     log.put(" frames held")
     log.end()

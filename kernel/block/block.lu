@@ -91,8 +91,8 @@
 //! to the disk's own driver and wait for its completion. `rw_pages`
 //! (px75) is one request of up to `max_sectors` (kernel/nvme's 256, 128
 //! KiB, or its controller's MDTS) through the page list; to a virtio
-//! disk, whose requests are one frame each here, it is one request a
-//! page. The
+//! disk it is one request a page (the queue's own requests and the
+//! chains' hold up to 32 pages there too: `most_buffers`). The
 //! completion is the record's state word, written by the driver when it
 //! takes the request back from the used ring; the wait looks for it
 //! (polled: kernel/vblk says why) and a request that never comes back is
@@ -1991,6 +1991,12 @@ pub fn max_sectors(d: u64) -> u64 {
     if dw(disk, D_DRV) == DRV_NVME { nvme.max_sectors(dw(disk, D_UNIT)) } else if dw(disk, D_DRV) == DRV_AHCI { 256 } else if dw(disk, D_DRV) == DRV_USB { usb_storage.MAX_SECTORS } else { 8 }
 }
 
+/// The most 4 KiB buffers a request of the queue's or a chain's may hold on device `d`'s disk, AIO_MAX at the most.
+fn most_buffers(d: u64) -> u64 {
+    let n = if driver(d) == DRV_VIRTIO { vblk.segments(dw(disk_of(d), D_UNIT)) } else { max_sectors(d) / 8 }
+    if n > AIO_MAX { AIO_MAX } else if n == 0 { 1 } else { n }
+}
+
 /// px75: BLKROTATIONAL's answer (measured on the guest: 1 for a virtio
 /// disk, 0 for an NVMe namespace).
 pub fn rotational(d: u64) -> u64 {
@@ -2602,9 +2608,7 @@ fn launch(disk: u64) {
     let per = bsize / 512
     var most: u64 = 1
     if bsize == PAGE {
-        most = max_sectors(d) / per
-        if most > AIO_MAX { most = AIO_MAX }
-        if most == 0 { most = 1 }
+        most = most_buffers(d)
     }
     var n: u64 = 0
     var data: u64 = 0
@@ -3676,8 +3680,7 @@ fn launch_chain(disk: u64) -> bool {
     var sectors = ew(e0, E_N)
     wr(f + AIO_LIST * 8, ew(e0, E_PA))
     if (op == vblk.T_OUT || op == vblk.T_IN) && sectors == 8 && !(op == vblk.T_OUT && (split_entry(e0) || head < rd(f + CH_TWICE * 8))) {
-        var most = max_sectors(d) / 8
-        if most > AIO_MAX { most = AIO_MAX }
+        let most = most_buffers(d)
         while n < most && head + n < rd(f + CH_TAIL * 8) {
             let e = ch_entry(f, head + n)
             if ew(e, E_OP) != op || ew(e, E_DEV) != d || ew(e, E_N) != 8 || ew(e, E_SECTOR) != ew(e0, E_SECTOR) + n * 8 ||
