@@ -164,6 +164,13 @@ case $rows in pr|all) ;; *) die "--rows takes pr or all" ;; esac
 need readelf python3
 
 D=$PAX_ROOT/tests/mpx6-nodes.d
+
+# The names and numbers of disks past the 26th letter and the 16th `sd` disk, which no guest here has: the kernel's own
+# functions on made-up records, by the pinned reference interpreter ($PAX_LUPIN, else tools/fetch-lupin's); seconds.
+if [ -z "$only" ]; then
+    lupin=${PAX_LUPIN:-$("$PAX_ROOT/tools/fetch-lupin")} || die "tools/fetch-lupin"
+    python3 -I -B "$D/names.py" "$lupin" || { say "mpx6-nodes: FAIL names.py"; exit 1; }
+fi
 REC=$D/linux
 BORE="ls mkdir"
 EPOCH=1700000000
