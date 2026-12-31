@@ -218,6 +218,7 @@ const HOWNER: u64 = 412
 // A keyboard's number in kernel/keys (0: none).
 const KEYBOARD: u64 = 424
 const ASKDONE: u64 = 413
+const TAKEN: u64 = 425 // kernel/console's `taken` when REPEAT was pressed
 const ASKCODE: u64 = 414
 const ASKRES: u64 = 415
 const ASKAT: u64 = 416
@@ -372,8 +373,12 @@ fn report(d: u64, value: u64) {
             var j: u64 = 0
             while j < i { if usb_keys.key_at(value, j) == usage { earlier = true }; j += 1 }
             if !earlier {
+                let taken = console.taken()
                 key(d, usage, true)
-                if usb_keys.repeats(usage) && !away {
+                if taken != console.taken() {
+                    put(d, REPEAT, 0) // it switched text terminals
+                } else if usb_keys.repeats(usage) && !away {
+                    put(d, TAKEN, taken)
                     put(d, REPEAT, usage)
                     // A brief press acts once: the usual PS/2 initial
                     // delay, retaining the measured 33 ms repeat period.
@@ -602,6 +607,7 @@ pub fn tick() {
             while slot <= get(c, NSLOT) {
                 let d = device(c, slot)
                 if d != 0 && get(d, ACTIVE) != 0 && get(d, KIND) == 1 {
+                    if get(d, TAKEN) != console.taken() { put(d, REPEAT, 0) }
                     let usage = get(d, REPEAT)
                     let now = timer.ticks() * 10
                     if usage != 0 && now >= get(d, DEADLINE) {
