@@ -6,6 +6,7 @@ the counts are read from the superblock of each real image.
 """
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -71,6 +72,14 @@ def make(source, options, size, image):
         f.seek(1024)
         sb = f.read(20)
     inodes, blocks, _, free_blocks, free_inodes = struct.unpack('<5I', sb)
+    # Where e2fsprogs is at hand, the image is also a clean file system, and
+    # e2fsck counts the same blocks and inodes as the superblock.
+    if os.environ.get('PAX_E2FSCK'):
+        checked = subprocess.run(['e2fsck', '-fn', str(image)], capture_output=True, timeout=600)
+        assert checked.returncode == 0, ('e2fsck', checked.returncode, checked.stdout[-400:])
+        counted = re.search(rb'(\d+)/(\d+) files .*?(\d+)/(\d+) blocks', checked.stdout)
+        assert counted and [int(n) for n in counted.groups()] == [
+            inodes - free_inodes, inodes, blocks - free_blocks, blocks], ('e2fsck counts', checked.stdout[-400:])
     return {'used_bytes': (blocks - free_blocks) * 4096, 'free_bytes': free_blocks * 4096,
             'inodes': inodes, 'used_inodes': inodes - free_inodes}
 
