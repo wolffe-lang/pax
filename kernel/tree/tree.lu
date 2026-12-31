@@ -3193,16 +3193,39 @@ pub fn shared_write(i: u64, pg: u64) {
 /// ones after it stay marked, for the next sync or turn, and the caller's
 /// answer says so. 0 for a volume that takes no writes: its sync says that.
 pub fn writeback(i: u64) -> u64 {
+    writeback_from(i, false)
+}
+
+/// What a page written back leaves free at a sync's start: its own buffers, and the margin of any write there.
+const WB_ROOM: u64 = P1_MARGIN + 3
+
+/// `writeback`; at a sync's start (`place`, kernel/block's P1) from the page the call has come to (SY_N). When the
+/// cache is full of data on its way to a disk the page is kept there and AGAIN answered: the call waits off the kernel
+/// lock and goes on from it, so a file larger than the cache does not hold the lock for as long as its disk takes.
+fn writeback_from(i: u64, place: bool) -> u64 {
+    let r = writeback_pages(i, place)
+    if place && r != block.AGAIN {
+        block.put_p1_word(SY_N, 0)
+    }
+    r
+}
+
+fn writeback_pages(i: u64, place: bool) -> u64 {
     // pax#923: nor to a volume whose disk refuses its writes (or lost some): its pages stay in memory, msync and
     // fsync answer -EIO, and the cache is not filled again each turn with copies that cannot land
     if side(i) & SD_SHARED == 0 || !on_volume(i) || volume.read_only(vol(i)) != 0 || volume.refusing(vol(i)) {
         return 0
     }
     let sz = bytes(i)
-    var pg: u64 = 0
+    let from = if place { block.p1_word(SY_N) } else { 0 }
+    var pg = from
     while pg * PAGE < sz && pg < PTRS * PTRS {
         let at = leaf_at(i, pg)
         if at != 0 && rd(at) & SHARED_DIRTY != 0 {
+            if place && !block.room(WB_ROOM) && block.make_room(WB_ROOM + P1_BATCH) {
+                block.put_p1_word(SY_N, pg)
+                return block.again(block.disk_of(volume.dev_of(vol(i))))
+            }
             let pa = rd(at) & FRAME_MASK
             let end = if sz - pg * PAGE < PAGE { sz - pg * PAGE } else { PAGE }
             var o: u64 = 0
@@ -3223,7 +3246,9 @@ pub fn writeback(i: u64) -> u64 {
         }
         pg += 1
     }
-    if !mapped_writer(i) { put_side(i, side(i) & !SD_SHARED) }
+    // Only a pass over every page, in one hold of the lock, says that none is marked: one that goes on from `from` after a
+    // wait has not seen the pages before it, which a writer gone since may have changed again.
+    if from == 0 && !mapped_writer(i) { put_side(i, side(i) & !SD_SHARED) }
     0
 }
 
@@ -4259,6 +4284,43 @@ fn lost_vol(v: u64) {
     }
 }
 
+/// Every marked file of every mounted volume written back at a sync's start, from the mount and the file the call has
+/// come to (SY_TK): AGAIN while it waits (`writeback_from`), else 0, the first error noted (`sy_err`).
+fn writeback_mounts() -> u64 {
+    var m = block.p1_word(SY_TK) >> 32
+    var i = block.p1_word(SY_TK) & 0xffffffff
+    while m < MOUNTS {
+        let v = mounted(m)
+        while v != NONE && i < st_now(S_NEXT) {
+            let s = side(i)
+            if s & SD_SHARED != 0 && (s >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 {
+                let w = writeback_from(i, true)
+                if w == block.AGAIN {
+                    block.put_p1_word(SY_TK, m << 32 | i)
+                    return w
+                }
+                sy_err(w)
+            }
+            block.put_p1_word(SY_N, 0) // the page was this file's: another sync may have finished it during the wait
+            i += 1
+        }
+        block.put_p1_word(SY_N, 0) // or its volume went
+        i = 0
+        m += 1
+    }
+    block.put_p1_word(SY_TK, 0)
+    0
+}
+
+/// How far a sync at its start has come with the pages written through mappings (one more for each it has passed), 0
+/// once it is past them: its waits are counted anew from each (kernel/user's `serve`, the flusher's turn).
+pub fn sync_place() -> u64 {
+    if sy_at() != 0 {
+        return 0
+    }
+    (block.p1_word(SY_TK) << 24) + block.p1_word(SY_N)
+}
+
 /// Every marked file of volume `v` written back: 0 or the first error (the others are written all the same).
 fn writeback_vol(v: u64) -> u64 {
     var err: u64 = 0
@@ -4298,19 +4360,43 @@ pub fn sync_all() -> u64 {
     err
 }
 
+/// Whether this call's sync may wait for its disk off the kernel lock and run again (kernel/block's P1).
+pub fn sync_waits_apart() -> bool {
+    block.p1()
+}
+
+/// This call's syncs wait where they are, under the lock.
+pub fn sync_wait_here() {
+    block.p1_off()
+}
+
 /// px63: `fsync(2)` and `syncfs(2)` of inode `i`: its volume's dirty
 /// blocks written (the file's shared pages first) and the disk flushed;
 /// 0 for the memory (nothing to write), -EIO, or -ENOSPC when a page written
-/// through a shared mapping has no room on the disk.
+/// through a shared mapping has no room on the disk. A call that waited and
+/// finds another file on its descriptor, or at its address, answers for the
+/// one it began with (`sync_other`).
 pub fn sync_of(i: u64) -> u64 {
+    if sync_elsewhere(i) {
+        return sync_other()
+    }
     if !on_volume(i) {
         return 0
     }
     if block.p1() {
         // pax#849: at the call's start (fsync, fdatasync, syncfs): its runs waited for off the lock, the shared
         // pages written at the first
-        if block.p1_word(SY_AT) == 0 {
-            sy_err(writeback(i))
+        if sy_at() == 0 {
+            if block.p1_word(SY_AT) == 0 {
+                block.put_p1_word(SY_AT, (i + 1) << 32)
+                block.put_p1_word(SY_TK, 0)
+                block.put_p1_word(SY_N, 0)
+            }
+            let w = writeback_from(i, true)
+            if w == block.AGAIN {
+                return w
+            }
+            sy_err(w)
         }
         return sync_p1(vol(i))
     }
@@ -4321,7 +4407,9 @@ pub fn sync_of(i: u64) -> u64 {
 
 // pax#849: a P1 sync's own words (kernel/block's `p1_word`), kept across the call's runs: the next mount slot + 1,
 // the ticket it waits for (with SY_BUSY: a commit in flight, waited out before its own begins), the first error, and
-// how many runs the volume at hand has had.
+// how many runs the volume at hand has had. While the slot (`sy_at`) is 0 the pages written through mappings go first,
+// and SY_N says how far, for `writeback_mounts` with SY_TK (the mount above bit 32, the file below). Above bit 32 SY_AT
+// holds the inode `sync_of` began with + 1, 0 for a sync of every volume.
 const SY_AT: u64 = 0
 const SY_TK: u64 = 1
 const SY_ERR: u64 = 2
@@ -4337,17 +4425,10 @@ const SY_BUSY: u64 = 0x8000000000000000
 /// once more (`sync_finish`). The same writes, in the same order, as
 /// `volume.sync`. 0 or the first -EIO.
 fn sync_p1(only: u64) -> u64 {
-    var at = block.p1_word(SY_AT)
+    var at = sy_at()
     if at == 0 {
-        if only == NONE {
-            var w: u64 = 0
-            while w < MOUNTS {
-                let v = mounted(w)
-                if v != NONE {
-                    sy_err(writeback_vol(v))
-                }
-                w += 1
-            }
+        if only == NONE && writeback_mounts() == block.AGAIN {
+            return block.AGAIN
         }
         at = 1
     }
@@ -4366,7 +4447,7 @@ fn sync_p1(only: u64) -> u64 {
             let t = tk & !SY_BUSY
             let w = block.wait_ticket(dev, t)
             if w != 0 {
-                block.put_p1_word(SY_AT, m + 1)
+                put_sy_at(m + 1)
                 return w
             }
             block.put_p1_word(SY_TK, 0)
@@ -4392,11 +4473,36 @@ fn sync_p1(only: u64) -> u64 {
             block.put_p1_word(SY_N, 0)
         }
     }
-    block.put_p1_word(SY_AT, MOUNTS + 1)
+    put_sy_at(MOUNTS + 1)
     block.p1_word(SY_ERR)
 }
 
 /// pax#849: a P1 sync's first error kept (`sync_p1`'s answer).
+fn sy_at() -> u64 {
+    block.p1_word(SY_AT) & 0xffffffff
+}
+
+fn put_sy_at(at: u64) {
+    block.put_p1_word(SY_AT, (block.p1_word(SY_AT) >> 32) << 32 | at)
+}
+
+/// Whether this call's sync began with another file than inode `i` (NONE: than what is no file): a sibling thread put
+/// another one on the descriptor, or at the address, while the call waited.
+pub fn sync_elsewhere(i: u64) -> bool {
+    let began = block.p1_word(SY_AT) >> 32
+    began != 0 && began - 1 != i
+}
+
+/// The answer of such a call. The file it began with may have no name left here, so nothing is taken for done: every
+/// volume is synced, waited for under the lock.
+pub fn sync_other() -> u64 {
+    let e = block.p1_word(SY_ERR)
+    block.p1_off()
+    block.put_p1_word(SY_AT, 0)
+    let r = sync_all()
+    if e != 0 { e } else { r }
+}
+
 fn sy_err(e: u64) {
     if e != 0 && block.p1_word(SY_ERR) == 0 {
         block.put_p1_word(SY_ERR, e)

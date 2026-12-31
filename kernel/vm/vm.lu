@@ -2191,8 +2191,23 @@ pub fn msync(a: u64, pml4: u64, addr: u64, len: u64, flags: u64) -> u64 {
         // px63: a shared mapping of a volume's file: its pages written to
         // the disk and the disk flushed (kernel/tree's `sync_of`; for the
         // memory's files there is nothing to write).
+        // At the call's start (kernel/block's P1) one file's sync waits off the kernel lock and the call runs again; a
+        // range over more than one file has no place to keep between them, and waits as before.
         var p = addr
         var last = tree.NONE
+        while tree.sync_waits_apart() && p < end {
+            let r = map_at(a, p)
+            if r != MAPS && mw(a, r, M_FL) & M_SHARED != 0 {
+                let ino = mw(a, r, M_INO)
+                if last != tree.NONE && ino != last {
+                    tree.sync_wait_here()
+                }
+                last = ino
+            }
+            p += PAGE
+        }
+        p = addr
+        last = tree.NONE
         while p < end {
             let r = map_at(a, p)
             if r != MAPS && mw(a, r, M_FL) & M_SHARED != 0 {
@@ -2206,6 +2221,9 @@ pub fn msync(a: u64, pml4: u64, addr: u64, len: u64, flags: u64) -> u64 {
                 }
             }
             p += PAGE
+        }
+        if last == tree.NONE && tree.sync_elsewhere(tree.NONE) {
+            return tree.sync_other() // the file's mapping went while the call waited
         }
     }
     0
