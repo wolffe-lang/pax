@@ -4209,9 +4209,26 @@ pub fn unmount(m: u64) -> u64 {
     e
 }
 
+/// Whether a file or directory of mount `m`'s volume, read-write, has lost its last name and is still held (open, mapped,
+/// worked in): its space is given back at its last close, which a volume read-only by then could not do.
+pub fn nameless(m: u64) -> bool {
+    let v = mw(m, M_VOL)
+    if v == NONE || volume.read_only(v) != 0 {
+        return false
+    }
+    var i: u64 = 0
+    while i < st_now(S_NEXT) {
+        if (side(i) >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 && ig(i, I_NLINK) == 0 && ig(i, I_REFS) != 0 {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
 /// px67: `mount(2)`'s MS_REMOUNT of mount `m`'s volume, read-only when
 /// `ro` (kernel/files refuses it -EBUSY first while a file of it is open
-/// for writing, as Linux does): every shared page written, then
+/// for writing, or held without a name (`nameless`), as Linux does): every shared page written, then
 /// kernel/ext2's `remount`. 0 or -errno; -EINVAL for the memory's.
 pub fn remount(m: u64, ro: bool) -> u64 {
     if !in_use(m) {
