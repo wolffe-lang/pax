@@ -19,3 +19,13 @@ log = (start + b'user: exec pid 1 cr3 0x01 entry 0x02 rsp 0x03 argc 1 envc 3, 2 
 if not project or project(log) != start + keep + end:
     sys.exit('FAIL vt.replay owned diagnostics are not separate from tty output')
 print('PASS vt.replay only session diagnostics omitted; boot, tty and shutdown bytes intact')
+
+# The test kernel's clock calibration can finish before the first session,
+# during it (even in the middle of a tty line), or after its leader exits.
+calibration = (b'testwords: the TSC runs at 2693573668 Hz against kernel/clock over '
+               b'1000 ms (a test kernel): the known hold is timed at it\r\n')
+partial = b'testwords: the TSC runs at an unexpected rate\r\n'
+wire = calibration + log.replace(b'abcuser:', b'abc' + calibration + partial + b'user:') + calibration
+if project(wire) != calibration + start + keep.replace(b'abc', b'abc' + partial) + end + calibration:
+    sys.exit('FAIL vt.calibration only the owned clock report must be absent from the picture')
+print('PASS vt.calibration boot, session, shutdown and similar terminal bytes')
