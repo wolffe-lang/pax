@@ -7,15 +7,15 @@ gettimeofday (96) before the kernel lock. Six clauses, read from the source:
       gettimeofday each call it, kernel/fastcall calls `user.clock_ns` and names no `timer.`, `U_EPOCH` or
       `pax_syscall_state` itself, and outside kernel/user's clock_ns, wall_ns and the two deadlines (sleep_until's, and
       serve's for a futex wait on the wall clock) nothing calls now_ns or wall_ns.
-  (c) the value's two words: the functions clock_ns reaches in kernel/user call no other module's function but
-      timer.ticks and read no syscall-state word but U_EPOCH; the only writes of U_EPOCH in kernel/ (a
+  (c) the value's sources: the functions clock_ns reaches in kernel/user call no other module's function but
+      the timer and scheduler clocks and read no syscall-state word but U_EPOCH; the only writes of U_EPOCH in kernel/ (a
       `put_state(U_EPOCH` or a store at pax_syscall_state + 48) are in user.start, before the first program.
   (d) the tick word: in kernel/ only timer's set_count stores pax_tick_count, and only timer.start and timer.tick
       call set_count.
   (e) the answer stores only after its commit: nothing kernel/fastcall's `compute` reaches, in any module, stores
       (write_volatile, an atomic store, exchange, add or compare-and-swap, a copy, zero or fill routine of boot/,
       percpu.put, put_state, set_entry) or counts (fastcall's `count`), but for percpu.fence, the wake answer's full
-      fence, and fastcall's `read_copy`, a read's bytes to its caller's buffer: called by `read` alone, once, to
+      fence, the ordered floor CAS, the scheduler floor CAS and fastcall's `read_copy`, a read's bytes to its caller's buffer: called by `read` alone, once, to
       addresses `target` alone gave. The walk ends at panic.fail, which does not return.
   (f) one length of a tick (pax#1193): kernel/timer's PERIOD_NS, the period its count follows kernel/clock in. A
       constant elsewhere in kernel/ that says a tick's length (NS_PER_TICK, or any that a tick count is multiplied by)
@@ -39,7 +39,8 @@ NUMS = {'SYS_CLOCK_GETTIME': 228, 'SYS_TIME': 201, 'SYS_GETTIMEOFDAY': 96}
 
 
 def body(fns, key):
-    return '\n'.join(c for _n, c in fns[key][2][1:]) if key in fns else ''
+    text = head_and_body(fns, key)
+    return text.partition('{')[2]
 
 
 def head_and_body(fns, key):
@@ -109,7 +110,7 @@ def clause_c(root, fns):
         for k in sorted(reach(fns, ('user', 'clock_ns'), {'user'})):
             b = body(fns, k)
             for m in CALL.finditer(b):
-                if m[1] and m[1] != 'user' and (m[1], m[2]) != ('timer', 'ticks'):
+                if m[1] and m[1] != 'user' and (m[1], m[2]) not in {('timer', 'ticks'), ('timer', 'try_mono'), ('sched', 'thread_ns'), ('sched', 'process_ns')}:
                     why.append(f'(c) user.{k[1]} (reached from clock_ns) calls {m[1]}.{m[2]}')
             for m in re.finditer(r'(?<![\w.])state\((\w+)\)', b):
                 if m[1] != 'U_EPOCH':
@@ -163,6 +164,12 @@ def clause_e(fns):
         if k == copy:
             continue
         b = body(fns, k).replace('percpu.fence()', '')
+        if k == ('timer', 'work_ns'):
+            b = b.replace('pax_work_floor.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst)', '', 1)
+        if k == ('timer', 'raise_floor'):
+            b = b.replace('pax_clock_floor.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst)', '', 1)
+        if k[0] == 'clock' or 'pax_inl(' in b or 'pax_inb(' in b or 'pax_outb(' in b:
+            why.append(f'(e) {k[0]}.{k[1]} reaches a device in the fast answer')
         m = STORE.search(b) or (re.search(r'(?<![\w.])count\(', b) if k[0] == 'fastcall' else None)
         if m:
             why.append(f'(e) {k[0]}.{k[1]}, reached from fastcall.compute, stores before the commit ({m[0].strip(".(")})')
@@ -179,7 +186,7 @@ def clause_f(root):
     if period is None:
         return ['(f) no PERIOD_NS in kernel/timer']
     for p in sorted(pathlib.Path(root, 'kernel').glob('*/*.lu')):
-        mod, text = p.stem, p.read_text(errors='replace')
+        mod, text = p.parent.name, p.read_text(errors='replace')
         code = re.sub(r'//.*', '', text)
         have = dict(CONST.findall(code))
         names = {n for n in have if n in ('NS_PER_TICK', 'MONO_NS')}
@@ -207,9 +214,9 @@ def rows(root):
         print('FAIL CLOCK-FAST-STATIC: ' + '; '.join(why))
         return 1
     print('PASS CLOCK-FAST-STATIC: (a) kernel/fastcall answers clock_gettime, time and gettimeofday; (b) both paths take '
-          'the value from user.clock_ns; (c) it reads the tick count and U_EPOCH alone, and U_EPOCH is written by '
-          'user.start alone; (d) the tick count is stored by timer\'s tick and start alone; (e) nothing the compute '
-          'reaches stores before the commit; (f) a tick has one length, timer.PERIOD_NS')
+          'the value from user.clock_ns; (c) it reads the common time sources and U_EPOCH, and U_EPOCH is written by '
+          'user.start alone; (d) the tick count is stored by timer\'s tick and start alone; (e) only the read copy, scheduler and monotonic floors '
+          'may store before the commit; (f) a tick has one length, timer.PERIOD_NS')
     return 0
 
 
@@ -421,6 +428,9 @@ def selftest():
         ('a count before the commit', {F: ('        percpu.fence()\n', '        percpu.fence()\n        count(8)\n')},
          ['(e) fastcall.compute, reached from fastcall.compute, stores before the commit',
           '(e) fastcall.count, reached from fastcall.compute, stores before the commit']),
+        ('only the exact ordered maximum is allowed', {
+            T: ('pub fn ticks() -> u64 {', 'fn raise_floor() { other.atomic_cas(seen, value, Order.seq_cst, Order.seq_cst) }\npub fn ticks() -> u64 {\n    raise_floor()')},
+         ['(e) timer.raise_floor, reached from fastcall.compute, stores before the commit']),
         ('the walk writes an entry', {P: ('    entry(pml4, 0)', '    set_entry(pml4, 0, 1)\n    entry(pml4, 0)')},
          ['(e) paging.user_leaf, reached from fastcall.compute, stores before the commit',
           '(e) paging.set_entry, reached from fastcall.compute, stores before the commit']),

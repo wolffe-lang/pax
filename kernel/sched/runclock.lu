@@ -1,0 +1,83 @@
+// CPU clocks. The thread's counter is local while it runs. The group's
+// counter is the integral of the number of scheduled siblings. Maintain
+// it at the scheduler's existing charge boundaries, in nanoseconds, so we
+// never subtract one processor's TSC from another's. A fast return is
+// inside an open interval and needs no additional group publication.
+use percpu
+use timer
+
+fn run_get(a: u64, i: u64) -> u64 {
+    // # Safety: four aligned words of the caller's process area. As for
+    // a descriptor, exec_alone waits out readers before moving the area.
+    unsafe { ((a + i * 8) as *u64).atomic_load(Order.acquire) }
+}
+
+fn run_put(a: u64, i: u64, v: u64) {
+    // # Safety: as run_get. All group transitions hold the kernel lock.
+    unsafe { ((a + i * 8) as *u64).atomic_store(v, Order.release) }
+}
+
+fn reset_run(a: u64) {
+    run_put(a, A_RUN_SEQ, 0)
+    run_put(a, A_RUN_CLOSED, 0)
+    run_put(a, A_RUN_AT, 0)
+    run_put(a, A_RUN_COUNT, 0)
+}
+
+fn group_total(closed: u64, active: u64, at: u64, now: u64) -> u64 {
+    if active == 0 || now <= at { return closed }
+    if now - at > (NEVER - 1 - closed) / active { return NEVER - 1 }
+    closed + (now - at) * active
+}
+
+/// Begin the change before taking time. Otherwise a reader could charge
+/// the old count past the instant that the writer stopped charging it.
+fn run_change(a: u64, entering: bool) {
+    let q = run_get(a, A_RUN_SEQ)
+    run_put(a, A_RUN_SEQ, q + 1)
+    let now = timer.work_ns()
+    let active = run_get(a, A_RUN_COUNT)
+    let closed = group_total(run_get(a, A_RUN_CLOSED), active, run_get(a, A_RUN_AT), now)
+    run_put(a, A_RUN_CLOSED, closed)
+    run_put(a, A_RUN_AT, now)
+    run_put(a, A_RUN_COUNT, if entering { active + 1 } else { active - 1 })
+    run_put(a, A_RUN_SEQ, q + 2)
+}
+
+fn charge_paused(r: u64) -> bool {
+    percpu.get(r, percpu.ACCT_FROM) == NEVER
+}
+
+fn switch_run(from: u64, to: u64) {
+    if from == to { return }
+    let was = running_area(from)
+    let next = running_area(to)
+    if was == next { return }
+    if was != 0 { run_change(was, false) }
+    if next != 0 { run_change(next, true) }
+}
+
+/// CLOCK_PROCESS_CPUTIME_ID, one try. No remote task, charge or slot is
+/// chased: membership is the scheduler's own, and fork clears the sum.
+pub fn process_ns() -> u64 {
+    let a = proc_area(cur())
+    let q = run_get(a, A_RUN_SEQ)
+    if q & 1 != 0 { return timer.RETRY }
+    let closed = run_get(a, A_RUN_CLOSED)
+    let active = run_get(a, A_RUN_COUNT)
+    let at = run_get(a, A_RUN_AT)
+    let now = timer.work_ns()
+    if now == timer.RETRY || run_get(a, A_RUN_SEQ) != q { return timer.RETRY }
+    group_total(closed, active, at, now)
+}
+
+/// The locked retry: no switch may change the group during the reading.
+pub fn process_ns_held() -> u64 {
+    let a = proc_area(cur())
+    group_total(
+        run_get(a, A_RUN_CLOSED),
+        run_get(a, A_RUN_COUNT),
+        run_get(a, A_RUN_AT),
+        timer.work_ns(),
+    )
+}

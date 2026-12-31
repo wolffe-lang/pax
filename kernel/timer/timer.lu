@@ -34,6 +34,9 @@
 //! - one line names the clock and the rate: `timer: LAPIC calibrated by
 //!   HPET|PM|PIT divide16 <rate> Hz, tick 100 Hz vector 32; PIT IRQ
 //!   masked`.
+//! **Readings between interrupts.** fine.lu publishes each extended sample
+//! and interpolates on a checked TSC. The interrupt count is independent
+//! of the elapsed whole periods. Only deadlines still use whole periods.
 //! **A relative wait's tick from the TSC.** `after_ns` puts a relative
 //! deadline inside the current tick (pax#852) from the nanoseconds since
 //! CPU 0's last tick. Read from the clock that is an HPET read, three
@@ -199,17 +202,25 @@ pub fn start() {
     clock.start()
     if !clock.started() { panic.fail("timer: no clock advances, so the LAPIC tick cannot be calibrated", 0) }
     // # Safety: written here, at the boot, before any timed wait reads it.
-    unsafe { tsc_steady = invariant_tsc() }
+    unsafe { tsc_steady = qualifies() }
     // Intel SDM vol.3A §11.5.4: masked one-shot, divide by 16 (DCR=3).
     apic.write(0x320, (0x10000 | MASTER_BASE) as u32)
     apic.write(0x3e0, 3)
     apic.write(0x380, 0xffffffff)
+    let n0 = clock.now_ns()
+    let c0 = stamp()
     let rate = calibrate()
+    let n1 = clock.now_ns()
+    let c1 = stamp()
+    set_charge_rate(n0, n1, c0, c1)
     if rate < 100 || rate / 100 > 0xffffffff { panic.fail("timer: LAPIC calibration rate", rate) }
     unsafe { measured_hz = rate; lapic_started = true }
     apic.write(0x320, (0x20000 | MASTER_BASE) as u32)
     apic.write(0x380, (rate / 100) as u32)
-    unsafe { armed_ns = clock.now_ns() }
+    let before = stamp()
+    let now = clock.now_ns()
+    unsafe { armed_ns = now }
+    publish(0, before, stamp(), TICK_ONLY)
     report()
 }
 
@@ -437,28 +448,17 @@ pub fn stop() {
     if unsafe { lapic_started } { apic.write(0x320, (0x10000 | MASTER_BASE) as u32) }
 }
 
-/// Vector 32: count the tick and acknowledge it (non-specific EOI).
-/// px131: with `follow_clock`, the count is the larger of itself plus one
-/// and the ticks kernel/clock says are due since the tick was armed, so a
-/// stretch with interrupts off longer than a tick (whose further ticks the
-/// APIC drops) costs every deadline counted in ticks its timeliness only,
-/// never its correctness: CLOCK_MONOTONIC and CLOCK_REALTIME, sleeps, poll's,
-/// epoll's, a receive's and a futex's timeouts, TCP's, ARP's and DHCP's
-/// timers all read `ticks`. The interrupts themselves are counted apart
-/// (`delivered`).
+/// CPU 0 alone extends time. A fast interrupt must not run the tick
+/// clock ahead of its source. Test kernels count interrupts as before.
 pub fn tick() {
     set_delivered(delivered_word() + 1)
-    // # Safety: boot/fpu.S's RDTSC; read before the clock, so `after_ns`'s count from it errs long, never short.
-    let tsc = unsafe { pax_rdtsc() }
-    let now = clock.now_ns() // sample wrapping counters at every tick
-    var next = count() + 1 // #598
-    let armed = unsafe { armed_ns }
-    if unsafe { follow && lapic_started } && now > armed {
-        let due = (now - armed) / PERIOD_NS
-        if due > next {
-            next = due
-        }
-    }
+    let tsc = stamp()
+    let now = clock.now_ns()
+    let after = stamp()
+    let reference = now - unsafe { armed_ns }
+    let due = reference / PERIOD_NS
+    let next = if unsafe { follow && lapic_started } { due } else { count() + 1 }
+    publish(reference, tsc, after, load_sample(MODE))
     set_count(next)
     // # Safety: CPU 0's tick, under the kernel lock, its one writer; `after_ns` reads it under the lock.
     unsafe {
@@ -497,6 +497,7 @@ fn tsc_into(base: u64, words: u64) -> (bool, u64) {
     // # Safety: `tsc_mult` and `tsc_steady` are written once (`set_tsc_rate`, `start`), read under the kernel lock.
     let (m, steady) = unsafe { (tsc_mult, tsc_steady) }
     if m == 0 ||
+        (load_sample(SCALE) == 0 && words & testwords.TSC_STEADY == 0) ||
         base == 0 ||
         words & testwords.TSC_FALLBACK != 0 ||
         !(steady || words & testwords.TSC_STEADY != 0) {
@@ -529,9 +530,7 @@ pub fn follow_clock() {
 /// handled the current tick (`tick`'s reading), puts it where it falls inside
 /// that tick, so no extra tick is wanted to keep a wait from ending early
 /// (kernel/user's sleep_until and every timed wait added one, so a 1 ms sleep
-/// crossed two tick boundaries, 10 to 20 ms). Counted in PERIOD_NS, a deadline
-/// is never short against CLOCK_MONOTONIC either, whose step is the same
-/// length. Before CPU 0's first tick
+/// crossed two tick boundaries, 10 to 20 ms). Before CPU 0's first tick
 /// nothing is known of the phase: one tick more, as before. Called under the
 /// kernel lock, which CPU 0's `tick` holds when it writes the reading. The
 /// nanoseconds into the tick come from the TSC where it may answer, else
@@ -544,17 +543,21 @@ pub fn after_ns(ns: u64) -> u64 {
     if at == 0 {
         return t + (n + PERIOD_NS - 1) / PERIOD_NS + 1
     }
+    // The delivered interrupt need not fall on its nominal boundary. Count
+    // from arming, not from when CPU 0 got around to handling the tick.
+    let phase = if unsafe { follow } { (at - unsafe { armed_ns }) % PERIOD_NS } else { 0 }
+    let duration = n + phase
     let words = testwords.tsc_words()
     if words & testwords.TSC_COMPARE != 0 {
-        return after_compared(t, n, at, base, words)
+        return after_compared(t, duration, at, base, words)
     }
     let (fast, into_tsc) = tsc_into(base, words)
     if fast {
-        return t + (into_tsc + n + PERIOD_NS - 1) / PERIOD_NS
+        return t + (into_tsc + duration + PERIOD_NS - 1) / PERIOD_NS
     }
     let now = clock.now_ns()
     let into = if now > at { now - at } else { 0 }
-    t + (into + n + PERIOD_NS - 1) / PERIOD_NS
+    t + (into + duration + PERIOD_NS - 1) / PERIOD_NS
 }
 
 /// A test kernel's `after_ns` (`pax.tscafter`): the tick reckoned from the
@@ -576,16 +579,20 @@ pub fn ticks() -> u64 {
     count() // #598: a volatile read, never a value from before a call
 }
 
-/// CLOCK_MONOTONIC's nanoseconds now, for a device's record (kernel/xhci's
-/// pointers): the same reckoning as clock_gettime's (kernel/user's
-/// `now_ns`), so a program can compare the two (tests/mpx6-usb's mouse-time
-/// holds them equal). It moves once a tick.
+/// Devices and locked callers. An out-of-window counter must not cause a
+/// device read in a system call. Retire it under the lock instead.
 pub fn mono_ns() -> u64 {
-    ticks() * PERIOD_NS
+    let ns = try_mono()
+    if ns != RETRY { return ns }
+    retire(7, 0)
+    try_mono()
 }
 
-/// How far `mono_ns` moves at once, in nanoseconds (/dev/keys0's INFO).
-pub fn mono_step() -> u64 { PERIOD_NS }
+/// One count of the selected source in whole nanoseconds.
+pub fn mono_step() -> u64 {
+    let step = load_sample(QUANTUM)
+    if step == 0 { PERIOD_NS } else { step }
+}
 
 /// px131: tick interrupts delivered since `start`, whatever `ticks` says:
 /// a stretch with interrupts off longer than a tick delivers one.

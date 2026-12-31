@@ -90,8 +90,10 @@ int main(void) {
                 struct pollfd p = {fd, POLLIN, 0};
                 ready = poll(&p, 1, 0);
             }
-            printf("MOUSEAPI open=%d mode=%o short=%d empty=%d poll=%d\n",
-                   -open_errno, mode, shortread, empty, ready);
+            struct timespec q = {0};
+            if (clock_getres(CLOCK_MONOTONIC, &q) || q.tv_sec) q.tv_nsec = 0;
+            printf("MOUSEAPI open=%d mode=%o short=%d empty=%d poll=%d resolution=%ld\n",
+                   -open_errno, mode, shortread, empty, ready, q.tv_nsec);
         } else if (row == FINISH) {
             /* nothing to read */
         } else if (fd < 0) {

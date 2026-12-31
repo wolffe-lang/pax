@@ -108,22 +108,34 @@
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/clock/clock.lu:196",
+    "site": "kernel/clock/clock.lu:205",
     "function": "test_rollover_in",
     "protection": "counter extension: previous, elapsed, fraction and rollover diagnostics",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/clock/clock.lu:225",
+    "site": "kernel/clock/clock.lu:219",
+    "function": "wrapped",
+    "protection": "counter extension: previous, elapsed, fraction and rollover diagnostics",
+    "needed": "leaf clock word before the device sample through publication; never wait or log inside it"
+  },
+  {
+    "site": "kernel/clock/clock.lu:240",
     "function": "test_rebase",
     "protection": "counter extension: previous, elapsed, fraction and rollover diagnostics",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/clock/clock.lu:444",
+    "site": "kernel/clock/clock.lu:447",
+    "function": "report",
+    "protection": "counter extension: previous, elapsed, fraction and rollover diagnostics",
+    "needed": "leaf clock word before the device sample through publication; never wait or log inside it"
+  },
+  {
+    "site": "kernel/clock/clock.lu:467",
     "function": "now_ns",
     "protection": "counter extension: previous, elapsed, fraction and rollover diagnostics",
-    "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
+    "needed": "leaf clock word before the device sample through publication; never wait or log inside it"
   },
   {
     "site": "kernel/dhcp/dhcp.lu:249",
@@ -552,19 +564,19 @@
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_console.lu:768",
+    "site": "kernel/kmain_console.lu:769",
     "function": "kmain",
     "protection": "boot/test orchestration: spawn/await, snapshots or final halt; no secondary CPU currently enters it",
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"
   },
   {
-    "site": "kernel/kmain_console.lu:861",
+    "site": "kernel/kmain_console.lu:862",
     "function": "kmain",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/kmain_console.lu:876",
+    "site": "kernel/kmain_console.lu:878",
     "function": "kmain",
     "protection": "boot/test orchestration: spawn/await, snapshots or final halt; no secondary CPU currently enters it",
     "needed": "boot CPU owns initialization; test snapshots need all-CPU quiescence, not just local IF clear"
@@ -1038,7 +1050,7 @@
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
   },
   {
-    "site": "kernel/sched/sched.lu:4871",
+    "site": "kernel/sched/sched.lu:4880",
     "function": "block_net",
     "protection": "current thread, slot lifetimes, FIFO links, waits and switch publication",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"
@@ -1362,19 +1374,19 @@
     "needed": "none beyond it: IF stays clear only until that IRETQ; the exclusion is the kernel lock itself"
   },
   {
-    "site": "kernel/user/user.lu:2901",
+    "site": "kernel/user/user.lu:2904",
     "function": "say_killed",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/user/user.lu:3027",
+    "site": "kernel/user/user.lu:3030",
     "function": "end_processes",
     "protection": "whole kernel log lines, NOT every console or screen access",
     "needed": "retain atomic exclusion; make every competing access use the same lock and enforce lock order"
   },
   {
-    "site": "kernel/user/user.lu:3064",
+    "site": "kernel/user/user.lu:3067",
     "function": "the_end",
     "protection": "shutdown sequencing and shared end-command state",
     "needed": "big kernel lock first; then an owner lock/lifetime protocol covering IRQ and thread callers"

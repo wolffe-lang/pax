@@ -1,5 +1,14 @@
 # SOURCES — what each change was written from
 
+## Clock readings between interrupts
+
+- The clock and calibration sources cited below: IA-PC HPET 1.0a §§2.3.8 and 2.4.7, ACPI 6.5 §4.8.3.3,
+  Intel SDM vol. 2 (CPUID, RDTSC and LFENCE), vol. 3A §§8.2 and 9.1 (ordering and aligned atomic access),
+  vol. 3B §17.17 (invariant TSC). The invariant bit describes a rate, not a shared epoch.
+- `clock_gettime(2)` and `clock_getres(2)` in Linux man-pages, `tools/census/syscall_64.csv`, and the same
+  freestanding probe on Linux. PAX's own scheduler, return permit, clock, timer and device queues. No other
+  kernel, emulator or driver source.
+
 ## Upgrade preflight
 
 - The Microsoft FAT specification (directory entries, long names, chains and cluster counts) and PAX's

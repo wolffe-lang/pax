@@ -353,7 +353,7 @@ fn zero(dst: u64, n: u64) {
 }
 
 /// Nanoseconds since the epoch (kernel/user's wall clock: the CMOS
-/// clock's reading at boot plus the ticks since); while the tree is
+/// clock's reading at boot plus elapsed time); while the tree is
 /// made, the archive entry's own time.
 fn now() -> u64 {
     let s = st(S_STAMP)
@@ -363,7 +363,7 @@ fn now() -> u64 {
     // # Safety: word 6 of the 64-byte pax_syscall_state (kernel/user's
     // U_EPOCH).
     let epoch = unsafe { ((pax_syscall_state as u64 + 48) as *u64).read_volatile() }
-    epoch * NS_PER_SEC + timer.ticks() * timer.PERIOD_NS
+    epoch * NS_PER_SEC + timer.mono_ns()
 }
 
 // --- frames --------------------------------------------------------------------

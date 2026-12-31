@@ -3683,6 +3683,11 @@ pub fn end_current(_f: u64) -> u64 {
 // The program that opened a console device. This word belongs to the
 // process (threads share it), not its address space (vfork borrows it).
 const A_SEAT_IMAGE: u64 = 6103
+// Scheduled processor time; the readers and charge boundaries are in runclock.lu.
+const A_RUN_SEQ: u64 = 6104
+const A_RUN_CLOSED: u64 = 6105
+const A_RUN_AT: u64 = 6106
+const A_RUN_COUNT: u64 = 6107
 
 fn set_image(a: u64, v: u64) {
     // # Safety: `a` is a live process area, word 6103 < 6144.
@@ -4265,6 +4270,10 @@ pub fn exec_alone() {
     end_others(l, c, 0)
     if l != c {
         readers_gone() // a read this process's other threads were making looks at the area without the kernel lock
+        // The former leader loses its tgid below. Its later switch out
+        // cannot close the old interval, so account for it before moving.
+        let on = slot_word(l, W_CPU)
+        if on != 0 && !charge_paused(smp.record(on - 1)) { run_change(own_area(l), false) }
         move_area(l, c) // px126: the leader's frames become the caller's area; nothing copied
         var i: u64 = 0
         while i < NSIG {
@@ -6362,6 +6371,7 @@ fn ru_add(a: u64, i: u64, d: u64) {
 
 /// px115: the start tick in the process area at `a` (`A_BORN`).
 fn born_put(a: u64, t: u64) {
+    reset_run(a)
     set_image(a, 0) // new process or clone, not the parent’s image identity
     // # Safety: `a` is a process area (PROC_AREA bytes, 6144 words); A_BORN = 6094 < 6144.
     unsafe { ((a + A_BORN * 8) as *u64).write_volatile(t) }
@@ -6486,12 +6496,14 @@ pub fn pause_charge() {
     let c = cur()
     if idle(c) || field(c, offset_of(Thread, tgid)) == 0 { return }
     checkpoint(c, proc_area(c), tsc())
+    run_change(proc_area(c), false)
     percpu.put(percpu.mine(), percpu.ACCT_FROM, NEVER)
 }
 
 pub fn resume_charge() {
     let r = percpu.mine()
     if percpu.get(r, percpu.ACCT_FROM) != NEVER { return }
+    run_change(proc_area(cur()), true)
     let now = tsc()
     percpu.put(r, percpu.ACCT_FROM, now)
     let c = cur()
@@ -6548,6 +6560,25 @@ pub fn stat_ticks(s: u64, group: bool) -> (u64, u64) {
     (cycles_ns(cpu - system) / 10000000, cycles_ns(system) / 10000000)
 }
 
+fn running_area(s: u64) -> u64 {
+    if idle(s) || field(s, offset_of(Thread, tgid)) == 0 { return 0 }
+    proc_area(s)
+}
+
+/// CLOCK_THREAD_CPUTIME_ID. This processor alone can switch out its
+/// current thread or fold its fast returns. Never add the system subset
+/// a second time. Use a fixed slope since the first dispatch to avoid
+/// rescaling the whole lifetime when the scheduler refines its rate.
+pub fn thread_ns() -> u64 {
+    let r = percpu.mine()
+    let saved = duty(cur(), offset_of(Thread, cpu))
+    let deferred = percpu.get(r, percpu.AC_CPU)
+    let at = percpu.get(r, percpu.ACCT_FROM)
+    let now = timer.stamp()
+    let open = if at != 0 && at != NEVER && now > at { now - at } else { 0 }
+    timer.charged_ns(saved + deferred + open)
+}
+
 fn pending_charge(c: u64) -> (u64, u64) {
     let now = tsc()
     let was = percpu.get(percpu.mine(), percpu.ACCT_FROM)
@@ -6569,6 +6600,7 @@ fn account(from: u64, to: u64) {
     fold_charge() // px259 (Car 3a): `from`'s fast returns, before its run is charged
     let now = tsc()
     put_in_tsc(now)
+    switch_run(from, to)
     // px166: an application processor's idle loop is no slot: nothing is
     // charged to it, and nothing is reopened for it.
     if from != percpu.IDLE_SLOT && field(from, offset_of(Thread, tgid)) != 0 {

@@ -1586,7 +1586,7 @@ pass measures how long, ranks the paths, and makes three of them short.
 
 | module | change |
 |---|---|
-| `timer/` | with `follow_clock` (`kmain_console`, the shipped kernel), `tick` sets the count to the larger of itself plus one and the ticks kernel/clock says are due since the tick was armed, so every deadline counted in ticks (CLOCK_MONOTONIC, CLOCK_REALTIME, sleeps, poll's, epoll's, a receive's and a futex's timeouts, TCP's, ARP's and DHCP's timers) is one in real time; `delivered` counts the interrupts themselves (`drift`, `mark`, kernel/latency's lost ticks). The test kernels count interrupts as before |
+| `timer/` | with `follow_clock` (`kmain_console`, the shipped kernel), `tick` sets the count to the whole periods kernel/clock says are due since arming, so every deadline counted in ticks (CLOCK_MONOTONIC, CLOCK_REALTIME, sleeps, poll's, epoll's, a receive's and a futex's timeouts, TCP's, ARP's and DHCP's timers) is one in real time; `delivered` counts the interrupts themselves (`drift`, `mark`, kernel/latency's lost ticks). The test kernels count interrupts as before |
 | `sched/` | `wake_urgent`: a thread a device's work woke (`wake_net`, `wake_input`, and `wake_pipes` from the network thread, which `block_net` names) goes to the queue's head marked urgent (`B_URGENT`, a bit a slot); `kick` and `preempt` switch to an urgent head when the running thread is not one; a thread keeps its mark while it runs and loses it when it leaves the CPU |
 | `latency/` | lost ticks from `timer.delivered` |
 | `xhci/` | `command` and `control` look at their completion before their deadline, so a stretch that carries the tick count past it does not quarantine a controller that answered during it |
@@ -1903,7 +1903,7 @@ tick after the next one, so a 1 ms sleep took two tick boundaries (19 ms) even o
 
 - A timed wait ends at the first tick at or after its deadline, with no extra tick. kernel/timer's `after_ns` places
   the deadline inside the current tick by the clock's reading at CPU 0's last tick, so the wait is never short of
-  its deadline and needs no tick more. An absolute deadline is measured against the clock itself, which counts ticks,
+  its deadline and needs no tick more. An absolute deadline is measured against the clock itself, which advances between ticks,
   so it ends at the first tick whose reading reaches it. The console's inter-byte VTIME is counted from the last
   byte's tick, whose position inside that tick is not kept, so it still adds one tick.
 - A timed or futex wake joins as urgent (`wake_timed`) when it is a process's thread whose wait spanned a tick and
@@ -2480,3 +2480,41 @@ look again. Narrowing one requires covering all the observers in the right colum
 `tests/mpx6-latency.d/flock-wait.c` checks release by unlock, downgrade and last close. It measures a lock and
 unlock with 0, 20 and 200 unrelated readers, and counts each reader's voluntary switches. Each read should
 block once, even while the file is locked and unlocked repeatedly.
+
+## Clocks between interrupts
+
+`clock.now_ns` takes a leaf lock, interrupts off, before reading the hardware. The same critical section updates the
+extended count, carry and rollover statistics. No caller needs the kernel lock to read it. On a narrow source the
+periodic tick must still sample at least once per turn: about 4.69 seconds on 24-bit PM and 54.9 ms on PIT. An
+entire virtual machine paused longer than that with no independent counter cannot reconstruct the missing turns.
+
+`timer/skew.lu` exchanges ordered timestamps with every application processor at startup. The boot line names
+one of three modes: a 10 ms tick when the Intel invariant TSC is absent or fails its checks, direct ordered
+reads on qualified hardware, or guarded reads on a qualified virtual machine. `smpprobe clock-source` prints
+CPUID leaves and the hypervisor and invariant bits without running a benchmark. CPUID alone does not establish
+that counters on different processors agree.
+
+`timer/fine.lu` publishes one sample on each boot processor tick. Readers validate its sequence and never wait.
+A rate correction changes the slope at a pivot rather than multiplying the past by a new rate. Guarded readers
+share a monotonic floor. Direct readers write no shared word. A failed runtime check retires the counter until
+reboot and seeds the floor with the largest possible old answer, so time may stand still briefly but cannot
+step back on the change. No clock call reads the HPET, PM timer or PIT. A revoked attempt may advance a floor
+but never writes its result into caller memory.
+
+`clock_getres` reports the current count period rounded up to whole nanoseconds, not the time a system call takes.
+The coarse aliases use the same path. The wall clock adds the boot epoch. Process time integrates the number of
+running threads across switches and pauses; thread time adds its local open slice and pending fast charges to its
+saved cycles. Waits round up to a whole timer period on the same axis. Finer readings do not provide finer alarms.
+
+For the Linux reference, both compiler tiers, and the concurrent 24-bit PM counter test on KVM, run
+`PAX_WOLF=$(tools/fetch-wolf) tests/mpx6-smp.d/between-run "$PWD/build/clock-work" "$PWD/build/clock-logs"`
+with a fresh work directory under `build`. The PM image alone masks the invariant bit and adds the test calls.
+
+Check both ends of a clock cost run. A successful startup exchange is not a guarantee that the counter stayed
+in use. A session that started in a fine mode reports `time audit:` at shutdown. A midpoint outlier means the
+interpolated position differed from the device reading by more than 10 µs; this alone does not prove skew. The
+sample could fall anywhere between the two counter reads. The check uses that full interval and the uncertainty
+of the previous reference. The `retired` field is zero for an active source. Codes 1 and 2 are an AP outside the
+projection range or the device bracket, 3 and 4 a reversal or an inconsistent time horizon, 5 a drift outside
+both reference brackets, 6 an invalid publication, and 7 an impossible sample on a locked read. Error and last
+reference time are hexadecimal nanoseconds.

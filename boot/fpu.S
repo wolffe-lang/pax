@@ -143,6 +143,22 @@ pax_rdtsc:
         ret
         .size pax_rdtsc, . - pax_rdtsc
 
+        /* Intel SDM vol. 2, RDTSC and LFENCE: earlier loads complete
+           before sampling and no later instruction can start until the
+           sample completes. The permit's locked open already orders its
+           older stores. A call also acts as a compiler memory barrier. */
+        .globl pax_clock_stamp
+        .type pax_clock_stamp, @function
+pax_clock_stamp:
+        lfence
+        rdtsc
+        lfence
+        shlq    $32, %rdx
+        movl    %eax, %eax
+        orq     %rdx, %rax
+        ret
+        .size pax_clock_stamp, . - pax_clock_stamp
+
         .globl pax_rdrand_step
         .type pax_rdrand_step, @function
 pax_rdrand_step:

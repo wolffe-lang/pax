@@ -59,7 +59,10 @@ for kind, path, line, fn, code in rows:
     if kind not in ('irq-save','lock'):
         continue
     module = Path(path).parts[1]
-    if kind == 'lock':
+    if kind == 'lock' and module == 'clock' and 'sync.acquire(counter_lock())' in code:
+        what = protection['clock']
+        need = 'leaf clock word before the device sample through publication; never wait or log inside it'
+    elif kind == 'lock':
         m = re.search(r'sync\.acquire\(sync\.(\w+)\(', code)
         what = locks[m[1]] if m else 'test lock/counter selected by the scheduling witness'
         need = 'retain atomic exclusion; make every competing access use the same lock and enforce lock order'

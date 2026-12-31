@@ -17,9 +17,9 @@
 //! own that is present and writable (kernel/paging's `user_leaf`: no file's page or shared memory, no copy-on-write
 //! page, nothing to back first). Anything else (NULL, a fault, a boundary crossed, an unknown clock) is refused by the
 //! compute (cause COMPUTE_REFUSED, counted as every refusal is) and answered by the locked path as before. Its value is
-//! kernel/user's `clock_ns`, the locked handlers' own: one load of the tick count (CPU 0's tick its one writer, only
-//! raising it) and of the boot's epoch (written once, before the first program), so no sequence counter is needed and
-//! no reading goes back. The compute walks each target once and keeps its kernel address; the stores come after the
+//! kernel/user's `clock_ns`, the locked handlers' own. It can decline without waiting. The sole clock write inside
+//! the permit raises the monotonic floor: a revoked attempt can advance time but cannot alter a target.
+//! The compute walks each target once and keeps its kernel address; the stores come after the
 //! commit. Why the frame is still the caller's then: interrupts are off from the SYSCALL to the SYSRETQ and nothing
 //! reached from here answers the shootdown mailbox (RPERMIT-REACH), while every free of a user frame waits for every
 //! processor whose CR3 holds that space to answer its shootdown (kernel/tlb), and page tables are freed only with their
@@ -199,7 +199,8 @@ fn clock_compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
         if tp == 0 {
             return (0, false, 0, 0, 0)
         }
-        return (0, true, tp, 0, user.clock_ns(a0))
+        let ns = user.clock_ns(a0)
+        return (0, ns != user.CLOCK_RETRY, tp, 0, ns)
     }
     if which == TIME {
         var at: u64 = 0
@@ -209,7 +210,8 @@ fn clock_compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
                 return (0, false, 0, 0, 0)
             }
         }
-        return (user.clock_ns(CLOCK_REALTIME) / NS_PER_SEC, true, at, 0, 0)
+        let ns = user.clock_ns(CLOCK_REALTIME)
+        return (ns / NS_PER_SEC, ns != user.CLOCK_RETRY, at, 0, 0)
     }
     let tz = word(f, W_RSI)
     var d1: u64 = 0
@@ -226,7 +228,8 @@ fn clock_compute(which: u64, f: u64) -> (u64, bool, u64, u64, u64) {
             return (0, false, 0, 0, 0)
         }
     }
-    (0, true, d1, d2, user.clock_ns(CLOCK_REALTIME))
+    let ns = user.clock_ns(CLOCK_REALTIME)
+    (0, ns != user.CLOCK_RETRY, d1, d2, ns)
 }
 
 /// Eight bytes `v` stored at kernel address `kva` (a target `target` found), one word when it is 8-aligned.

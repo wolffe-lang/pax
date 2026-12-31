@@ -14,9 +14,7 @@ prints them, records packed by the note's table.
       unplug-held.
   J6  a key lost during motion: FAIL keys-during-motion.
   J7  a replugged mouse under its old number: FAIL replug.
-  J9  times counted in ticks 151 ns longer than CLOCK_MONOTONIC's, by
-      whatever length that has:
-      FAIL mouse-time, every other row PASS.
+  J9  times counted only in whole ticks: FAIL mouse-time, every other row PASS.
   J10 a time after the probe's last reading of the clock: FAIL mouse-time.
   J11 a time of 0: FAIL mouse-time.
 Exit 0 when every row held; the first failing row is named.
@@ -61,11 +59,11 @@ class T:
 
 
 def green(burst_edges=2 * ms.BURST_CLICKS, merged=True, gone_buttons=0, typed=b'pax mouse\r', replug_dev=5, api=None,
-          burst_records=ms.QUEUE, tick=ms.TICK_NS, last=None, zero=False):
+          burst_records=ms.QUEUE, tick=ms.TICK_NS + 370, last=None, zero=False):
     t = T(tick)
     R, A = ms.REL, ms.ABS
     t.ready(0, 'mouse-open')
-    t.lines.append(api or 'MOUSEAPI open=0 mode=20600 short=-22 empty=-11 poll=0')
+    t.lines.append(api or 'MOUSEAPI open=0 mode=20600 short=-22 empty=-11 poll=0 resolution=10')
     t.row('mouse-open')
     t.ready(1, 'mouse-move'); t.rec(1, R, x=10); t.rec(1, R, y=5); t.rec(1, R, x=-7, y=-2); t.row('mouse-move', 3)
     for i, (name, b) in enumerate((('mouse-left', 1), ('mouse-right', 2), ('mouse-middle', 4))):
@@ -152,10 +150,11 @@ expect('J5 unplug leaves the button held', green(gone_buttons=1), ['unplug-held'
 expect('J6 a key lost during motion', green(typed=b'pax muse\r'), ['keys-during-motion'])
 expect('J7 a replug under the old number', green(replug_dev=1), ['replug'])
 expect('J8 a burst that never filled the queue', green(burst_records=ms.QUEUE - 30), ['burst-edges'])
-expect('J9 times in ticks 151 ns too long', green(tick=ms.TICK_NS + 151), ['mouse-time'])
+expect('J9 fallback', green(tick=ms.TICK_NS, api='MOUSEAPI open=0 mode=20600 short=-22 empty=-11 poll=0 resolution=10000000'), [])
+expect('J9 times in whole ticks', green(tick=ms.TICK_NS), ['mouse-time'])
 expect('J10 a time after the last reading', green(last=1001 * ms.TICK_NS), ['mouse-time'])
 expect('J11 a time of 0', green(zero=True), ['mouse-time'])
 if failures:
     print('FAIL mouse-judge-selftest: ' + ' '.join(failures))
     sys.exit(1)
-print('PASS mouse-judge-selftest: 11 rows')
+print('PASS mouse-judge-selftest: 12 rows')

@@ -3732,8 +3732,8 @@ static void row_memory(void) {
 }
 
 /* --- pax#852: the wake kind (SLEEP-TICKS, WAKE-DISPATCHES, URGENT-RESCHED) --------------------------------------------
-   SLEEP-TICKS first, on an idle machine: 20 rounds, each starting just after CLOCK_MONOTONIC changes (PAX's clock is the
-   tick count, one step a tick), of a 1 ms nanosleep, and the tick boundaries it crossed, read from the same clock. Then
+   SLEEP-TICKS first, on an idle machine: 20 rounds, each starting just after CLOCK_MONOTONIC crosses a
+   nominal tick boundary, of a 1 ms nanosleep, and the tick boundaries it crossed, read from the same clock. Then
    2N spinners on the N processors that run threads (/proc/pax-cpus' `active`), which make no system call, and three
    watched threads, one at a time, each naming itself to a test kernel by getppid(WAKE_WATCH) and having its counts said
    by getppid(WAKE_REPORT) (`testwords: wake tid T …`, tests/mpx6-smp.d/testwords.lu): a sleeper of 40 1 ms nanosleeps
@@ -3823,10 +3823,10 @@ static void row_wake(void) {
     U hist[4] = { 0, 0, 0, 0 }, min = ~0ul;
     for (int r = 0; r < 20; r++) {
         U a = mono_ns(), t0;
-        do { t0 = mono_ns(); } while (t0 == a);
+        do { t0 = mono_ns(); } while (t0 / WK_TICK_NS == a / WK_TICK_NS);
         nap(1000000);
         U t1 = mono_ns();
-        U k = (t1 - t0 + WK_TICK_NS / 2) / WK_TICK_NS;
+        U k = t1 / WK_TICK_NS - t0 / WK_TICK_NS;
         hist[k < 3 ? k : 3]++;
         if (k < min) min = k;
     }
@@ -3912,6 +3912,8 @@ static void row_wake(void) {
 #include "acct-probe.h"
 #include "rp3b-probe.h"
 #include "clock-probe.h"
+#include "between-probe.h"
+#include "warp-probe.h"
 #include "fkey-probe.h"
 #include "readoff-probe.h"
 __attribute__((used)) static void smp_main(U *sp) {
@@ -3924,6 +3926,11 @@ __attribute__((used)) static void smp_main(U *sp) {
     envp = argv + argc + 1;
     stack_top = stack_top_of(envp); /* px203: STACK-SMP-ONCE's reach */
     const char *mode = argc > 1 ? argv[1] : "rows";
+    if (same(mode, "clock-source")) source_main();
+    if (same(mode, "clock-late")) between_late();
+    if (same(mode, "clock-warp")) warp_main();
+    if (same(mode, "clock-cost")) cost_main();
+    if (same(mode, "between") || same(mode, "between-linux") || same(mode, "between-pm")) between_main(mode);
     struct ln l;
     if (same(mode, "execwait-child")) { /* amendment 12: MEM-EXEC-WAIT's exec'd program */
         l.n = 0; ls(&l, "SMP-MEM execwait child pid "); lsd(&l, getpid()); le(&l);

@@ -10,9 +10,9 @@ CLOCK-FAST-FORKED  the same from the main thread of a forked and exec'd process 
                    none failed, none refused for a trace word, at least 99% answered before the lock, the lock taken for
                    at most 1%; its parent the probe (pid 1) and its status 0
 CLOCK-FAST-AGREE   for each clock, 1,000 triples fast, locked (across a page boundary), fast: none failed, each in order,
-                   each reading the same residue modulo a tick (0 for the tick clocks, the epoch's for the wall clocks);
+                   each clock showing progress on both paths inside a single tick;
                    gettimeofday and time (fast and locked) inside the REALTIME reads around them, the wall clock's offset
-                   from the monotonic one one residue and within one tick; the window's locked reads each took the
+                   from the monotonic one constant and inside the wall reads around it; the window's locked reads each took the
                    lock, its fast reads at most 1% did, and at least 99% were answered
 CLOCK-FAST-BACKED  an untouched MAP_NORESERVE page: the first round's 64 calls each backed and written the locked way
                    (each took the lock, none answered before it), the second round's answered before it
@@ -221,28 +221,30 @@ def evaluate(text, n_cpus, untimed=''):
     seen = set()
     for rest in clocks:
         c = kv('clock ' + rest)
-        if not need(c, ('clock', 'triples', 'bad', 'order', 'resid'), w, 'a clock line'):
+        if not need(c, ('clock', 'triples', 'bad', 'order', 'step', 'fine'), w, 'a clock line'):
             continue
         seen.add(c['clock'])
         if c['triples'] != 1000:
             w.append(f'clock {c["clock"]}: {c["triples"]} triples, want 1000')
-        for k, what in (('bad', 'failed or out of range'), ('order', 'out of order'),
-                        ('resid', 'not whole ticks apart (a residue modulo a tick unlike the others)')):
+        if not ((c['step'] == NS and c['fine'] == 0 and c['clock'] not in (2, 3)) or
+                (0 < c['step'] < 1000 and 0 < c['fine'] <= c['triples'])):
+            w.append(f'clock {c["clock"]}: no sub-tick triple on both paths')
+        for k, what in (('bad', 'failed or out of range'), ('order', 'out of order')):
             if c[k]:
                 w.append(f'clock {c["clock"]}: {c[k]} triples {what}')
     if len(clocks) == 12 and seen != set(range(12)):
         w.append(f'clocks {sorted(set(range(12)) - seen)} not read')
     t = one(text, 'agree tod ', w, 'agree tod')
-    if t and need(t, ('rounds', 'bad', 'order', 'epoch-min', 'epoch-max', 'epoch-resid-varies'), w, 'agree tod'):
+    if t and need(t, ('rounds', 'bad', 'order', 'epoch-min', 'epoch-max', 'epoch-missed'), w, 'agree tod'):
         if t['rounds'] != 1000:
             w.append(f'{t["rounds"]} tod rounds, want 1000')
         if t['bad']:
             w.append(f'{t["bad"]} tod rounds failed or out of range')
         if t['order']:
             w.append(f'{t["order"]} tod rounds where gettimeofday or time lay outside the REALTIME reads around them')
-        if t['epoch-resid-varies'] or t['epoch-max'] - t['epoch-min'] > NS:
+        if t['epoch-missed'] or t['epoch-max'] != t['epoch-min']:
             w.append(f'the wall clock\'s offset from the monotonic one moved: {t["epoch-min"]} to {t["epoch-max"]}, '
-                     f'{t["epoch-resid-varies"]} residues apart')
+                     f'{t["epoch-missed"]} outside the bracket')
     win = one(text, 'agree window ', w, 'agree window')
     if win and need(win, ('fast', 'locked', 'other', 'answers'), w, 'agree window'):
         if win['other'] < win['locked']:
@@ -343,9 +345,9 @@ def fixture(n_cpus=4, **edit):
     out = ['SMP-CLOCK taken calls 160000 bad 0 other 3 answers 159990',
            'SMP-CLOCK forked calls 20000 bad 0 other 1 answers 20000 trace 0 ppid 1', 'SMP-CLOCK forked-status 0']
     for c in range(12):
-        out.append(f'SMP-CLOCK agree clock {c} triples 1000 bad 0 order 0 resid 0 jumps 0 maxk 1')
+        out.append(f'SMP-CLOCK agree clock {c} triples 1000 bad 0 order 0 step 1 fine 990 jumps 0 maxk 1')
     out.append('SMP-CLOCK agree tod rounds 1000 bad 0 order 0 epoch-min 1766400000000000000 '
-               'epoch-max 1766400000010000000 epoch-resid-varies 0')
+               'epoch-max 1766400000000000000 epoch-missed 0')
     out.append('SMP-CLOCK agree window fast 29000 locked 14000 other 14002 answers 28999')
     for name in ('backed-1', 'backed-2', 'cow-1', 'cow-2', 'file-1', 'file-2', 'shmem', 'cross-mapped', 'cross-unmapped'):
         n = 200 if name.startswith('cross') else 64
@@ -427,9 +429,9 @@ def selftest():
         ('forked: the child printed nothing', fixture(a=('SMP-CLOCK forked calls', 'SMP-CLOCK forks calls')), {'CLOCK-FAST-FORKED'}),
         ('forked: no trace reading', fixture(a=('trace 0 ppid 1', 'trace - ppid 1')), {'CLOCK-FAST-FORKED'}),
         ('agree: out of order', fixture(a=('clock 3 triples 1000 bad 0 order 0', 'clock 3 triples 1000 bad 0 order 4')), {'CLOCK-FAST-AGREE'}),
-        ('agree: off the ticks', fixture(a=('clock 0 triples 1000 bad 0 order 0 resid 0', 'clock 0 triples 1000 bad 0 order 0 resid 9')), {'CLOCK-FAST-AGREE'}),
+        ('agree: still in ticks', fixture(a=('clock 0 triples 1000 bad 0 order 0 step 1 fine 990', 'clock 0 triples 1000 bad 0 order 0 step 1 fine 0')), {'CLOCK-FAST-AGREE'}),
         ('agree: a clock missing', fixture(a=('SMP-CLOCK agree clock 11 ', 'SMP-CLOCK agreed clock 11 ')), {'CLOCK-FAST-AGREE'}),
-        ('agree: the epoch moved', fixture(a=('epoch-max 1766400000010000000', 'epoch-max 1766403600000000000')), {'CLOCK-FAST-AGREE'}),
+        ('agree: the epoch moved', fixture(a=('epoch-max 1766400000000000000', 'epoch-max 1766403600000000000')), {'CLOCK-FAST-AGREE'}),
         ('agree: tod outside', fixture(a=('rounds 1000 bad 0 order 0', 'rounds 1000 bad 0 order 3')), {'CLOCK-FAST-AGREE'}),
         ('agree: locked reads not locked', fixture(a=('locked 14000 other 14002', 'locked 14000 other 2')), {'CLOCK-FAST-AGREE'}),
         ('backed: the first round answered fast', fixture(a=('case backed-1 calls 64 ok 64 other 64 answers 0', 'case backed-1 calls 64 ok 64 other 0 answers 64')), {'CLOCK-FAST-BACKED'}),

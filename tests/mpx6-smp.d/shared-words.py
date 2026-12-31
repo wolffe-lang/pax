@@ -37,6 +37,8 @@ DISKS = 'the disk table\'s frames, taken when a disk is brought up, before a vol
 MOUNT = 'set by the mount, before a file of the volume can be opened; a volume with a file open is not let go'
 TABLES = 'the tree\'s own frames, taken before the first inode that uses them is named'
 SITES = {
+    ('sched.thread_ns', 'percpu.get', 'r, percpu.ACCT_FROM'): ('own', SEAT),
+    ('sched.thread_ns', 'percpu.get', 'r, percpu.AC_CPU'): ('own', SEAT),
     ('fastcall.answer', 'fastcall.word', 'f, W_RAX'): ('own', FRAME),
     ('fastcall.answer', 'fastcall.word', 'f, W_RDI'): ('own', FRAME),
     ('fastcall.answer', 'fastcall.word', 'f, W_RFLAGS'): ('own', FRAME),
@@ -64,7 +66,7 @@ SITES = {
     ('sched.futex_detach', 'sched.slot_word', 'b, W_FBUCKET'): ('cold', 'reached from put_field\'s change of a state'),
     ('sched.revoke_written', 'sched.slot_word', 's, W_CPU'): ('cold', 'reached from put_field\'s store of a return duty'),
     ('sched.revoke_written', 'sched.field', '(w >> 2) - 1, offset_of(Thread, lead)'): ('cold', 'reached from put_field\'s store of a return duty'),
-    ('user.wall_ns', 'user.state', 'U_EPOCH'): ('fixed', 'written once, by the start, before the first program'),
+    ('user.epoch_ns', 'user.state', 'U_EPOCH'): ('fixed', 'written once, by the start, before the first program'),
     ('block.hdr', 'block.st', 'S_HDRS + s / HPF'): ('fixed', 'the cache\'s headers, taken once, when it is made'),
     ('block.rec', 'block.st', 'S_DEVF + k * DEVF + slot / DPF'): ('fixed', DISKS),
     ('ext2.bs', 'ext2.vw', 'v, V_BS'): ('fixed', MOUNT),
@@ -85,6 +87,8 @@ SITES = {
 }
 FORWARD = {'tree.vf', 'tree.ig'}
 VARS = {
+    ('timer.charged_ns', 'charge_rate'): 'fixed before any CPU charge',
+    ('timer.work_ns', 'charge_rate'): 'fixed before any CPU charge',
     ('block.base', 'state'): 'the cache\'s state frame, taken once, when it is made',
     ('ext2.base', 'state'): 'the volumes\' frame, taken once, by the first mount',
     ('smp.bound', 'made'): 'written by the start of the processors, before one is released',
@@ -95,6 +99,13 @@ LD = {'relaxed': r'\.atomic_load\(Order\.\w+\)', 'acquire': r'\.atomic_load\(Ord
 ST = {'relaxed': r'\.atomic_store\(\w+, Order\.\w+\)', 'release': r'\.atomic_store\(\w+, Order\.(?:release|seq_cst)\)'}
 # accessor: (what its body has to hold, the word)
 ATOMIC = {
+    'timer.load_sample': (LD['acquire'], 'the clock sample'),
+    'timer.store_sample': (ST['release'], 'the clock sample'),
+    'timer.work_ns': (r'pax_work_floor' + LD['acquire'] + r'.*pax_work_floor\.atomic_cas\(seen, value, Order\.seq_cst, Order\.seq_cst\)', 'the scheduler floor'),
+    'timer.floor_ns': (r'pax_clock_floor' + LD['acquire'], 'monotonic floor'),
+    'timer.raise_floor': (r'pax_clock_floor\.atomic_cas\(seen, value, Order\.seq_cst, Order\.seq_cst\)', 'monotonic floor'),
+    'sched.run_get': (LD['acquire'], 'the running process sum'),
+    'sched.run_put': (ST['release'], 'the running process sum'),
     'sched.duty': (LD['seq_cst'], 'a return duty'),
     'sched.store_field': (ST['release'], 'a return duty'),
     'trace_state.get': (LD['acquire'], 'a trace word'),
@@ -156,7 +167,7 @@ def evaluate(files, sites=SITES, forward=FORWARD, varz=VARS, atomic=ATOMIC):
     loads = {f'{m}.{n}' for m, n in fns if re.search(r'\bread_volatile\(', fns[(m, n)])} | forward
     variables = {}
     for path, text in files.items():
-        variables[pathlib.PurePath(path).parent.name] = set(re.findall(r'^(?:pub )?var (\w+):', text, re.M))
+        variables.setdefault(pathlib.PurePath(path).parent.name, set()).update(re.findall(r'^(?:pub )?var (\w+):', text, re.M))
     for name in seen:
         mod, fn = name.split('.')
         t = fns[(mod, fn)]

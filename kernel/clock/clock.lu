@@ -11,6 +11,14 @@
 //! calibrated) and kernel/ahci refuses each controller by name (no wait
 //! of its could end); a disk-only kernel boots on without them.
 //!
+//! After single-processor setup, any processor may read now_ns, with or
+//! without the kernel lock. Take the clock word before the device read,
+//! including a PIT latch, and release it after all extension state is
+//! consistent. An older PM read reaching `previous` after a newer one
+//! looks exactly like a wrap. No logging, waiting or other locks while
+//! holding the word. Not callable from an NMI. Tests change the counter
+//! only on a single processor, before other readers are admitted.
+//!
 //! The source, in order (R-px76-1 A; kasumi's Linux lists `tsc hpet
 //! acpi_pm` and no `pit`):
 //! - the HPET's main counter (IA-PC HPET 1.0a §2.3.4 the capabilities:
@@ -50,6 +58,7 @@ use log
 use paging
 use panic
 use sync
+extern "c" let pax_clock_lock: *u64
 extern "c" fn pax_inl(port: u16) -> u32
 extern "c" fn pax_inb(port: u16) -> u8
 extern "c" fn pax_outb(port: u16, value: u8)
@@ -206,7 +215,13 @@ pub fn test_rollover_in(ticks: u64) {
 /// counted and (px107) the readings it took as no time passing.
 pub fn last() -> u64 { unsafe { previous } }
 pub fn mask_of() -> u64 { unsafe { mask } }
-pub fn wrapped() -> u64 { unsafe { wraps } }
+pub fn wrapped() -> u64 {
+    let flags = sync.acquire(counter_lock())
+    // # Safety: counter_lock protects the rollover count.
+    let n = unsafe { wraps }
+    sync.release(counter_lock(), flags)
+    n
+}
 pub fn refused_count() -> u64 { unsafe { refused } }
 /// px107's device row (tests/mpx6-metal's clock-torn, which kernel/kmain_metal
 /// runs, so the row's loop lives there and no other kernel carries it): the
@@ -429,19 +444,34 @@ fn refuse(current: u64, prev: u64) {
 /// there were any: `clock: <n> reading(s) of the HPET taken as no time
 /// passing; the first 0x<current> after 0x<previous>, mask 0x<mask>`.
 pub fn report() {
-    let n = unsafe { refused }
+    let flags = sync.acquire(counter_lock())
+    // # Safety: take the complete diagnostic before releasing the word.
+    let (n, a, b) = unsafe { (refused, refused_current, refused_previous) }
+    sync.release(counter_lock(), flags)
     if n == 0 { return }
     log.put("clock: "); log.dec(n as int); log.put(" reading(s) of the "); log.put(name())
-    log.put(" taken as no time passing; the first "); log.hex(unsafe { refused_current }) // log.hex writes the 0x
-    log.put(" after "); log.hex(unsafe { refused_previous }); log.put(", mask "); log.hex(unsafe { mask })
+    log.put(" taken as no time passing; the first "); log.hex(a) // log.hex writes the 0x
+    log.put(" after "); log.hex(b); log.put(", mask "); log.hex(unsafe { mask })
     log.end()
+}
+
+fn counter_lock() -> u64 {
+    // # Safety: the address of boot/isr.S's private, aligned lock word.
+    unsafe { pax_clock_lock as u64 }
 }
 
 pub fn now_ns() -> u64 {
     let src = unsafe { source }
     // No source has a period: a loud stop, never a division by zero.
     if src == 0 { panic.fail("clock: now_ns with no source (before clock.start, or none advances)", 0) }
-    let flags = sync.irq_save()
+    let flags = sync.acquire(counter_lock())
+    let answer = extend(src)
+    sync.release(counter_lock(), flags)
+    answer
+}
+
+/// Only with counter_lock held. Refusals leave the reference unchanged.
+fn extend(src: u64) -> u64 {
     let current = reading()
     let prev = unsafe { previous }
     let m = unsafe { mask }
@@ -459,10 +489,22 @@ pub fn now_ns() -> u64 {
         // misread, never a rollover (a torn read, IA-PC HPET 1.0a §2.4.7):
         // no time passes, and `previous` stays where it was.
         refuse(current, prev)
-        let same = unsafe { elapsed }
-        sync.irq_restore(flags)
-        return same
+        return unsafe { elapsed }
     }
+    // # Safety: only the holder of counter_lock changes these three words.
+    let (ns, left) = advance(src, delta, unsafe { fraction }, unsafe { elapsed })
+    if left == BAD {
+        refuse(current, prev)
+        return unsafe { elapsed }
+    }
+    unsafe { previous = current; elapsed = ns; fraction = left }
+    ns
+}
+
+const BAD: u64 = 0xffffffffffffffff
+
+/// BAD in the remainder means the step did not fit.
+fn advance(src: u64, delta: u64, carry: u64, base: u64) -> (u64, u64) {
     let unit = unsafe { period }
     let denominator = if src == 1 { 1000000 } else { unit }
     let multiplier = if src == 1 { unit } else { 1000000000 }
@@ -477,31 +519,15 @@ pub fn now_ns() -> u64 {
     // uptime, and a 64-bit HPET's only by a misread (2^64 / 10^6 ticks of
     // 10^8 fs is 584 years ahead), which is no time passing as well.
     let whole = delta / denominator
-    let part = (delta % denominator) * multiplier + unsafe { fraction }
-    let room = 0xffffffffffffffff - unsafe { elapsed }
-    if whole > room / multiplier {
-        refuse(current, prev)
-        let same = unsafe { elapsed }
-        sync.irq_restore(flags)
-        return same
-    }
+    let part = (delta % denominator) * multiplier + carry
+    let room = BAD - base
+    if whole > room / multiplier { return (base, BAD) }
     let ns = whole * multiplier
     let carried = part / denominator
-    if carried > room - ns {
-        refuse(current, prev)
-        let same = unsafe { elapsed }
-        sync.irq_restore(flags)
-        return same
-    }
-    unsafe {
-        previous = current
-        elapsed += ns + carried
-        fraction = part % denominator
-    }
-    let answer = unsafe { elapsed }
-    sync.irq_restore(flags)
-    answer
+    if carried > room - ns { return (base, BAD) }
+    (base + ns + carried, part % denominator)
 }
+
 pub fn deadline_us(us: u64) -> u64 {
     let now = now_ns()
     if us > (0xffffffffffffffff - now) / 1000 { 0xffffffffffffffff } else { now + us * 1000 }

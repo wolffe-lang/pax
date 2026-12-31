@@ -106,6 +106,7 @@ static int refused(int fd, size_t n, off_t at, int *clean) {
 static void node(int fd, int open_errno) {
     struct stat st = {0};
     struct keys_info in = {0};
+    struct timespec res = {0};
     int ir = 0, longer = 0, shorter = 0, at = 0, between = 0, far = 0, none = 0, clean = 1;
     int sr = 0, er = 0, pr = -1, sk = 0, io = 0, wr, ww = 0, user = -1;
     unsigned char b[32] = {0};
@@ -117,6 +118,7 @@ static void node(int fd, int open_errno) {
         struct pollfd p = {fd, POLLIN, 0};
         fstat(fd, &st);
         ir = pread(fd, &in, sizeof in, KEYS_INFO) == sizeof in ? 0 : -errno;
+        if (clock_getres(CLOCK_MONOTONIC, &res) || res.tv_sec) res.tv_nsec = 0;
         longer = refused(fd, 33, KEYS_INFO, &clean);
         shorter = refused(fd, 47, KEYS_STATE(1), &clean);
         at = refused(fd, 32, 8, &clean);
@@ -144,10 +146,10 @@ static void node(int fd, int open_errno) {
     if (c > 0 && waitpid(c, &s, 0) == c && WIFEXITED(s)) user = WEXITSTATUS(s);
     printf("KEYAPI open=%d mode=%o rdev=%u:%u info=%d longer=%d shorter=%d place=%d between=%d far=%d nostate=%d "
            "clean=%d stream=%s short=%d empty=%d poll=%d lseek=%d ioctl=%d wronly=%d write=%d user=%d zero=%u version=%u "
-           "step=%u keyboards=%u record=%u queue=%u\n",
+           "step=%u resolution=%ld keyboards=%u record=%u queue=%u\n",
            -open_errno, (unsigned)st.st_mode, major(st.st_rdev), minor(st.st_rdev), ir, longer, shorter, at, between, far,
            none, clean, stream, sr, er, pr, sk, io, wr, ww, user, in.zero0 | in.zero[0] | in.zero[1], in.version,
-           in.step_ns, in.keyboards, in.record, in.queue);
+           in.step_ns, res.tv_nsec, in.keyboards, in.record, in.queue);
 }
 
 int main(int argc, char **argv) {

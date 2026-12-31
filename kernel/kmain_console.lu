@@ -756,6 +756,7 @@ export fn kmain() {
     triage.step(22)
     // # Safety: the address of kernel/latency's export; nothing is read.
     latency.start(unsafe { pax_lat_close as u64 }) // px131: with `latency` on the command line, /proc/pax-latency's instrument
+    timer.announce() // take the first sample after the long interrupt-off device setup
     sync.enable()
     triage.step(23) // interrupts on
     if usb {
@@ -870,6 +871,7 @@ export fn kmain() {
     keys.summary() // only when /dev/keys0 was opened
     network_lines() // px105: only when the network carried anything
     dhcp.counters() // px105: only when the client ran
+    timer.report_source()
     clock.report() // px107: only when a reading was taken as no time passing
     sync.release(sync.console(), s)
 
