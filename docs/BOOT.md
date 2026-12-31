@@ -542,7 +542,7 @@ section below says what a journalled root does) a power cut (QEMU
 closed without `exit` or `reboot`) leaves `/` not clean; the next boot
 mounts it read-write, says `not cleanly unmounted` once, and leaves it
 not clean through its own clean end, as Linux's ext2 does (R-px67-5).
-Repair it offline with `fsck.ext2 -y /dev/vda2` from the rescue archive described below, or with the host's `e2fsck -fy`. Never repair the mounted root.
+Repair it offline with `fsck.ext2 -y /dev/vda2` from the rescue archive described below, or with the host's `e2fsck -fy`. Never repair the mounted root, and [never repair with an older `fsck.ext2`](#do-not-repair-with-an-older-fsckext2).
 
 ## The journal (px68)
 
@@ -1543,6 +1543,10 @@ pax-rescue umount
 exit                             # halts the machine
 ```
 
+Repair only when the banner has the line that begins `Space that deleted files still hold:`. An archive without it holds an
+older checker, whose repair can lose a file that is in use ("Do not repair with an older fsck.ext2", below). An upgraded
+machine keeps its old archive until the new kernel is confirmed and `pax-boot sync` has run.
+
 `pax-rescue mount DEVICE` names the root when no disk, or more than one, is in the install layout. The rows:
 PBR1-PBR6 among pax-boot's (the entry, its upgrades, the reserve, cuts before the paxfat calls, rollback and
 refusal without a confirmed pair), PRT1-PRT2 and PRS1-PRS2 in `tests/mpx6-install.d/pax-rescue.py` (the archive's tools, its `pxg` the pin's,
@@ -1804,6 +1808,17 @@ an advisory lock. A mounted PAX root is refused. A regular image file must
 also be offline; an advisory lock does not exclude an unrelated program
 that ignores it. There is no force-mounted option.
 
+### Do not repair with an older fsck.ext2
+
+Before the version that prints `deleted files still hold`, `fsck.ext2 -y` took a file with a name and a stray deletion time
+for a deleted one. `-y` removed it. `-p` left the name but marked its blocks free, so the next file written could take them.
+Do not run `-y`, `-fy` or `-p` with such a checker. `-n` writes nothing and is safe with any version.
+
+- In rescue, the checker is new enough when the banner has a line that begins `Space that deleted files still hold:`.
+- Without that line, leave the volume as it is, or repair it with `e2fsck -fy` from Linux.
+
+### What the checker reads and refuses
+
 The checker reads 1, 2 and 4 KiB legacy block maps, including indirect
 blocks. Supported ext3 journals are v1/v2 headers with 32-bit tags and
 optional revocations, without checksums. Committed transactions are
@@ -1815,8 +1830,17 @@ staged until every pass finishes, the superblock made dirty first, and
 for an arbitrary power cut during repair; keep a copy of important images.
 
 A file that was deleted and kept its blocks (links 0, no deletion time) is a finding of its own, `Deleted inode N has
-zero dtime`; the line after pass 1 says how many there are and how much they hold, and `-fy` gives that space back. A
-volume whose orphan list is not empty is repaired too: what is deleted on it is freed, and a damaged list is emptied. A
+zero dtime`; the line after pass 1 says how many there are and how much they hold, and `-fy` gives that space back.
+Older PAX kernels left such files when the machine stopped while a program still had them open. They do no harm, but
+their space stays in use until a check gives it back. To do that, start the rescue entry, look at the banner as above,
+leave the root unmounted, and run:
+
+```text
+fsck.ext2 -fn /dev/vda2     # counts them and writes nothing
+fsck.ext2 -fy /dev/vda2     # gives the space back
+```
+
+A volume whose orphan list is not empty is repaired too: what is deleted on it is freed, and a damaged list is emptied. A
 file on it that waits to be cut to its size is refused by name; mounting the volume once finishes it.
 
 Bounds and refusals are explicit. Every block count ext2 and ext3 can name

@@ -682,7 +682,7 @@ What to know at the prompt:
   may be lost, writes through a shared file mapping included. A limit until pax#136: while a file stays mapped shared
   and writable, each 5-second flush writes every page the mapping has touched again, whether or not it changed. A
   journalled root is replayed at the next boot before anything reads it; an ext2 root stays `not cleanly
-  unmounted` until an offline check repairs it: `fsck.ext2 -y /dev/vda2` from the rescue archive, or `e2fsck -fy` of
+  unmounted` until an offline check repairs it: `fsck.ext2 -y /dev/vda2` from the rescue archive (not an older one: docs/BOOT.md), or `e2fsck -fy` of
   partition 2 on the host (it starts at `--esp` + 2 MiB).
 - A second and third disk: `tools/qemu-run --drive a.img --drive b.img` (repeatable; `FILE,ro` for read-only). PAX
   names them `vdb` and `vdc` in PCI slot order, and `/dev` holds a node for every disk and partition.
