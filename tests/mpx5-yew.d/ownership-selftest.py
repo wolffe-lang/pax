@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline exact-signature controls; no helper, compiler or guest executes."""
+"""Offline screen ownership controls; no helper, compiler or guest executes."""
 from pathlib import Path
 import runpy
 import subprocess
@@ -10,8 +10,8 @@ judge=runpy.run_path(str(Path(__file__).with_name('ownership.py')))['classify']
 base=dict(setup_ok=True,before=b'ideal',after=b'overlay',ideal=b'ideal',overlay=b'overlay',between=b'child-line',kernel_line=b'child-line')
 fail=0
 for name,change,kind,rc,raw in [
- ('known',{},'KNOWN-FAIL',0,1),
- ('xpass',{'after':b'ideal'},'XPASS',1,0),
+ ('overlay',{},'FAIL',1,1),
+ ('isolated',{'after':b'ideal'},'PASS',0,0),
  ('changed-signature',{'after':b'other'},'FAIL',1,1),
  ('missing-evidence',{'after':None},'FAIL',1,None),
  ('bad-setup',{'setup_ok':False},'FAIL',1,1),
@@ -24,7 +24,7 @@ for name,change,kind,rc,raw in [
 root=Path(__file__).resolve().parents[2]
 module=runpy.run_path(str(Path(__file__).with_name('ownership.py')))
 ref=runpy.run_path(str(root/'tools/screen-ref'));glyphs=ref['font_glyphs']()
-for kind,want,raw in [('KNOWN-FAIL',0,'1'),('XPASS',1,'0'),('changed',1,'1'),('missing',1,'75')]:
+for kind,want,raw in [('overlay',1,'1'),('isolated',0,'0'),('changed',1,'1'),('missing',1,'75')]:
  with tempfile.TemporaryDirectory(prefix='ownership-fixture-') as d:
   out=Path(d)
   data=(b'PAX: the console\r\nKLOG-CMDLINE \r\nKLOG-PRINTK 8 4 1 7\r\n'
@@ -40,11 +40,11 @@ for kind,want,raw in [('KNOWN-FAIL',0,'1'),('XPASS',1,'0'),('changed',1,'1'),('m
   for b in line:t.feed(b)
   overlay=bytes(ref['render'](t,glyphs,1280,800))
   (out/'before.ppm').write_bytes(b'P6\n1280 800\n255\n'+ideal)
-  pixels=ideal if kind=='XPASS' else overlay
+  pixels=ideal if kind=='isolated' else overlay
   if kind=='changed':pixels=pixels[:-1]+bytes([pixels[-1]^255])
   if kind!='missing':(out/'after.ppm').write_bytes(b'P6\n1280 800\n255\n'+pixels)
   p=subprocess.run([sys.executable,'-I',str(Path(__file__).with_name('ownership.py')),str(out/'serial.log'),str(out)],capture_output=True,text=True)
-  label=kind if kind in ('KNOWN-FAIL','XPASS') else 'FAIL'
+  label='PASS' if kind=='isolated' else 'FAIL'
   ok=p.returncode==want and p.stdout.startswith(label+' KLOG-FULLSCREEN-565 ') and (out/'ownership.actual.exit').read_text().strip()==raw
   print(('PASS ' if ok else 'FAIL ')+'ownership-pipeline-'+kind.lower());fail+=not ok
 raise SystemExit(int(bool(fail)))
