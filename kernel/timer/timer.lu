@@ -557,6 +557,12 @@ pub fn after_ns(ns: u64) -> u64 {
     t + (into + n + PERIOD_NS - 1) / PERIOD_NS
 }
 
+/// Seconds and nanoseconds as one count of nanoseconds, at most the longest
+/// wait (WAIT_CAP_NS). The seconds are bounded before they are converted.
+pub fn span_ns(sec: u64, nsec: u64) -> u64 {
+    if sec >= WAIT_CAP_NS / 1000000000 { WAIT_CAP_NS } else { sec * 1000000000 + nsec }
+}
+
 /// A test kernel's `after_ns` (`pax.tscafter`): the tick reckoned from the
 /// clock and then from the TSC, the two counted (kernel/testwords), the
 /// TSC's answered where it may answer.
