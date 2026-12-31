@@ -85,6 +85,10 @@
 //!   default), so a password typed as a name never reaches the file. A
 //!   record that cannot be written never stops a login.
 //!
+//! - a notice that package recovery left for this start, in
+//!   /run/pax-notice, is shown before the session's shell. Over ssh
+//!   /etc/shrc shows it.
+//!
 //! **What it does not, by name:** after the fifth failure or the timeout
 //! it ends, and init starts it again (Ubuntu's ends, and getty starts a
 //! new one); as pid 1 with no /bin/init it starts over itself. It does not
@@ -105,6 +109,8 @@ const TRIES: int = 5
 const TIMEOUT_MS: int = 60000
 const FAIL_DELAY_MS: int = 3000
 const INIT: str = "/bin/init"
+/// What package recovery had to say at this start (user/init/gate.lu), or nothing.
+const NOTICE_FILE: str = "/run/pax-notice"
 
 /// Verify a configured root identity only. There is no login session here,
 /// no first-boot exception, no user-selected name and no password argument.
@@ -135,6 +141,9 @@ fn package_power(restart: bool) -> str {
     time_sleep_ms(30000) // the end takes this program too, within a few seconds
     "the system did not end"
 }
+
+/// Login starts no recovery program, so there is none to hear while its prompt waits.
+fn package_wait(mut said: Said, _prompt: str) { said.pid = -1 }
 
 fn main() -> int {
     let args = env_args()
@@ -180,7 +189,8 @@ fn main() -> int {
                 }
             }
             if legacy { break }
-            package_console("init unavailable")
+            var said = nobody()
+            package_console("init unavailable", mut said)
         }
     }
     if force && name.len == 0 {
@@ -484,6 +494,7 @@ fn enter(u: users.User, authenticated: bool) -> int {
     if line.len > 0 {
         let _l = ut_login(me, line, u.name, "")
     }
+    print_raw(fs_read_text(NOTICE_FILE) else "")
     // The terminal is the account's, as login(1) gives it (px98's rule).
     fs_set_owner("/dev/stdin", u.uid, u.gid, true) else |_| {
     }

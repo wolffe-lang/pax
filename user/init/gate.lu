@@ -5,10 +5,17 @@ const RESCUE_PROGRAM: str = "/usr/lib/pax-recovery/pxg"
 const PHASE_DIR: str = "/run/pxg"
 const PHASE_FILE: str = "/run/pxg/phase"
 const RECOVERY_MS: int = 300000
+/// What the recovery program says when the root is whole and the kernel it replaced could not be kept, with exit 10.
+const NOT_KEPT: str = "paxage: kernel-not-kept: "
+const NOT_KEPT_EXIT: int = 10
+/// That line for /bin/login and /etc/shrc to show until the next start: /run is empty at every start.
+const NOTICE_FILE: str = "/run/pax-notice"
+const NOTICE_BYTES: int = 300
 const REBOOT_RESTART: int = 0x01234567
 const REBOOT_POWER_OFF: int = 0x4321fedc
 /// How long the prompt waits for the end it asked for. The kernel ends programs, this one too, within a few seconds.
 const END_MS: int = 30000
+const EINTR: int = 4
 
 fn package_program(path: str, device: int) -> bool {
     let dirs = if path == RESCUE_PROGRAM then ["/usr", "/usr/lib", "/usr/lib/pax-recovery"] else ["/bin"]
@@ -57,25 +64,146 @@ fn package_power(restart: bool) -> str {
     "the system did not end"
 }
 
+/// One line's end. A notice is the line without the program's name, printable ASCII only, so that it cannot move a
+/// terminal, and cut when it is long.
+fn said_line(mut s: Said) {
+    if s.notice == "" && s.line.len >= NOT_KEPT.len {
+        let want = NOT_KEPT.bytes()
+        var same = true
+        for i in 0..want.len { if s.line[i] != want[i] { same = false } }
+        if same {
+            var clean = List[byte]()
+            for i in 8..s.line.len {
+                let c = s.line[i] as int
+                (mut clean).push(if c < 32 || c > 126 then 63 as byte else s.line[i])
+            }
+            s.notice = (str_from_utf8(clean) else "") + (if s.over then " ..." else "")
+        }
+    }
+    s.line = List[byte]()
+    s.over = false
+}
+
+fn said_close(mut s: Said) {
+    if s.from >= 0 { fs_close(s.from) else |_| {} }
+    s.from = -1
+}
+
+/// Pass on what is there now. The pipe never makes PID 1 wait, and the program never waits long for PID 1. One pass takes
+/// more than a pipe holds and still ends, so that a program that never stops talking meets the time limit too.
+fn said_read(mut s: Said) {
+    for _pass in 0..64 {
+        if s.from < 0 { return }
+        var over = false
+        let part = fs_read_chunk(s.from, 4096) else |e| {
+            match e {
+                eof => { over = true },
+                _ => {},
+            }
+            List[byte]()
+        }
+        if over { said_close(mut s) }
+        if part.len == 0 { return }
+        fs_write_chunk(2, part) else |_| {}
+        for b in part {
+            if b == 10 as byte {
+                said_line(mut s)
+            } else if s.line.len < NOTICE_BYTES + 8 {
+                (mut s.line).push(b)
+            } else {
+                s.over = true
+            }
+        }
+    }
+}
+
+fn notice_text(notice: str) -> str {
+    "PAX: {notice}\nWhat to do: install the old kernel version again while it can still be fetched, or let the new kernel pass its trial.\n"
+}
+
+/// How a program ended: its exit, or 128 and the signal.
+fn exit_of(st: int) -> int {
+    if (st & 0x7f) == 0 then (st >> 8) & 0xff else 128 + (st & 0x7f)
+}
+
+/// Wait until the console has something to read. A recovery program that outlasted the time limit still works: its pipe
+/// is read meanwhile, or it would stop for good once that is full. Its end is told. This start reaches no login and
+/// /run is empty at the next one, so a notice in what it said is shown here and named as lost to the logins.
+fn package_wait(mut s: Said, prompt: str) {
+    while s.from >= 0 || s.pid > 0 {
+        let ready = ask_ready(0, s.from, 1000)
+        if ready < 0 && ready != -EINTR { return } // the prompt still reads, as it does with no program to hear
+        // Whether it ended is asked before the read, so that the read after its end finds all it said.
+        let p = if s.pid > 0 then wait(s.pid, WNOHANG) else 0
+        said_read(mut s)
+        if p < 0 { s.pid = -1 }
+        if p > 0 {
+            s.pid = -1
+            said_close(mut s)
+            said_line(mut s)
+            print("\ninit: rescue exited {exit_of(status())} after the time limit; reboot required")
+            if s.notice != "" {
+                print_raw(notice_text(s.notice))
+                print("init: this notice came after the time limit; no login will show it")
+            }
+            print_raw(prompt)
+        }
+        if ready > 0 && (ready & 1) != 0 { return }
+    }
+}
+
+/// Keep the notice for the logins. The start goes on without it: the line is on the console already.
+fn package_notice(notice: str) {
+    fs_remove(NOTICE_FILE) else |_| {}
+    let fd = fs_open_perm(NOTICE_FILE, 4, 0o644) else |_| {
+        print("init: {NOTICE_FILE} could not be written; no login will show this notice")
+        return
+    }
+    var ok = true
+    fs_write_chunk(fd, notice_text(notice).bytes()) else |_| { ok = false }
+    fs_close(fd) else |_| { ok = false }
+    fs_set_mode(NOTICE_FILE, 0o644) else |_| { ok = false }
+    if !ok { print("init: {NOTICE_FILE} could not be written; a login may not show this notice") }
+}
+
 /// No hook timeout that would leave a writer behind and continue booting.
 /// A stalled or lost child puts the console in recovery, not normal startup.
-fn package_rescue() -> str {
+fn package_rescue(mut said: Said) -> str {
     let null = fs_open("/dev/null") else |_| { return "no /dev/null" }
-    let child = os_spawn_job(RESCUE_PROGRAM, ["rescue", "--root", "/"], [0, null], 0, -1, 0) else |_| {
+    let (from, to) = os_pipe() else |_| {
         fs_close(null) else |_| {}
+        return "no pipe for rescue"
+    }
+    var piped = true
+    fs_set_nonblock(from, true) else |_| { piped = false }
+    if !piped {
+        for fd in [null, from, to] { fs_close(fd) else |_| {} }
+        return "no pipe for rescue"
+    }
+    let child = os_spawn_job(RESCUE_PROGRAM, ["rescue", "--root", "/"], [0, null, 2, to], 0, -1, 0) else |_| {
+        for fd in [null, from, to] { fs_close(fd) else |_| {} }
         return "cannot start rescue"
     }
-    fs_close(null) else |_| {}
+    for fd in [null, to] { fs_close(fd) else |_| {} }
+    said.from = from
+    said.notice = ""
     let pid = os_proc_pid(child) else -1
+    said.pid = pid
     if pid <= 0 { return "rescue child unavailable" }
     let until = now_ms() + RECOVERY_MS
     while now_ms() < until {
         let p = wait(pid, WNOHANG)
+        said_read(mut said)
         if p == pid {
             let st = status()
-            if st == 0 { return "" }
-            let code = if (st & 0x7f) == 0 then (st >> 8) & 0xff else 128 + (st & 0x7f)
-            return "rescue exited {code}"
+            said.pid = -1
+            said_close(mut said)
+            said_line(mut said)
+            let code = exit_of(st)
+            // Exit 10 without its line is something else, and blocks as every other exit does.
+            if code != 0 && (code != NOT_KEPT_EXIT || said.notice == "") { return "rescue exited {code}" }
+            if said.notice != "" { package_notice(said.notice) }
+            return ""
         }
         if p < 0 { return "rescue wait failed" }
         time_sleep_ms(20)
@@ -86,9 +214,10 @@ fn package_rescue() -> str {
 /// These are arguments to a fixed program, not shell input. There is no
 /// default root or user-supplied replacement for --root /.
 fn package_prompt() {
+    var said = nobody()
     print("Maintenance: init, install, upgrade, remove, status, verify, rescue, exit, restart, poweroff. Root is /.")
     loop {
-        let line = package_line("Package maintenance> ")
+        let line = package_line("Package maintenance> ", mut said)
         if line == "exit" { return }
         if package_end(line) { continue }
         let words = line.split(" ")
@@ -138,9 +267,10 @@ fn package_session(dev: int, ino: int) -> str {
 }
 
 fn package_gate() {
+    var said = nobody()
     var mode = package_mode()
     while mode == "unknown" {
-        package_console("cannot read boot mode")
+        package_console("cannot read boot mode", mut said)
         mode = package_mode()
     }
     let maintenance = mode == "maintenance"
@@ -151,60 +281,60 @@ fn package_gate() {
         if state == "absent" && !maintenance && !blocked { return }
         if state != "absent" && state != "managed" {
             blocked = true
-            package_console(state)
+            package_console(state, mut said)
             continue
         }
         let root = fs_lstat("/") else |_| {
             blocked = true
-            package_console("cannot identify root")
+            package_console("cannot identify root", mut said)
             continue
         }
         let dev = root[9]
         let ino = root[10]
         if !package_program(RESCUE_PROGRAM, dev) {
             blocked = true
-            package_console("missing or unsafe rescue program")
+            package_console("missing or unsafe rescue program", mut said)
             continue
         }
         if !prepared {
             prepared = package_runtime(dev)
             if !prepared {
                 blocked = true
-                package_console("private tmpfs unavailable")
+                package_console("private tmpfs unavailable", mut said)
                 continue
             }
         }
         if state == "managed" {
             if !package_publish("recovering-v1", dev, ino) {
                 blocked = true
-                package_console("recovery phase unavailable")
+                package_console("recovery phase unavailable", mut said)
                 continue
             }
-            let why = package_rescue()
+            let why = package_rescue(mut said)
             fs_remove(PHASE_FILE) else |_| {
                 blocked = true
-                package_console("cannot withdraw recovery phase")
+                package_console("cannot withdraw recovery phase", mut said)
                 continue
             }
             if why == "rescue timed out" || why == "rescue wait failed" || why == "rescue child unavailable" {
                 // Never start another writer when we cannot confirm the
                 // first has stopped. Keep the console available for status.
-                loop { package_console("{why}; reboot required") }
+                loop { package_console("{why}; reboot required", mut said) }
             }
             if why != "" {
                 blocked = true
-                package_console(why)
+                package_console(why, mut said)
                 continue
             }
             print("init: package recovery complete")
         }
         if !maintenance {
             if !blocked { return }
-            package_console("reboot required after recovery")
+            package_console("reboot required after recovery", mut said)
             continue
         }
         let reason = package_session(dev, ino)
         print("init: {reason}")
-        package_console(reason)
+        package_console(reason, mut said)
     }
 }
