@@ -135,6 +135,7 @@ use lockled
 use log
 use panic
 use percpu
+use screen
 use sync
 use tlbmail
 
@@ -1011,8 +1012,6 @@ fn test_panic() -> never {
 const DISPLAY_PANIC: u64 = 0x5105cd04 // the probe's mark
 const SCREEN_BUSY: u64 = 27 // kernel/screen's S_BUSY in pax_screen_state
 
-const SELECTED: u64 = 95 // kernel/screen's word in it for the parser a write has selected
-
 const LINES: u64 = 96 // kernel/vterm's list head in pax_con_state; a line's parser is 1024 bytes into its frame
 
 extern "c" let pax_screen_state: *u64
@@ -1036,12 +1035,10 @@ fn display_panic() {
         panic.fail("testwords: a panic inside the screen, cpu ", percpu.index())
     }
     if boot_info.cmdline_has("pax.displaypanic=hidden") {
-        // # Safety: as above; the list is the kernel lock's too, and its head is a line's frame while one is open.
+        // # Safety: the list is the kernel lock's too, and its head is a line's frame while one is open.
         let line = unsafe { ((pax_con_state as u64 + LINES * 8) as *u64).read_volatile() }
         if line != 0 {
-            unsafe {
-                ((pax_screen_state as u64 + SELECTED * 8) as *u64).write_volatile(line + 1024)
-            }
+            screen.select_line(line + 1024)
             panic.fail("testwords: a panic inside a hidden write, cpu ", percpu.index())
         }
     }
