@@ -17,6 +17,10 @@ PAX mounts every volume from its fstab, as an installed system does, and writes 
                    answer EIO.
   queued           a new file's inode is refused in one ordered write while a second, which has only the directory, waits
                    behind it on a slow disk: the name must not reach the disk.
+  cleanup          a new file's indirect block is refused in the first of two ordered runs; the first holds a directory a name was
+                   taken out of, the second the inode that name led to, freed. The second passes by the directory's block,
+                   whose copy the first still has: it must not go out when the first fails. On a slow disk, and the machine
+                   is ended when syncfs has answered: what is on the disk then is what counts, not what a later turn mends.
   data             a new file's blocks refused, fsync of it.
   remount          after the stop: read-only 0, read-write EROFS, and the superblock still says not clean.
   pair             two partitions of one disk: the other goes on.
@@ -47,7 +51,7 @@ KINDS = ("dir", "itable", "bbmap", "ibmap", "gdt", "sb")
 OPS = ("rename", "unlink", "create", "mkdir", "rmdir", "truncate", "link")
 # row: what stop.c is asked, and the refused kind of each of its volumes
 ROWS = {f"change-{op}-{'-'.join(kinds)}": (f"change {op}", kinds) for op in OPS for kinds in (KINDS[:3], KINDS[3:])}
-ROWS |= {"through": ("change rename", ("dir",)), "queued": ("queued", ("itable-new",)), "data": ("data", ("free",)), "early": ("early", ("free",)),
+ROWS |= {"through": ("change rename", ("dir",)), "queued": ("queued", ("itable-new",)), "cleanup": ("cleanup", ("indirect",)), "data": ("data", ("free",)), "early": ("early", ("free",)),
          "over": ("over", ("own",)), "remount": ("remount", ("dir",)), "hiccup": ("change rename", ("once",)), "pair": ("pair", ("part", "none"))}
 FILES = {"a": b"a\n", "b": b"b\n", "c": b"c\n", "g": b"g\n", "f1": b"1\n", "f2": b"2\n"}
 T = 128 << 10
@@ -55,12 +59,12 @@ MBR_START = 2048  # the first partition's sector; the second follows it
 SIZE = 16 * MIB
 
 
-# name: the file, the text, what stands there instead, and the row that must turn red
+# name: the file, the text, what stands there instead, and the rows that must turn red
 BLOCK = "block/block.lu"
 SAID = {"dir": "a directory block", "once": "", "part": "a directory block", "itable": "an inode table block", "itable-new": "an inode table block",
-        "free": "a file's new data"} | dict.fromkeys(("bbmap", "ibmap", "gdt", "sb"), "a bitmap, group descriptor or superblock block")
+        "free": "a file's new data", "indirect": "an indirect block or a symbolic link's block"} | dict.fromkeys(("bbmap", "ibmap", "gdt", "sb"), "a bitmap, group descriptor or superblock block")
 PLANTS = {
-    "queued-goes-on": (BLOCK, "        } else if ew(e, E_TAG) & EF_VITAL != 0 && dw(ew(e, E_DEV), D_FLAGS) & F_STOPPED != 0 {", "        } else if false {", "queued"),
+    "queued-goes-on": (BLOCK, "        } else if ew(e, E_TAG) & EF_VITAL != 0 && dw(ew(e, E_DEV), D_FLAGS) & F_STOPPED != 0 {", "        } else if false {", "queued,cleanup"),
     "no-second-try": (BLOCK, "    if home && c0 >= rd(f + CH_TWICE * 8) {", "    if false {", "hiccup"),
     "old-data-shown": (BLOCK, "        put_hw(s, H_FLAGS, hw(s, H_FLAGS) | B_NEW)", "        let _n = s", "data"),
     "overwrite-stops": (BLOCK, "    f & (B_META | B_JMETA) == B_META || f & (B_NEW | B_DATA) == (B_NEW | B_DATA)", "    f & (B_META | B_JMETA) == B_META || f & B_DATA != 0", "over"),
@@ -81,7 +85,7 @@ def layout(img):
             free += range(int(a), int(b or a) + 1)
     free_inode = int(re.search(r"^\s+Free inodes: (\d+)", text, re.M)[1])
     return {"bbmap": one(r"Block bitmap at (\d+)"), "ibmap": one(r"Inode bitmap at (\d+)"), "itable": list(range(lo, hi + 1)),
-            "gdt": one(r"Group descriptors at (\d+)"), "sb": [0], "free": free, "itable-new": [lo + (free_inode - 1) // 16]}
+            "gdt": one(r"Group descriptors at (\d+)"), "sb": [0], "free": free, "indirect": free[12:13], "itable-new": [lo + (free_inode - 1) // 16]}
 
 
 def volume(d, name):
@@ -206,6 +210,11 @@ def judge(row, what, kind, v, disk, text, fsck, text2, state=""):
         out += [("ANSWERS", ok and not lines, f"{said} lines={lines}"), ("NAMES", here and not broken and not kept and "n" in got, f"{broken} missing={kept}")]
         out.append(("DISK", not leaks(fsck), str(leaks(fsck)[:3])))
         return out
+    if first == "cleanup":  # the machine is ended: no halt line, no unmount
+        ok, said = answers({"create": 0, "unlink1": 0, "unlink2": 0, "fsync1": 5, "syncfs1": 5, "chmod": 30})
+        return [("RAN", "STOP CUT" in text and f.get("mount") == 0 and right and "PANIC" not in text, f"mount={f.get('mount')} {mode}"),
+                ("ANSWERS", ok and [k for _b, k in lines] == [SAID[kind]], f"{said} lines={lines}"),
+                ("DISK", not leaks(fsck), str(leaks(fsck)[:3])), ("NAMES", here and not broken and not kept, f"{broken} missing={kept}")]
     changed = {"queued": {"create": 0, "unlink1": 0, "unlink2": 0}, "data": {"create": 0}, "early": {"create": 0, "unlink": 0},
                "remount": {"rename": 0}, "pair": {"rename": 0}}.get(first, {first: 0})
     if row == "through":
@@ -239,7 +248,7 @@ def judge(row, what, kind, v, disk, text, fsck, text2, state=""):
     return out
 
 
-def boot_once(args, d, command, devices, name, mounts):
+def boot_once(args, d, command, devices, name, mounts, cut=False):
     sub = d / name
     sub.mkdir()
     (sub / "fstab").write_text("".join(f"/dev/{disk} /v{v} ext2 {how} 0 0\n" for v, (disk, how) in enumerate(mounts)))
@@ -248,8 +257,9 @@ def boot_once(args, d, command, devices, name, mounts):
     problem = ""
     try:
         guest.connect()
-        guest.wait(r"^STOP DONE$", M["BOOT_S"])
-        guest.wait(r"^halt$", 120)
+        guest.wait(r"^STOP CUT$" if cut else r"^STOP DONE$", M["BOOT_S"])
+        if not cut:
+            guest.wait(r"^halt$", 120)
     except Exception as exc:
         problem = repr(exc)[:300]
     finally:
@@ -279,7 +289,7 @@ def boot(args, row):
     d.mkdir()
     what, kinds = ROWS[row]
     imgs, disks, texts, names_of = build(d, row)
-    slow = ",throttling.iops-write=8" if row == "queued" else ""
+    slow = ",throttling.iops-write=8" if row in ("queued", "cleanup") else ""
     faulty = ["-smp", "2"]
     for k, (disk, text) in enumerate(zip(disks, texts)):
         cfg = d / f"fault{k}.cfg"
@@ -287,7 +297,7 @@ def boot(args, row):
         faulty += ["-drive", f"file=blkdebug:{cfg}:{disk},format=raw,if=none,id=v{k}{slow}", "-device", f"virtio-blk-pci,drive=v{k}"]
     n = len(kinds)
     how = "sync" if row == "through" else "defaults"
-    text, problem = boot_once(args, d, f"{what} {n}", faulty, "boot1", [(name, how) for name in names_of])
+    text, problem = boot_once(args, d, f"{what} {n}", faulty, "boot1", [(name, how) for name in names_of], row == "cleanup")
     (d / "boot1.txt").write_text(text)
     fsck, state = [], []
     for k, img in enumerate(imgs):
@@ -358,18 +368,24 @@ def selftest():
     again = stop.replace("STOP v0 fsync1=5\n", "STOP v0 fsync0=5\nSTOP v0 ro=0\nSTOP v0 rw=30\nSTOP v0 fsync1=5\n")
     if fails("remount", t=again, s="not clean") or fails("remount", t=again, s="clean") != ["NOTCLEAN"] or fails("remount", t=again.replace("rw=30", "rw=0"), s="not clean") != ["ANSWERS"]:
         bad.append("the remount")
+    gone = ("fstab: /dev/vda on /v0: ext2, read-write, write-back\nSTOP v0 mount=0\nSTOP v0 create=0\nSTOP v0 unlink1=0\nSTOP v0 unlink2=0\nSTOP v0 fsync1=5\nSTOP v0 syncfs1=5\n"
+            f"ext2: vda: block 90, {SAID['indirect']}, refused by the disk: the volume is read-only until it is unmounted\nSTOP v0 chmod=30\nSTOP CUT\n")
+    if fails("cleanup", "indirect", gone) or fails("cleanup", "indirect", gone.replace("STOP CUT", "")) != ["RAN"] or \
+            fails("cleanup", "indirect", gone.replace("unlink2=0", "unlink2=30")) != ["ANSWERS"] or \
+            fails("cleanup", "indirect", gone, leak + "Entry 'g' in /d (12) has deleted/unused inode 15.  Clear? no\n") != ["DISK"]:
+        bad.append(f"the cleanup: {fails('cleanup', 'indirect', gone)}")
     over = none.replace("STOP v0 rename=0", "STOP v0 fsyncn=5\nSTOP v0 create=0")
     new = read + "STOP v0 name n errno=0 size=5000 read=5000 first=110 last=110 foreign=0\n"
     if fails("over", "own", over, "exit 0\n", new) or fails("over", "own", over, "exit 0\n") != ["NAMES"] or fails("over", "own", stop) != ["ANSWERS", "NAMES"]:
         bad.append("the overwrite")
     real = globals()["layout"]
     globals()["layout"] = lambda _i: {"sb": [0]}
-    if "[set-state]" not in rules("sb", None) or len(ROWS) != 22:
+    if "[set-state]" not in rules("sb", None) or len(ROWS) != 23:
         bad.append(f"the superblock's rules, or {len(ROWS)} rows")
     globals()["layout"] = real
     kernel = HERE.parents[1] / "kernel"
     for name, (path, old, _new, row) in PLANTS.items():
-        if (kernel / path).read_text().count(old) != 1 or row not in ROWS:
+        if (kernel / path).read_text().count(old) != 1 or set(row.split(",")) - set(ROWS):
             bad.append(f"the plant {name}")
     return bad
 

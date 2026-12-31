@@ -5,6 +5,8 @@
  *                      change more (create /late), chmod and an open for writing, five seconds and more for the flusher's
  *                      turn, syncfs again, sync, and the unmount
  *   stop queued N      /d/n made, f1 and f2 removed one after the other; then as after OP
+ *   stop cleanup N     /d/n made, 13 blocks and so an indirect one; /d/g and /p/p0 removed at once; fsync, syncfs, chmod, and
+ *                      `STOP CUT`, where the machine is ended
  *   stop data N        /d/n made and written, fsync of it; the rest as after OP
  *   stop early N       /d/n made and written, then g removed, whose ordered write goes first; the rest as `data`
  *   stop over N        /d/t's first block written anew in place, fsync of it; /d/n made; the rest as after OP
@@ -127,6 +129,19 @@ int main(int argc, char **argv) {
             if (fd >= 0) close(fd);
             say(v, "unlink1", unlink(at(v, "d/f1")));
             say(v, "unlink2", unlink(at(v, "d/f2")));
+        } else if (!strcmp(op, "cleanup")) {
+            int fd = made(v, "d/n", 13 * 4096, 'n'), e = errno; /* nothing in between: each removal's ordered run waits behind the one before */
+            long g = unlink(at(v, "d/g")), ge = errno, p = unlink(at(v, "p/p0")), pe = errno;
+            errno = e; say(v, "create", fd);
+            errno = (int)ge; say(v, "unlink1", g);
+            errno = (int)pe; say(v, "unlink2", p);
+            if (fd >= 0) close(fd);
+            sync_dir(v, "1");
+            say(v, "chmod", chmod(at(v, "d/c"), 0600));
+            printf("STOP CUT\n");
+            fflush(stdout);
+            tcdrain(1);
+            for (;;) pause();
         } else if (!strcmp(op, "data") || !strcmp(op, "early")) {
             int fd = made(v, "d/n", 5000, 'n');
             say(v, "create", fd);
