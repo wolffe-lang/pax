@@ -162,7 +162,17 @@ fn print_forecast(
             continue
         }
         if r.blocks >= data - 8 && r.inodes >= used_inodes {
-            if try_size(nodes, known, at, inodes, root_profile, extents, journal, seed, epoch)?.fits {
+            if try_size(
+                nodes,
+                known,
+                at,
+                inodes,
+                root_profile,
+                extents,
+                journal,
+                seed,
+                epoch,
+            )?.fits {
                 needed = at
                 break
             }

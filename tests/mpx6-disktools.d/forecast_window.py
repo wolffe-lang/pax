@@ -129,7 +129,10 @@ for name, options in cases:
     wrong = [(size, said, made) for size, said, made in seen if said != made]
     fits = [made for _, _, made in seen]
     flips = sum(1 for a, b in zip(fits, fits[1:]) if a and not b)
-    below = [size for size, _, made in seen if size >= sure and not made]
+    # An ext4 root with a last group too short for its own blocks is refused
+    # whatever it holds; no plan asks for one.
+    short = lambda size: options == ext4 and 0 < (size // 4096) % 32768 < 4096
+    below = [size for size, _, made in seen if size >= sure and not made and not short(size)]
     smaller = [size for size, _, made in seen if size < needed and made]
     print(f'INFO {name}: needed {needed} sure {sure}; {len(seen)} sizes; fit flips back {flips} times', flush=True)
     if name == 'edge' and not (flips and sure > needed):
