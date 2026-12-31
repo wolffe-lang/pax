@@ -115,12 +115,13 @@ def selftest():
     assert not dict(verdict('spare', good, pic, altered))['R2-login-prompt-clean']
     assert not any(ok for _, ok in verdict('spare', '', b'', b''))
     for kind in ('sole', 'detached'):
-        assert all(ok for _, ok in verdict(kind, transcript(3), pic, altered))
-        assert not all(ok for _, ok in verdict(kind, transcript(6), pic, altered))
-        assert not all(ok for _, ok in verdict(kind, transcript(3), pic, pic))
+        assert all(ok for _, ok in verdict(kind, transcript(3), pic, pic))
+        assert not all(ok for _, ok in verdict(kind, transcript(6), pic, pic))
+        assert not all(ok for _, ok in verdict(kind, transcript(3), pic, altered))
     err = 'xhci 1: device enumeration failed 0x0000000000000003'
-    assert all(ok for _, ok in verdict('enumeration', transcript(3, err), pic, altered))
-    assert not all(ok for _, ok in verdict('enumeration', transcript(4, err), pic, altered))
+    assert all(ok for _, ok in verdict('enumeration', transcript(3, err), pic, pic))
+    assert not all(ok for _, ok in verdict('enumeration', transcript(4, err), pic, pic))
+    assert not all(ok for _, ok in verdict('enumeration', transcript(3, err), pic, altered))
     socket_paths_selftest()
     print('PASS refusal-judge-selftest descriptor shape, levels, blank log, framebuffer and error visibility')
 
