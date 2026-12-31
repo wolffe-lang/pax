@@ -1633,7 +1633,8 @@ fn ready_line(base: u64, at: u64, label: str, v: u64) -> u64 {
 ///   io                   the requests awaited holding the kernel lock and off it, the exec holds, disk 0's reads
 ///   io-under             the same awaited under the lock by origin, and the data buffers' lends
 ///   io-late              the requests' latencies, the off-lock budgets spent and where, the mixed and behind counts,
-///                        the buffers calls kept and those they lost (pax#970)
+///                        the buffers calls kept and those they lost (pax#970), the reservations that waited under
+///                        the lock for a full cache
 ///   io-given-up NAME N   pax#923: a device's blocks given up, for the GIVEN_LINES devices with the most (most first,
 ///                        ties by device order); `io-given-up-more D B` the devices and blocks not listed, when any;
 ///                        `io-given-up-total D B` every device's
@@ -1791,6 +1792,9 @@ fn paxio(base: u64) -> u64 {
     n = put_dec(base, n, kl)
     n = put_s(base, n, " kept-emptied ")
     n = put_dec(base, n, ke)
+    // the reservations that waited for the disk holding the kernel lock, the cache full of data on its way to it
+    n = put_s(base, n, " full-wait ")
+    n = put_dec(base, n, block.full_waits())
     n = put_b(base, n, 10)
     // pax#923: the devices with blocks whose refused writes were given up (kernel/block's `given`, since the boot;
     // a test build's fake devices past them): the GIVEN_LINES with the most blocks, most first, ties by device order,

@@ -2161,6 +2161,9 @@ had. Now `kernel/ext2`'s `walk` follows the map without reading, names the first
   `serve`. When there is no other buffer at all, `victim` takes a kept one, so no other call fails for it. `let_go`
   counts whether each still has its block: /proc/pax-io's io-late line, `kept-holds`, `kept-lost` and `kept-emptied` (the
   times `victim` took them all).
+- A reservation of kernel/journal (`x_admit`) wants 16 buffers that can be taken at once. With a cache full of data on its
+  way to a disk it waits for the disk, holding the kernel lock (`spare_waited`), and never refuses for that: io-late's
+  `full-wait` counts those waits. A write makes room before it starts, off the lock, so it should not come to one.
 - The map is followed once for a run of blocks, not once a block: `walk` also says how many blocks from there on the same
   table answers for, each the next on the disk or each a hole. A read starts again after every wait, once a block on
   a disk that takes one block a request, so what a start costs is what reading a quiet disk costs. Page faults and exec
@@ -2321,7 +2324,7 @@ smp.MAX (64) processors' lines or sixteen given-up lines, and one line more in r
 |---|---|---|---|---|
 | /proc/pax-cpus | 816 bytes | 251 (a processor's `cpu` line) | 17,131 bytes | 5 (20,480 bytes) |
 | /proc/pax-held | 1,174 bytes | 309 (a processor's `cpu` line) | 21,259 bytes | 6 (24,576 bytes) |
-| /proc/pax-io | 4,208 bytes | 170 (an `io-given-up` line) | 7,098 bytes | 2 (8,192 bytes) |
+| /proc/pax-io | 4,336 bytes | 170 (an `io-given-up` line) | 7,226 bytes | 2 (8,192 bytes) |
 
 A field added, removed or widened fails its file's row (PAXCPUS-ROOM, PAXHELD-ROOM, PAXIO-ROOM) with the old and the
 new size, so a pin moves only knowingly; PAXIO-ROOM also fails when kernel/block's name stem is no longer 128 bytes.

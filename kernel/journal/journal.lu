@@ -2387,7 +2387,7 @@ pub fn x_admit(v: u64, now: u64) -> u64 {
         }
         i += 1
     }
-    if !block.spare(X_SPARE) {
+    if !block.spare_waited(X_SPARE) {
         x_unwind(v, c)
         return x_deny(v, ENOMEM)
     }
