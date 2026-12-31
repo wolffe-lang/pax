@@ -2086,8 +2086,10 @@ only at the maintenance prompt and refuses it in every other boot. Once `init`
 has set packages up there, every start runs the recovery copy first. A package
 `pxg` replaces `/bin/pxg`; the recovery copy tries the new client at the next
 start, follows it when it passes and puts the old one back when it does not. The
-image updater does not know such a trial yet: start the installed system once
-before an image upgrade when `pxg status` says that a client is on trial.
+unattended image updater will not arm during a client trial and requires both
+client copies on a package-managed root. `--allow-removals` does not waive
+those checks. If `pxg status` shows a client on trial, start the installed
+system once to finish the trial before arming an image upgrade.
 `tests/distribution-pxg` holds both
 files in an image and on an installed root. The early boot tests in `tests/mpx5-init.d/gate.py` use a
 separate test-only observer on an ext3 disk. The `order` case requires the
