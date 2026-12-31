@@ -191,6 +191,17 @@ fn format(path: str, mapped: bool, base: int, size: int, label: str, seed: str) 
     fs_sync(fd)?
 }
 
+/// Whether two FATs differ only as a cut leaves them: every cluster whose entries differ is free or the end
+/// of its chain in one of them (a chain allocated, grown or freed). Anything else is damage.
+fn cut_apart(first: List[byte], second: List[byte], clusters: int) -> bool ! {invalid} {
+    for c in 2..clusters + 2 {
+        let a = diskio.le(first, c * 4, 4)? & 268435455
+        let b = diskio.le(second, c * 4, 4)? & 268435455
+        if a != b && a != 0 && b != 0 && a < 268435448 && b < 268435448 { return false }
+    }
+    true
+}
+
 fn open_volume(path: str, mapped: bool, base: int, write: bool) -> Volume ! {invalid, io} {
     if base < 0 || base % 512 != 0 { return invalid }
     let fd = if mapped {
@@ -228,7 +239,20 @@ fn open_volume(path: str, mapped: bool, base: int, write: bool) -> Volume ! {inv
     if base > end || sectors > (end - base) / 512 { return invalid }
     let f = diskio.exact(fd, base + 32 * 512, fats * 512)?
     let other = diskio.exact(fd, base + (32 + fats) * 512, fats * 512)?
-    if !diskio.equal(f, other) { return invalid }
+    if !diskio.equal(f, other) {
+        // A power cut can leave one sector of the two FATs written and not the other. The firmware and the
+        // loader read the first, and so does this; a command that writes makes the second the same first.
+        if !cut_apart(f, other, clusters)? { return invalid }
+        if write {
+            for s in 0..fats {
+                let piece = f[s * 512..(s + 1) * 512]
+                if !diskio.equal(piece, other[s * 512..(s + 1) * 512]) {
+                    diskio.write_at(fd, base + (32 + fats + s) * 512, piece)?
+                }
+            }
+            fs_sync(fd) else |_| { return io }
+        }
+    }
     Volume { fd: fd, base: base, sectors: sectors, fats: fats, clusters: clusters, fat: f, next: 3 }
 }
 
