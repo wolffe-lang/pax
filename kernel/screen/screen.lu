@@ -289,14 +289,34 @@ const UL_ROW: u64 = 15 // the underline row: below Spleen's descenders (rows to 
 const UL_ROW_BITS: u64 = 0xff00000000000000 // row 15 of a glyph's 16 bytes, in its second 64-bit word
 const UL_ROW_BYTE: u64 = 0xff // the row itself, all eight pixels
 
+// One parser handles both visible and hidden writes. Only the kernel lock
+// holder selects a private state, with interrupts off, around a byte run.
+// It cannot sleep or call back into a file operation until the run ends.
+// Word 95 belongs to the boot record alone and is never part of a swap.
+fn selected() -> u64 {
+    // # Safety: a reserved word in boot/screen.S's 96-word state.
+    unsafe { ((pax_screen_state as u64 + 95 * 8) as *u64).read_volatile() }
+}
+
+pub fn select_line(state: u64) {
+    // # Safety: as selected; state is 0 or a live line's parser record.
+    unsafe { ((pax_screen_state as u64 + 95 * 8) as *u64).write_volatile(state) }
+}
+
+fn parser() -> u64 {
+    let addr = selected()
+    // # Safety: address only; boot/screen.S retains the physical console.
+    if addr == 0 { unsafe { pax_screen_state as u64 } } else { addr }
+}
+
 fn sv(i: u64) -> u64 {
-    // # Safety: i < 96, inside boot/screen.S's 768-byte pax_screen_state.
-    unsafe { ((pax_screen_state as u64 + i * 8) as *u64).read_volatile() }
+    // # Safety: i < 95, inside either 768-byte state record.
+    unsafe { ((parser() + i * 8) as *u64).read_volatile() }
 }
 
 fn put_sv(i: u64, v: u64) {
     // # Safety: as `sv`.
-    unsafe { ((pax_screen_state as u64 + i * 8) as *u64).write_volatile(v) }
+    unsafe { ((parser() + i * 8) as *u64).write_volatile(v) }
 }
 
 fn bump(i: u64) {
@@ -364,14 +384,25 @@ fn cells_base() -> u64 {
     unsafe { pax_screen_cells as u64 + sv(S_ALT) * MAX_COLS * MAX_ROWS * 8 }
 }
 
+/// A private grid is a vector of directly mapped frames after the parser
+/// state. The visible boot grids are contiguous, as before.
+fn cell_address(i: u64) -> u64 {
+    let state = selected()
+    if state == 0 { return cells_base() + i * 8 }
+    let page = sv(S_ALT) * sv(S_GRID_PAGES) + i / 512
+    // # Safety: i < cols * rows; vterm allocated exactly two such vectors.
+    let base = unsafe { ((state + (96 + page) * 8) as *u64).read_volatile() }
+    base + i % 512 * 8
+}
+
 fn cell(i: u64) -> u64 {
     // # Safety: i < cols * rows <= MAX_COLS * MAX_ROWS.
-    unsafe { ((cells_base() + i * 8) as *u64).read_volatile() }
+    unsafe { (cell_address(i) as *u64).read_volatile() }
 }
 
 fn put_cell(i: u64, v: u64) {
     // # Safety: as cell; the inactive grid is at a different base.
-    unsafe { ((cells_base() + i * 8) as *u64).write_volatile(v) }
+    unsafe { (cell_address(i) as *u64).write_volatile(v) }
 }
 
 /// Row `r` of glyph `g` (g < pax_font_glyphs, r < 16).
@@ -487,6 +518,7 @@ fn level(i: u64) -> u64 {
 /// px129: every cell is drawn again at the next pass (its front word
 /// unknown); the fill recolours the pixels outside the grid.
 fn repaint_palette() {
+    if selected() != 0 { return }
     hide()
     let p = pal(0)
     if sv(S_HELD) == 0 {
@@ -624,6 +656,7 @@ fn put_dirty(y: u64, v: u64) {
 
 /// Cell (x, y) may show something else now: the next `flush` looks at it.
 fn touch(x: u64, y: u64) {
+    if selected() != 0 { return }
     let d = dirty(y)
     let lo = d & 0xffffffff
     let hi = d >> 32
@@ -640,6 +673,7 @@ fn touch(x: u64, y: u64) {
 
 /// Every cell of the grid, as `touch` each.
 fn touch_all() {
+    if selected() != 0 { return }
     let cols = sv(S_COLS)
     let rows = sv(S_ROWS)
     var y: u64 = 0
@@ -673,6 +707,7 @@ fn front_reset(v: u64) {
 /// CUR_BIT where the cursor is drawn and PTR_BIT where the arrow is. A run of such cells is drawn a pixel row at a time
 /// (`blit`); the arrow's cell alone (`draw_arrow`). Nothing while the display is held: what is touched stays touched.
 fn flush() {
+    if selected() != 0 { return }
     if sv(S_HELD) != 0 {
         return
     }
@@ -991,7 +1026,35 @@ fn add_spent(c: u64) {
 /// px19's pixel copy (REP MOVSQ of the framebuffer onto itself, about
 /// 23 MB of reads a line through the write-combining mapping of kasumi's
 /// GPU) runs only under the `fbread` word.
+// Move complete eight-byte cells upward. Split at both page boundaries;
+// unlike a visible scroll no dirty spans or framebuffer reads are needed.
+fn scroll_private() {
+    let cols = sv(S_COLS)
+    var dst = sv(S_TOP) * cols
+    let last = (sv(S_END) - 1) * cols
+    while dst < last {
+        let src = dst + cols
+        var n = last - dst
+        if n > 512 - dst % 512 { n = 512 - dst % 512 }
+        if n > 512 - src % 512 { n = 512 - src % 512 }
+        // # Safety: both ranges fit their frames. The forward copy always
+        // consumes a cell before overwriting it, even for overlapping rows.
+        unsafe { pax_fb_copy(cell_address(dst), cell_address(src), n * 8) }
+        dst += n
+    }
+    let c = blank()
+    while dst < last + cols {
+        put_cell(dst, c)
+        dst += 1
+    }
+    bump(S_SCROLLS)
+}
+
 fn scroll() {
+    if selected() != 0 {
+        scroll_private()
+        return
+    }
     if get_readback() && sv(S_HELD) == 0 {
         scroll_readback()
         return
@@ -2222,6 +2285,7 @@ pub fn scale() -> u64 { sv(S_SCALE) }
 /// sequence. Keep drawing deferred through the clear and replay; give_back
 /// invalidates the front grid and draws the complete picture with margins.
 pub fn emergency(first: u64) {
+    select_line(0)
     if sv(S_ON) == 0 || sv(S_BOOT) != 0 { return }
     put_sv(S_ON, 0) // a second fault in the redraw must not enter it again
     put_sv(S_HELD, 1)
@@ -2264,4 +2328,44 @@ pub fn emergency(first: u64) {
         seq += 1
     }
     give_back()
+}
+
+// A hidden parser is initialized only once, after the two vectors exist.
+const S_GRID_PAGES: u64 = 85
+
+pub fn start_line(state: u64) {
+    let w = sv(S_COLS)
+    let h = sv(S_ROWS)
+    let format = sv(S_FORMAT)
+    select_line(state)
+    put_sv(S_GRID_PAGES, (w * h + 511) / 512)
+    put_sv(S_COLS, w)
+    put_sv(S_ROWS, h)
+    put_sv(S_END, h)
+    put_sv(S_FORMAT, format)
+    put_sv(S_FG, 7)
+    put_sv(S_VISIBLE, 1)
+    put_sv(S_ON, 1)
+    reset_palette()
+    save_cursor()
+    var grid: u64 = 0
+    while grid < 2 {
+        put_sv(S_ALT, grid)
+        var i: u64 = 0
+        while i < w * h {
+            let n = if w * h - i < 512 { w * h - i } else { 512 }
+            // # Safety: one page of the new line; only whole cells.
+            unsafe { pax_fb_fill(cell_address(i), BLANK, n) }
+            i += n
+        }
+        grid += 1
+    }
+    put_sv(S_ALT, 0)
+    select_line(0)
+}
+
+/// Already under the kernel lock. Only the selected private parser takes
+/// the byte; a hidden line has no physical cursor and no serial mirror.
+pub fn line_byte(b: u64) {
+    if selected() != 0 { feed(b) }
 }
