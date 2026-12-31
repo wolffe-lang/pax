@@ -581,7 +581,8 @@ flex_bg, metadata_csum, huge_file, dir_index, dir_nlink, ext_attr, extra_isize a
 when the mount names `ext4`: `mount -t ext4`, an fstab line, or `rootfstype=ext4`. Its files, directories and links
 read through their trees; a damaged tree, directory or link answers EIO on its own path. Unsupported features are refused.
 PAX checks a journal that needs recovery before replaying it, then finishes what the volume's orphan list says was cut
-short: a deleted file is freed, a file being shortened is cut to its size. A damaged list is refused by name. PAX puts
+short: a deleted file is freed, a file being shortened is cut to its size. A damaged list is refused by name. An ext3
+volume's list is finished the same way, but a damaged one is only reported there and the volume mounts. PAX puts
 nothing on the list itself yet: a power cut while it shortens a file of many pieces leaves the file at a size between the
 old and the new, and one while it deletes such a file leaves its space in use until `e2fsck -f` runs.
 A node's eh_max is the room the node has or one or two under it, which e2fsck accepts (measured at rooms of 4, 84

@@ -2257,8 +2257,8 @@ tiers at one and four, and the run says which set it chose and holds its count t
 
 ## The block layer's counters (px261)
 
-`/proc/pax-io` prints eleven lines, each `NAME key count ...`, then kernel/ext2's `ext2-dir` line (px264), then the
-disk waits' lines and the devices with blocks given up, every count since the boot, so a reader takes two readings
+`/proc/pax-io` prints eleven lines, each `NAME key count ...`, then kernel/ext2's `ext2-dir` line (px264) and its
+`ext2-lists`, then the disk waits' lines and the devices with blocks given up, every count since the boot, so a reader takes two readings
 and subtracts. They have a file of their own, beside /proc/pax-cpus, which lists every processor; every line of
 either file is written (below, "The files that list every processor"). Counting changes no request: no read, write,
 wait or order is added or moved, and every count is kept where the request's books already are (`request` for a
@@ -2298,6 +2298,7 @@ request waited for, `reap` for the queue's and the chain's).
   the directory blocks they and listings read (`find-blocks`, `list-blocks`), the hints' `hits`, `candidates` and
   collisions (`false`), `seeded` blocks, `discards`, `drops`, `evictions`, `refused` pages, `eio` answers, and
   `pages` held now and at `peak-pages`, and the entries a table's doubling `moved`.
+- `ext2-lists`: `left`, the mounts since the boot that left an ext3 volume's damaged orphan list as it was.
 - `io`, `io-under` and `io-late`: the disk waits, as they were on /proc/pax-cpus before they moved here. `io`: the
   requests a processor awaited holding the kernel lock and off it, the most image spans an exec copied within one
   hold, and the first disk's reads; `io-under`: the requests awaited under the lock by origin, and the data buffers'

@@ -1629,6 +1629,7 @@ fn ready_line(base: u64, at: u64, label: str, v: u64) -> u64 {
 ///   ext2-dir             px264: kernel/ext2's directory readers (`volume.dir_count`): lookups, the directory blocks
 ///                        they and listings read, the hints' hits, candidates, collisions, seeded blocks, discards,
 ///                        drops, evictions, refused pages, EIO answers, pages now and at peak, entries moved
+///   ext2-lists left N    the mounts that left an ext3 volume's damaged orphan list as it was (`volume.lists_left`)
 /// then the disk waits' lines (pax#849, pax#913, pax#957; before px261 on /proc/pax-cpus), each as it was there:
 ///   io                   the requests awaited holding the kernel lock and off it, the exec holds, disk 0's reads
 ///   io-under             the same awaited under the lock by origin, and the data buffers' lends
@@ -1664,6 +1665,8 @@ fn paxio(base: u64) -> u64 {
         n = put_dec(base, n, volume.dir_count(d))
         d += 1
     }
+    n = put_s(base, n, "\next2-lists left ")
+    n = put_dec(base, n, volume.lists_left())
     n = put_b(base, n, 10)
     // pax#849: the disk requests a processor awaited holding the
     // kernel lock (kernel/block's K_UNDER), the file data among them

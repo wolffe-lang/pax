@@ -43,6 +43,8 @@
  *   trunc PATH SIZE              truncate(2)
  *   hold PATH                    open(2) for reading, kept open to the end
  *   sync                         sync(2)
+ *   line PATH WORD               the first line of PATH that begins with
+ *                                WORD, each space a _ (text=)
  *   names DIR N LEN              N empty files, each name its number (from 1)
  *                                in LEN digits; stops at the first refusal
  *   create PATH                  open(2) with O_CREAT and O_EXCL
@@ -457,6 +459,19 @@ int main(int argc, char **argv) {
         } else if (!strcmp(op, "hold") && sscanf(line, "%*s %511s", x) == 1) {
             int fd = open(x, O_RDONLY); /* never closed: the plan's end is the machine's */
             say(line, fd < 0 ? -1 : 0, errno, "");
+        } else if (!strcmp(op, "line") && sscanf(line, "%*s %511s %511s", x, y) == 2) {
+            FILE *f = fopen(x, "r");
+            char got[512] = "", more[600] = "";
+            int e = f ? ENOENT : errno;
+            while (f && e == ENOENT && fgets(got, sizeof got, f))
+                if (!strncmp(got, y, strlen(y))) e = 0;
+            if (f) fclose(f);
+            if (!e) {
+                got[strcspn(got, "\n")] = 0;
+                for (char *c = got; *c; c++) if (*c == ' ') *c = '_';
+                snprintf(more, sizeof more, "text=%s", got);
+            }
+            say(line, e ? -1 : 0, e, more);
         } else if (!strcmp(op, "sync")) {
             sync();
             say(line, 0, 0, "");

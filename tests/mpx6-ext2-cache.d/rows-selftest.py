@@ -345,7 +345,7 @@ def io_reads(c, path, sizes, kinds, kreq, map_on, reuse=None):
 CPUS_IO = "io,io-under,io-late"
 IO11 = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-evict", "io-ahead", "io-map", "io-kind", "io-kreq",
         "io-reuse")
-IO12 = IO11 + ("ext2-dir",)  # px264: kernel/ext2's directory readers
+IO12 = IO11 + ("ext2-dir", "ext2-lists")  # px264: kernel/ext2's directory readers; the lists its mounts left
 IOALL = IO12 + ("io", "io-under", "io-late", "io-given-up-total", "text-refused")
 GIVEN = IO12 + ("io", "io-under", "io-late") + ("io-given-up",) * 16 + ("io-given-up-more", "io-given-up-total",
                                                                         "text-refused")
