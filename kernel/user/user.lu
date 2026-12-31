@@ -1191,7 +1191,9 @@ fn write(fd: u64, buf: u64, len: u64) -> u64 {
     if t == 1 {
         // px48: a background writer of its controlling terminal under
         // TOSTOP is sent SIGTTOU (or told -EIO): kernel/console's `job`.
-        let j = console.job(console.CON, console.J_WRITE)
+        let line = files.console_line(area(), fd)
+        if line == 0 { return NEG_EIO }
+        let j = console.job(line, console.J_WRITE)
         if j != 0 {
             return j
         }
@@ -1261,6 +1263,22 @@ fn write(fd: u64, buf: u64, len: u64) -> u64 {
         return NEG_EFAULT
     }
     let smap = state(U_SMAP)
+    let line = files.console_line(area(), fd)
+    if line != console.CON {
+        let cr = console.onlcr(line)
+        console.begin_hidden(line)
+        var at: u64 = 0
+        while at < len {
+            // # Safety: as in the boot console loop below; no blocking
+            // or switching inside a private parser's byte run.
+            let b = unsafe { pax_peek_user(buf + at, smap) }
+            if b == 10 && cr { screen.line_byte(13) }
+            screen.line_byte(b & 0xff)
+            at += 1
+        }
+        console.end_hidden(line)
+        return len
+    }
     // px129: the screen draws what the write leaves once, at its end; the
     // output processing is read once (nothing changes it inside the write).
     screen.batch_begin()
