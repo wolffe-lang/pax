@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A volume is not made read-only while a deleted file on it is still open.** `mount(2)` with `MS_REMOUNT | MS_RDONLY`, and
+  `umount /`, which does the same, answer `EBUSY` then, as Linux does. They answered 0, and the file's space stayed in use
+  after its last close until `e2fsck` ran. A shutdown does not ask for this and is unchanged.
+
 - **Ctrl+Alt+F1 and on switch between text terminals.** So does Alt+F1 and on. Each keeps its own screen and typing; half a
   typed password never appears on another. A terminal has to be opened by a program first: none has a login yet.
 
