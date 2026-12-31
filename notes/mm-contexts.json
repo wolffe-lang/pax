@@ -177,7 +177,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/files/files.lu",
-    "sha256": "b138864d1ef4c8e8597c3374b262725d6ad1af44768c383705fa86544334a903"
+    "sha256": "5b60e8e2076ef3ce43adcacc78ce43e822045e515a5d1e755eb8f79a2142c7eb"
   },
   "files.copy_from": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -417,7 +417,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/files/files.lu",
-    "sha256": "fb24611ba79a42503f54c1c3a59572f9de3248d74542a157579bcf52365f1fdb"
+    "sha256": "3d605caec09d0843fceb86efa7082484b556d49e75880e7dd8eaeb37a54a05e6"
   },
   "files.setting_write": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -489,7 +489,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "5a39d756b09e9c777e27af639d0de727f093a623f6bf262de8823a5a7fccea42"
+    "sha256": "c3e28d5b340c023a1ed587befea16c59fef3f3eeac29aa1e9928007ad100006e"
   },
   "makeroom.callers": {
     "boundary": "One read of the caller's own count, under its mm word, at the end of a failed call.",
@@ -1209,7 +1209,7 @@
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "95dc182406024d9e0ae5462817505b0f19983e1d0bdf4cd848bfb290f638a2c9"
+    "sha256": "4d1bddbbe3d48b23380bb32b214d0ae7ca23aedde978c55af0af72afb3704fd5"
   },
   "user.file_io_nr": {
     "boundary": "Pure regular-file syscall selector. Only read/write/pread/pwrite/writev are admitted; other kinds keep their existing locking and scheduler protocol.",
@@ -1269,7 +1269,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "4e1830e14574d7e40892299d634deefe62717210831abf2893b6f63f5b21dd0a"
+    "sha256": "61200dea4828c8394a5322fa99d3d4978af2d5a75fe4bcfab2bc847102db946f"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1305,7 +1305,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "4ab0fb3712804af0514f095e567583442843b60ff5de7b2d6b2701e0de1f4ceb"
+    "sha256": "9a9f1395de91e8ba7d71b3ca5b0fdc79d33fabbce37152e39ade488497ff1a7c"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1329,7 +1329,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "4b1637b481f8673d86ed06e95db0016e29f32a7eaf90137dee697015b558aac2"
+    "sha256": "d7f2ceb0a928a0b572f9324ac717c4f7b618095263d1bfbf00c3f50527b27f4d"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
