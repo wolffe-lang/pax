@@ -24,17 +24,17 @@ def check(directory):
     statuses = re.findall(rb'user: lines pid \d+ exit_group (\d+) after \d+ runs\n', rest)
     if not ready or not sep or not mark or not end or len(statuses) != 1:
         raise ValueError('missing guest or serial evidence')
+    before = read_ppm(str(directory / 'lines-ready.ppm'))
+    after = read_ppm(str(directory / 'lines-checked.ppm'))
+    w, h, pixels = before
+    if not w or not h or len(pixels) != 3 * w * h or len(set(pixels)) < 2 or before != after:
+        raise ValueError('tty1 picture incomplete or changed')
     if int(statuses[0]):
         raise ValueError(ERRORS.get(int(statuses[0]), f'probe status {int(statuses[0])}'))
     if not re.search(rb'user: lines pid \d+ exit_group 0 after \d+ runs\n', checked):
         raise ValueError('no successful second session')
     if b'hidden-text' in checked or b'SECOND' in checked:
         raise ValueError('tty2 output on COM1')
-    before = read_ppm(str(directory / 'lines-ready.ppm'))
-    after = read_ppm(str(directory / 'lines-checked.ppm'))
-    w, h, pixels = before
-    if not w or not h or len(pixels) != 3 * w * h or len(set(pixels)) < 2 or before != after:
-        raise ValueError('tty1 picture incomplete or changed')
 
 
 if __name__ == '__main__':
