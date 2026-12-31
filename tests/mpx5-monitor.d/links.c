@@ -26,6 +26,8 @@
 
 #define TOP "/tmp/links"
 #define USER 1000
+#define IN 100 /* where a child hears and answers: above every descriptor its parent has open */
+#define OUT 101
 
 static const char *const kinds[] = {"cwd", "exe", "root"};
 
@@ -97,11 +99,11 @@ static struct child start(const char *prog) {
     if (pipe(a) || pipe(b)) return k;
     k.p = fork();
     if (k.p == 0) {
-        dup2(a[0], 10);
-        dup2(b[1], 11);
-        for (int i = 3; i < 10; i++) close(i);
+        dup2(a[0], IN);
+        dup2(b[1], OUT);
+        for (int i = 3; i < IN; i++) close(i);
         if (prog) { execl(prog, prog, "obey", (char *)0); _exit(9); }
-        obey(10, 11);
+        obey(IN, OUT);
     }
     close(a[0]);
     close(b[1]);
@@ -280,7 +282,7 @@ static void cost(void) {
 int main(int argc, char **argv) {
     int guest = getpid() == 1 && argc < 2;
     char line[1024] = "";
-    if (argc > 1 && !strcmp(argv[1], "obey")) obey(10, 11);
+    if (argc > 1 && !strcmp(argv[1], "obey")) obey(IN, OUT);
     setvbuf(stdout, 0, _IONBF, 0);
     if (guest) {
         mkdir("/dev", 0755);
