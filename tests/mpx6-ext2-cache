@@ -46,6 +46,9 @@ case " ${args[*]-} " in
     *' --rows '*) echo "mpx6-ext2-cache: give-back.py is left out: --rows names the rows of this run" ;;
     *) python3 -I -B "$here/mpx6-ext2-cache.d/give-back.py" "$lupin" || { echo "mpx6-ext2-cache: FAIL give-back.py"; exit 1; } ;;
 esac
+# the walks over the disks' files look at no file in memory, and go on by number after a rest (walks.py: the same way,
+# seconds)
+python3 -I -B "$here/mpx6-ext2-cache.d/walks.py" "$lupin" || { echo "mpx6-ext2-cache: FAIL walks.py"; exit 1; }
 # pax#957's wait record: its rows' judges on canned takes (waitrec.py: each row passed, each planted fault named,
 # "no record" without the record)
 python3 -I -B "$here/mpx6-ext2-cache.d/waitrec.py" --selftest || { echo "mpx6-ext2-cache: FAIL waitrec.py --selftest"; exit 1; }
