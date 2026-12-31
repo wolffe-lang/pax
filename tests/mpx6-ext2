@@ -159,6 +159,13 @@
 #      volume answer EIO every time after; a refusal that heals loses no byte; an ext3 volume's journal
 #      keeps its log, so a second boot replays it, e2fsck clean. Both scripts
 #      run whichever fails. Both self-tests (the judges, no boot) first.
+#   E18 (every tier of rows) a page written through a shared mapping that
+#      gets no block is said: tests/mpx6-ext2.d/full-cache-row's mapping rows
+#      on the first tier's kernel, BIOS, ext4 and ext3, two processors: on a
+#      full volume msync answers ENOSPC; on a disk slower than the writes,
+#      either an error or, after the machine is ended and the journal
+#      replayed, every page as written. e2fsck clean. Its self-test (the
+#      judges, no boot) first. The Linux controls and the copies run by hand.
 #   E17 (px264, every tier of rows) large plain-ext2 directories: tests/
 #      mpx6-ext2.d/dirhint.py's 23 rows on the first tier's kernel, BIOS, one
 #      processor: the exact listing of 8,193 names and of 3,000 whose hint
@@ -1030,6 +1037,18 @@ giveup_rows
 meta_rows
 # --- px264: large directories, and their hints (E17) ----------------------------
 dirhint_rows
+# --- mapped pages that get no block (E18) ---------------------------------------
+cw=$PAX_BUILD/mpx6-ext2-full-cache
+rm -rf "$cw" && mkdir -p "$cw"
+if [ ! -f "$k" ]; then
+    bad "E18: no $cut_tier kernel at $k"
+elif ! bash "$D/full-cache-row" build "$cw" "$k" > "$cw.build.log" 2>&1; then
+    bad "E18 build: $(tail -n 3 "$cw.build.log" | tr '\n' '|')"
+elif bash "$D/full-cache-row" run "$cw" CF-map-ext4 CF-map-ext3 CF-nospace-ext4 CF-nospace-ext3; then
+    say "PASS E18 $cut_tier bios: a page written through a shared mapping that gets no block is said by msync, ext4 and ext3"
+else
+    bad "E18 $cut_tier bios: full-cache-row (its named rows above)"
+fi
 
 [ "$rows" = all ] && xw_rows
 
