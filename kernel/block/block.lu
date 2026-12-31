@@ -1378,8 +1378,9 @@ pub fn start(pml4: u64) -> u64 {
             put_dw(d, D_SECTORS, vblk.sectors(k))
             put_dw(d, D_LBS, vblk.block_size(k))
             put_dw(d, D_FLAGS, (if vblk.read_only(k) { F_RO } else { 0 }) | (if vblk.flushes(k) { F_FLUSH } else { 0 }))
-            put_dw(d, D_MAJOR, 254)
-            put_dw(d, D_MINOR, k * 16)
+            let (ma, mi) = own_numbers(DRV_VIRTIO, k)
+            put_dw(d, D_MAJOR, ma)
+            put_dw(d, D_MINOR, mi)
         } else if k < used {
             let u = k - nv
             let (c, ns) = nvme.name_of(u)
@@ -1402,8 +1403,9 @@ pub fn start(pml4: u64) -> u64 {
             put_dw(d, D_SECTORS, ahci.sectors(u))
             put_dw(d, D_LBS, 512)
             put_dw(d, D_FLAGS, F_FLUSH)
-            put_dw(d, D_MAJOR, 8)
-            put_dw(d, D_MINOR, u * 16)
+            let (ma, mi) = own_numbers(DRV_AHCI, u)
+            put_dw(d, D_MAJOR, ma)
+            put_dw(d, D_MINOR, mi)
         }
         make_stem(d)
         put_st(S_GEN, st(S_GEN) + 1)
@@ -1588,8 +1590,9 @@ fn usb_disk(u: u64, late: bool) -> bool {
     put_dw(d, D_SECTORS, usb_storage.sectors(u))
     put_dw(d, D_LBS, 512)
     put_dw(d, D_FLAGS, (if usb_storage.read_only(u) { F_RO } else { 0 }) | F_FLUSH)
-    put_dw(d, D_MAJOR, 8)
-    put_dw(d, D_MINOR, letter * 16)
+    let (ma, mi) = own_numbers(DRV_USB, letter)
+    put_dw(d, D_MAJOR, ma)
+    put_dw(d, D_MINOR, mi)
     make_stem(d)
     put_st(S_GEN, st(S_GEN) + 1)
     put_dw(d, D_GEN, st(S_GEN))
@@ -1753,8 +1756,37 @@ fn stem_dec(d: u64, at: u64, v: u64) -> u64 {
     i
 }
 
-/// Disk record `d`'s name, from its driver and numbers: `vd` and the
-/// virtio disk's letter, or `nvme<c>n<k>`.
+/// The letters of disk `n` (0 the first) into disk record `d`'s name from byte `at`: a to z, then aa, ab, ... az, ba, on
+/// to zz, then aaa, as Linux goes on (measured to the 300th): the end.
+fn letters(d: u64, at: u64, n: u64) -> u64 {
+    var v = n
+    var w: u64 = 1
+    var span: u64 = 26 // names of `w` letters
+    while v >= span {
+        v -= span
+        span = span * 26
+        w += 1
+    }
+    var i = w
+    while i > 0 {
+        i -= 1
+        stem_set(d, at + i, 97 + v % 26)
+        v = v / 26
+    }
+    at + w
+}
+
+/// Linux's numbers for disk `n` (0 the first) of driver `drv`, a virtio disk or an `sd` one: (major, minor), 16 minors a
+/// disk. A virtio disk's major is one (254 here; Linux gives it at the boot), and its minors go on past 255. The `sd`
+/// disks have 16 majors of 16 disks, 8, 65 to 71 and 128 to 135; the 257th is on 8 again, from minor 256 (measured).
+fn own_numbers(drv: u64, n: u64) -> (u64, u64) {
+    if drv == DRV_VIRTIO { return (254, n * 16) }
+    let g = n / 16 % 16
+    (if g == 0 { 8 } else if g < 8 { 64 + g } else { 120 + g }, n % 16 * 16 + n / 256 * 256)
+}
+
+/// Disk record `d`'s name, from its driver and numbers: `vd` or `sd` and
+/// the disk's letters, or `nvme<c>n<k>`.
 fn make_stem(d: u64) {
     put_dw(d, D_STEM, 0)
     put_dw(d, D_STEM + 1, 0)
@@ -1772,7 +1804,7 @@ fn make_stem(d: u64) {
         stem_set(d, 0, if sd { 115 } else { 118 }) // s or v
         stem_set(d, 1, 100) // d
         // a, b, … (the virtio disk's own number; px78: an sd disk's letter)
-        stem_set(d, 2, 97 + (if sd { dw(d, D_LETTER) } else { dw(d, D_UNIT) }))
+        n = letters(d, 2, if sd { dw(d, D_LETTER) } else { dw(d, D_UNIT) })
     }
     put_dw(d, D_STEMLEN, if n > 16 { 16 } else { n })
 }
@@ -1790,7 +1822,8 @@ fn stem_len(d: u64) -> u64 {
 /// Byte `i` (below `stem_len(d)`) of device `d`'s disk's name.
 fn stem_byte(d: u64, i: u64) -> u64 {
     if d >= count() || dw(disk_of(d), D_STEMLEN) == 0 {
-        return if i == 0 { 118 } else if i == 1 { 100 } else { 97 + d / DPD }
+        // no loop here (above): a letter for the first 26, `?` for a number past them that no disk has
+        return if i == 0 { 118 } else if i == 1 { 100 } else if d / DPD < 26 { 97 + d / DPD } else { 63 }
     }
     (dw(disk_of(d), D_STEM + i / 8) >> ((i % 8) * 8)) & 0xff
 }
@@ -1915,16 +1948,22 @@ pub fn by_name(a: u64, n: u64) -> u64 {
         return DEVS
     }
     let sd = b8(a + o) == 115
-    let letter = b8(a + o + 2)
-    if letter < 97 || letter > 122 {
+    // The letters as `letters` writes them: a is 1, z 26, aa 27. Eight are taken; what follows them must be the number.
+    var letter: u64 = 0
+    var k = o + 2
+    while k < n && k < o + 10 && b8(a + k) >= 97 && b8(a + k) <= 122 {
+        letter = letter * 26 + (b8(a + k) - 96)
+        k += 1
+    }
+    if letter == 0 {
         return DEVS
     }
     // The number, if any: digits, no leading zero.
     var p: u64 = 0
-    var k = o + 3
+    let first = k
     while k < n {
         let c = b8(a + k)
-        if c < 48 || c > 57 || (k == o + 3 && c == 48) || p > 100000 {
+        if c < 48 || c > 57 || (k == first && c == 48) || p > 100000 {
             return DEVS
         }
         p = p * 10 + (c - 48)
@@ -1934,11 +1973,11 @@ pub fn by_name(a: u64, n: u64) -> u64 {
     while x < disks() {
         let drv = dw(x * DPD, D_DRV)
         let is_sd = drv == DRV_AHCI || drv == DRV_USB
-        if sd && is_sd && dw(x * DPD, D_LETTER) == letter - 97 {
+        if sd && is_sd && dw(x * DPD, D_LETTER) == letter - 1 {
             if !discoverable(x * DPD) { return DEVS }
             return part_of(x, p)
         }
-        if !sd && drv == DRV_VIRTIO && dw(x * DPD, D_UNIT) == letter - 97 {
+        if !sd && drv == DRV_VIRTIO && dw(x * DPD, D_UNIT) == letter - 1 {
             return part_of(x, p)
         }
         x += 1
@@ -4449,9 +4488,8 @@ fn add_part_on(k: u64, partno: u64, first: u64, n: u64, kind: u64) -> u64 {
     put_dw(d, D_PARTNO, partno)
     put_dw(d, D_KIND, kind)
     if partno <= 15 && dw(disk, D_DRV) != DRV_NVME {
-        let sd = dw(disk, D_DRV) == DRV_AHCI || dw(disk, D_DRV) == DRV_USB
-        put_dw(d, D_MAJOR, if sd { 8 } else { 254 })
-        put_dw(d, D_MINOR, (if sd { dw(disk, D_LETTER) } else { dw(disk, D_UNIT) }) * 16 + partno)
+        put_dw(d, D_MAJOR, dw(disk, D_MAJOR)) // the 15 minors after its disk's
+        put_dw(d, D_MINOR, dw(disk, D_MINOR) + partno)
     } else {
         // px75: every NVMe partition, and a virtio one past 15:
         // the lowest free minor, asked before this record says 259
