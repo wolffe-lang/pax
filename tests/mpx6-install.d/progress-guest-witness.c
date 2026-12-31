@@ -51,7 +51,7 @@ int main(void)
     free(line);
     if (ferror(f) || fclose(f) != 0 || fflush(stdout) != 0 || !token) return 125;
     /* One process an apply: what a run holds is given back before the next. */
-    static const char *const cases[] = {"quiet", "whole", "cut", "broken"};
+    static const char *const cases[] = {"prior", "quiet", "whole", "cut", "broken"};
     int result = 0;
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases) && result == 0; i++) {
         char *args[] = {"/bin/pax-progress", "--case", (char *)cases[i], "--confirm", token, NULL};

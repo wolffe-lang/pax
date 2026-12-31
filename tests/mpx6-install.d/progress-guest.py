@@ -115,7 +115,7 @@ def check(text, failure):
     lines = text.split('\n')
     if text.count('PROGRESS-DRYRUN-EXIT-0\n') != 1 or text.count('PROGRESS-EXIT-0\n') != 1:
         raise RuntimeError(f'the guest program did not finish; output ends with {text[-2500:]!r}')
-    for name, outcome, lost in (('quiet', 'ok', 'false'), ('whole', 'ok', 'false'), ('cut', 'ok', 'true'),
+    for name, outcome, lost in (('prior', 'ok', 'false'), ('quiet', 'ok', 'false'), ('whole', 'ok', 'false'), ('cut', 'ok', 'true'),
                                 ('broken', 'command_failed', 'false')):
         want = f'APPLY-END {name} outcome={outcome} lost={lost}'
         if lines.count(want) != 1:
@@ -137,9 +137,14 @@ def check(text, failure):
     if len({tuple(v) for v in disks.values()}) != 1 or len(disks['quiet'][0]) != 64:
         raise RuntimeError(f'first MiB differs with the listener: {disks}')
     console = block(lines, 'quiet')
+    # For the record: the blank-disk install's lines that an installed disk does not repeat.
+    for line in block(lines, 'prior'):
+        if line not in console:
+            print(f'NOTE blank disk only: {line}', flush=True)
     for name in ('whole', 'cut'):
         if block(lines, name) != console:
-            raise RuntimeError(f'{name}: phase or checksum lines differ from the run with no listener')
+            differ = sorted(set(block(lines, name)) ^ set(console))
+            raise RuntimeError(f'{name}: lines differ from the run with no listener: {differ}')
     if not any(line.startswith('phase result: complete') for line in console):
         raise RuntimeError('the run with no listener did not report completion')
     room = sum(len(line) + 1 for line in whole[:7]) + 20
