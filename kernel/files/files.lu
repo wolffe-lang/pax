@@ -3003,7 +3003,7 @@ fn display_hold(a: u64, i: u64, me: u64, n: u64) -> u64 {
     let hold_epoch = if cred.privileged(a) { 0 } else { display.epoch() }
     let got = display.hold(me, sched.self_lead(), name_word(0), name_word(8), hold_epoch)
     if got != display.HELD {
-        return neg(if got == display.BUSY { EBUSY } else { ENODEV }) // busy too while another text terminal is shown
+        return neg(ENODEV) // busy too while another text terminal is shown
     }
     put_ofw(i, O_HOLD, display.number())
     put_ofw(i, O_TOLD, 0)
