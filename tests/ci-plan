@@ -446,6 +446,8 @@ expect("P2 the pty module, the console and the pty probe reach mpx5-pty (px111)"
        plan(["kernel/pty/pty.lu", "kernel/console/console.lu", "user/elf/ptyprobe.c"], **pr), "pr", has=["mpx5-pty", "mpx5-jobs", "mpx3-console"], lacks=["mpx2-heap", "census"])
 expect("P2 the console extent witness and its probe select mpx3-console (px157)",
        plan(["tests/mpx3-console-extent", "tests/mpx3-console-extent.d/probe.c"], **pr), "pr", ["mpx3-console"])
+expect("P2 the terminal switch rows select mpx3-console",
+       plan(["tests/mpx3-switch", "tests/mpx3-switch.d/session.py"], **pr), "pr", ["mpx3-console"])
 expect("P2 the row of COM1 both ways at once selects mpx3-console",
        plan(["tests/mpx3-console-com1", "tests/mpx3-console-com1.d/line.py", "tests/mpx3-console-com1.d/both.c"], **pr), "pr", ["mpx3-console"])
 expect("P2 the pty references, rulings, checker and builder are mpx5-pty's alone (px111)",
