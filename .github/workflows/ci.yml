@@ -2021,7 +2021,7 @@ jobs:
   # and on ext2, ext3 and ext4 as Linux answers it, four races whose counts are exact whoever wins, the same races by a
   # program that looks first and must lose files, an unreadable directory, a read-only volume, e2fsck clean after.
   mpx6-noreplace:
-    needs: plan
+    needs: [plan, runner-packages]
     if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-noreplace')
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
@@ -2032,11 +2032,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/cache/restore@v4
+        id: runner-debs
+        with:
+          path: .pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
       - name: qemu, ovmf, xorriso, binutils, gcc, e2fsprogs (apt)
         timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
         run: |
-          sudo tools/apt-update
-          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 ovmf xorriso binutils gcc libc6-dev e2fsprogs
+          python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev curl e2fsprogs
           qemu-system-x86_64 --version
           gcc --version | head -n 1
           dpkg -s libc6 | grep -E '^(Package|Version):'
