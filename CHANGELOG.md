@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Copying files is faster, and other programs wait less for it.** A copy (`cp`, and every program that uses `sendfile` or
+  `copy_file_range`) read its source in single blocks of 4 KiB and held up all other programs while it waited for each. It now
+  asks for up to 128 KiB at once and lets the others run meanwhile. A virtio disk now takes that much in one request too, as
+  AHCI and NVMe disks did. On a slow disk with other writes waiting, the rest of a copy no longer holds the others up.
+
 - **`sync` no longer passes over a volume when another one is unmounted meanwhile.** It could answer without having written the
   next volume, whose last changes a power cut then lost.
 
