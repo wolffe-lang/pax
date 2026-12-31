@@ -586,6 +586,10 @@ pub const BOUNCE_PAGES: u64 = 32
 /// Device flags.
 pub const F_RO: u64 = 1
 pub const F_FLUSH: u64 = 2
+// A mounted volume with no journal is on the device (`order_begin`): its metadata, and data new to a file, reach the disk
+// in the order of their runs, and the first such write the disk refuses twice is the last (`stop`, F_STOPPED).
+const F_ORDERED: u64 = 4
+const F_STOPPED: u64 = 8
 
 // A buffer header's words.
 const H_KEY: u64 = 0 // (dev + 1) << 50 | shift << 48 | block; 0 none (px79: the device in 14 bits, 516 of them; 8 before)
@@ -644,6 +648,14 @@ const B_SPLIT: u64 = 67108864
 // has failed and whose syncs write nothing; never more, so a disk that refuses every write costs the hand one request
 // a buffer.
 const B_TRIED: u64 = 134217728
+// File data in a block the file did not have before, not yet written: what is on the disk there is another file's old data,
+// so its refused write stops an ordered volume, as its metadata's does. Set by `new_data`, gone with the write.
+const B_NEW: u64 = 1073741824
+// Of a stopped volume: never written again, kept for the reads until the unmount or until no other buffer can be had. Counted
+// as given up when it was marked (`halt`).
+const B_STOP: u64 = 2147483648
+// New data the queue had refused once: queued again, in a request of its own.
+const B_TWICE: u64 = 36028797018963968
 const B_FT_SHIFT: u64 = 32
 const B_FT: u64 = 281470681743360
 /// pax#923: the turns a refused write is kept for its retries before it is given up.
@@ -2521,12 +2533,20 @@ fn reap(disk: u64, force: bool) -> bool {
         if op == vblk.T_OUT {
             kbump(K_WRITES, 1)
             if s == vblk.S_OK && fl & (B_AGAIN | B_DIRTY | B_META | B_JMETA | B_JRUN | B_SN) == B_DIRTY {
-                put_hw(b, H_FLAGS, fl & !B_DIRTY)
+                put_hw(b, H_FLAGS, fl & !(B_DIRTY | B_NEW | B_TWICE))
                 put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
             } else {
                 put_hw(b, H_FLAGS, fl & !B_AGAIN)
             }
-            if s == vblk.S_OK { written_well(b) } else { refused(b, n == 1) } // pax#923: its alone when the request was
+            if s == vblk.S_OK {
+                written_well(b)
+            } else if fl & (B_NEW | B_TWICE) == B_NEW && ordered_on(d) {
+                put_hw(b, H_FLAGS, hw(b, H_FLAGS) | B_TWICE)
+                enqueue(b, B_WQ) // once more, alone (`launch`)
+            } else {
+                refused(b, n == 1) // pax#923: its alone when the request was
+                if n == 1 && fl & B_NEW != 0 && ordered_on(d) { stop_at(b) }
+            }
         } else if s == vblk.S_OK {
             put_hw(b, H_FLAGS, fl | B_VALID | B_REF)
         } else {
@@ -2589,6 +2609,7 @@ fn launch(disk: u64) {
     var n: u64 = 0
     var data: u64 = 0
     var slot = pick
+    if hw(pick, H_FLAGS) & B_TWICE != 0 { most = 1 }
     while slot != NB && n < most && (blk + n + 1) * per <= dw(d, D_SECTORS) {
         if want == B_WQ && hw(slot, H_FLAGS) & (B_META | B_JMETA | B_JRUN | B_JCOM | B_RESV | B_SN) != 0 {
             dequeue(slot) // not a plain file's data any more: its own path writes it
@@ -2605,7 +2626,7 @@ fn launch(disk: u64) {
         let nx = find(key(d, bsize, blk + n))
         // pax#970: file data and a volume's own blocks never in one request: a read that fails is a reader's or a
         // journal's fault by what it was for (AIO_DATA, `reap`)
-        slot = if nx != NB && hw(nx, H_FLAGS) & want != 0 && hw(nx, H_FLAGS) & B_DATA == hw(pick, H_FLAGS) & B_DATA { nx } else { NB }
+        slot = if nx != NB && hw(nx, H_FLAGS) & want != 0 && hw(nx, H_FLAGS) & B_TWICE == 0 && hw(nx, H_FLAGS) & B_DATA == hw(pick, H_FLAGS) & B_DATA { nx } else { NB }
     }
     if n == 0 {
         return
@@ -3349,7 +3370,8 @@ const AIO_KIND: u64 = 74 // the request with the driver: 0 the cache's buffers (
 const AIO_CSEQ: u64 = 75 // a chain request's first entry
 const CH_HEAD: u64 = 80 // the first entry not finished
 const CH_TAIL: u64 = 81 // the next entry's sequence
-const CH_FAIL: u64 = 82 // nonzero while the run at the head failed: its entries up to its MARK are given up
+const CH_FAIL: u64 = 82 // nonzero while the run at the head failed: its entries up to its MARK are given up (2: they go on, the MARK says the failure)
+const CH_TWICE: u64 = 83 // the entries before this sequence, from the head on, were refused once: sent again, each alone
 const CH_RING: u64 = 96 // the ring's frames (kernel addresses), CH_FRAMES words
 // An entry's words.
 const E_OP: u64 = 0 // vblk.T_IN, T_OUT, T_FLUSH, or OP_MARK
@@ -3361,6 +3383,7 @@ const E_SLOT: u64 = 5 // a HOME write's buffer slot + 1, 0 none
 const E_KEY: u64 = 6 // its buffer's key; a MARK's status (1: its run failed)
 const E_TAG: u64 = 7 // EF_OWN (bit 0), the origin (O_*, bits 8-15), the sequence (from bit 16)
 const EF_OWN: u64 = 1 // the frame is the chain's: given back when the entry is finished
+const EF_VITAL: u64 = 4 // an ordered volume's metadata or new data (`vital`): refused twice, it stops the volume
 const EF_LENT: u64 = 2 // pax#913: the frame is its buffer's, lent (B_LENT); freed at the end only when the buffer left it
 const OP_MARK: u64 = 256
 
@@ -3509,7 +3532,7 @@ fn ch_finish(e: u64, ok: bool, alone: bool) {
         var g = (f & !B_SN) | (n << B_SN_SHIFT)
         kbump(K_WRITES, 1)
         if ok && n == 0 && g & (B_CHG | B_DIRTY | B_JRUN | BUSY) == B_DIRTY {
-            g = g & !(B_DIRTY | B_JMETA | B_META | B_CLASS)
+            g = g & !(B_DIRTY | B_JMETA | B_META | B_CLASS | B_NEW)
             put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
         }
         // pax#913: a lent write's end: the frame is the buffer's alone again while the buffer still holds it
@@ -3534,7 +3557,25 @@ fn ch_finish(e: u64, ok: bool, alone: bool) {
 fn ch_reaped(f: u64, ok: bool) {
     let c0 = rd(f + AIO_CSEQ * 8)
     let n = rd(f + AIO_N * 8)
+    let e0 = ch_entry(f, c0)
     var i: u64 = 0
+    // An ordered volume's refused write: once more, each block alone, the entries left at the head. Then it is refused.
+    let home = !ok && e0 != 0 && ew(e0, E_OP) == vblk.T_OUT && ew(e0, E_SLOT) != 0 && ordered_on(ew(e0, E_DEV))
+    if home && c0 >= rd(f + CH_TWICE * 8) {
+        while i < n {
+            if ew(ch_entry(f, c0 + i), E_TAG) & EF_VITAL != 0 {
+                wr(f + CH_TWICE * 8, c0 + n)
+                wr(f + AIO_KIND * 8, 0)
+                return
+            }
+            i += 1
+        }
+    }
+    let ends = home && n == 1 && ew(e0, E_TAG) & EF_VITAL != 0
+    let s1 = if ends { ew(e0, E_SLOT) } else { 0 }
+    let sector = if ends { ew(e0, E_SECTOR) } else { 0 }
+    let d = if ends { ew(e0, E_DEV) } else { 0 }
+    i = 0
     while i < n {
         let e = ch_entry(f, c0 + i)
         if e != 0 {
@@ -3543,7 +3584,13 @@ fn ch_reaped(f: u64, ok: bool) {
         i += 1
     }
     if !ok {
-        wr(f + CH_FAIL * 8, 1)
+        // an ordered volume's run goes on: a stopped volume's blocks are kept back by name (`ch_settle`), and data that was
+        // the file's own already is nothing its metadata waits for
+        wr(f + CH_FAIL * 8, if home { 2 } else { 1 })
+    }
+    if ends {
+        let (sd, blk, bsize) = parts(s1 - 1)
+        if sd == d && blk * (bsize / 512) == sector { stop_at(s1 - 1) } else { stop(d, sector / 8, KIND_NEW) } // its buffer is another's by now
     }
     wr(f + CH_HEAD * 8, c0 + n)
     wr(f + AIO_KIND * 8, 0)
@@ -3566,8 +3613,11 @@ fn ch_settle(disk: u64) {
         if ew(e, E_OP) == OP_MARK {
             put_ew(e, E_KEY, rd(f + CH_FAIL * 8))
             wr(f + CH_FAIL * 8, 0)
-        } else if rd(f + CH_FAIL * 8) != 0 {
+        } else if rd(f + CH_FAIL * 8) == 1 {
             ch_finish(e, false, false) // pax#923: held back unsent behind its run's failure: refused in company
+        } else if ew(e, E_TAG) & EF_VITAL != 0 && dw(ew(e, E_DEV), D_FLAGS) & F_STOPPED != 0 {
+            wr(f + CH_FAIL * 8, 2) // queued before its volume stopped: never sent, whichever run it is of
+            ch_finish(e, false, false)
         } else {
             break
         }
@@ -3596,7 +3646,7 @@ fn launch_chain(disk: u64) -> bool {
     var n: u64 = 1
     var sectors = ew(e0, E_N)
     wr(f + AIO_LIST * 8, ew(e0, E_PA))
-    if (op == vblk.T_OUT || op == vblk.T_IN) && sectors == 8 && !(op == vblk.T_OUT && split_entry(e0)) {
+    if (op == vblk.T_OUT || op == vblk.T_IN) && sectors == 8 && !(op == vblk.T_OUT && (split_entry(e0) || head < rd(f + CH_TWICE * 8))) {
         var most = max_sectors(d) / 8
         if most > AIO_MAX { most = AIO_MAX }
         while n < most && head + n < rd(f + CH_TAIL * 8) {
@@ -3658,7 +3708,7 @@ fn ch_drain(disk: u64, upto: u64) {
         return
     }
     var guard: u64 = 0
-    while guard < CHN + 8 {
+    while guard < CHN + 8 + AIO_MAX { // a refused request's entries go once more
         drain(disk)
         ch_settle(disk)
         let head = rd(f + CH_HEAD * 8)
@@ -3693,7 +3743,7 @@ fn snap(s: u64, o: u64) -> bool {
     // # Safety: a frame just taken and the buffer's, bsize bytes each, through the HHDM.
     unsafe { pax_tree_copy(pa + hh(), hw(s, H_PA) + hh(), bsize) }
     let per = bsize / 512
-    if ch_put(disk, vblk.T_OUT, d, blk * per, per, pa, s + 1, hw(s, H_KEY), EF_OWN | (o << 8)) == 0 {
+    if ch_put(disk, vblk.T_OUT, d, blk * per, per, pa, s + 1, hw(s, H_KEY), EF_OWN | (if vital(hw(s, H_FLAGS)) { EF_VITAL } else { 0 }) | (o << 8)) == 0 {
         frames.free(pa)
         return false
     }
@@ -4011,8 +4061,12 @@ fn touches(x: u64, at: u64, n: u64) -> bool {
 /// partition's node into the mounted disk); a write whose extent is not inside the disk, of every claimed device
 /// there. A FLUSH has no sectors: a fault of the disk and of every claimed device on it. A read is a fault of `d`
 /// alone, unless made for a checked plan, a file's reader or a node's raw read. Another disk's devices are never
-/// looked at. Under the kernel lock, as its callers are; no I/O, no allocation.
+/// looked at. A FLUSH that failed stops the volumes with no journal on the disk too (`stop_flush`). Under the kernel lock, as
+/// its callers are; no I/O, no allocation but the list of a stopped volume's lost files.
 fn failed_command(d: u64, op: u64, at: u64, n: u64, purpose: u64) {
+    if op == vblk.T_FLUSH {
+        stop_flush(dw(d, D_DISK)) // the volumes with no journal; a journal's fault is counted below
+    }
     if !present(d) {
         return
     }
@@ -5015,8 +5069,21 @@ fn write_slot(s: u64) -> u64 {
         drain(dw(d, D_DISK))
     }
     dequeue(s)
+    let ends = vital(hw(s, H_FLAGS)) && ordered_on(d)
+    if ends {
+        // what the chain holds goes first (`request` drains it too): a refusal there may stop the volume, this block with it
+        put_st(S_BEHIND, (if hw(s, H_FLAGS) & B_DATA != 0 { O_DATA } else { O_MWRITE }) + 1)
+        ch_drain(dw(d, D_DISK), 0)
+        put_st(S_BEHIND, 0)
+    }
+    if hw(s, H_FLAGS) & B_STOP != 0 {
+        return neg(EIO)
+    }
     let per = bsize / 512
-    let r = rw_as(if hw(s, H_FLAGS) & B_DATA != 0 { O_DATA } else { O_MWRITE }, d, vblk.T_OUT, blk * per, per, hw(s, H_PA))
+    var r = rw_as(if hw(s, H_FLAGS) & B_DATA != 0 { O_DATA } else { O_MWRITE }, d, vblk.T_OUT, blk * per, per, hw(s, H_PA))
+    if r != 0 && ends && ordered_on(d) {
+        r = rw_as(if hw(s, H_FLAGS) & B_DATA != 0 { O_DATA } else { O_MWRITE }, d, vblk.T_OUT, blk * per, per, hw(s, H_PA))
+    }
     kbump(K_WRITES, 1)
     if hw(s, H_FLAGS) & B_DATA != 0 {
         kbump(K_UNDER_DATA, 1) // pax#849: a file's data, awaited under the kernel lock (`request` counted it in K_UNDER)
@@ -5024,10 +5091,11 @@ fn write_slot(s: u64) -> u64 {
     if r == 0 && hw(s, H_FLAGS) & B_DIRTY != 0 {
         // Only a successful home write retires its dirty metadata. A failed
         // slot remains dirty, so the clock hand cannot later evict it as clean.
-        put_hw(s, H_FLAGS, hw(s, H_FLAGS) & !(B_DIRTY | B_JMETA | B_META | B_CLASS))
+        put_hw(s, H_FLAGS, hw(s, H_FLAGS) & !(B_DIRTY | B_JMETA | B_META | B_CLASS | B_NEW))
         put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
     }
     if r == 0 { written_well(s) } else { refused(s, true) } // pax#923: a request of its own
+    if r != 0 && ends { stop_at(s) }
     r
 }
 
@@ -5043,6 +5111,128 @@ fn refused_for(s: u64) -> u64 {
         return 0
     }
     (turn_now() + 65536 - ((f & B_FT) >> B_FT_SHIFT)) & 65535
+}
+
+// --- a volume with no journal stops at its first refused write -------------------------
+//
+// The order such a volume's blocks are written in is what keeps it whole: a name goes before the inode it named, an inode
+// before the name that is to lead to it. A refused block breaks the order for whatever is written after it, the runs already
+// queued included, so nothing is: the disk keeps what a power cut at that moment would leave. The refused request is sent
+// again once, at once, each block alone, before anything else (`ch_reaped`, `reap`, `write_slot`), so one passing fault
+// costs nothing. A refused FLUSH is not tried again: what it was to keep is not known. Data in a block its file had already
+// stops nothing. Journalled volumes, raw writes and volumes of other file systems are as they were.
+
+/// Device `d`'s volume is mounted read-write and has no journal: ordered from here on.
+pub fn order_begin(d: u64) {
+    if present(d) {
+        put_dw(d, D_FLAGS, (dw(d, D_FLAGS) | F_ORDERED) & !F_STOPPED)
+    }
+}
+
+/// It is not any more: what a stop kept leaves the cache.
+pub fn order_end(d: u64) {
+    if !present(d) || dw(d, D_FLAGS) & F_ORDERED == 0 {
+        return
+    }
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        let f = hw(s, H_FLAGS)
+        if f & B_STOP != 0 && f & (BUSY | B_SN) == 0 && key_dev(hw(s, H_KEY)) == d + 1 {
+            give_up(s)
+        }
+        s += 1
+    }
+    put_dw(d, D_FLAGS, dw(d, D_FLAGS) & !(F_ORDERED | F_STOPPED))
+}
+
+/// What is still dirty on device `d`, whose stopped volume goes, given up: its last sync has tried it.
+pub fn drop_refused(d: u64) {
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        let f = hw(s, H_FLAGS)
+        if f & B_DIRTY != 0 && f & (B_JRUN | B_JCOM | BUSY | B_SN | B_RESV) == 0 && hw(s, H_KEY) != 0 && key_dev(hw(s, H_KEY)) == d + 1 {
+            give_up(s)
+        }
+        s += 1
+    }
+    say_given()
+}
+
+pub fn stopped(d: u64) -> bool {
+    base() != 0 && present(d) && dw(d, D_FLAGS) & F_STOPPED != 0
+}
+
+fn ordered_on(d: u64) -> bool {
+    dw(d, D_FLAGS) & (F_ORDERED | F_STOPPED) == F_ORDERED && !gone(d)
+}
+
+/// Whether a buffer of flags `f` holds what an ordered volume must not lose and go on.
+fn vital(f: u64) -> bool {
+    f & (B_META | B_JMETA) == B_META || f & (B_NEW | B_DATA) == (B_NEW | B_DATA)
+}
+
+/// Block `blk` of device `d` is new to its file: `fresh_data` has just given its buffer.
+pub fn new_data(d: u64, blk: u64, bsize: u64) {
+    let s = find(key(d, bsize, blk))
+    if s != NB && dw(d, D_FLAGS) & F_ORDERED != 0 {
+        put_hw(s, H_FLAGS, hw(s, H_FLAGS) | B_NEW)
+    }
+}
+
+/// Slot `s`, dirty and vital, on a stopped volume: never written. Counted once, as a block given up is.
+fn halt(s: u64) {
+    dequeue(s)
+    let f = hw(s, H_FLAGS)
+    if f & B_STOP != 0 {
+        return
+    }
+    let d = key_dev(hw(s, H_KEY)) - 1
+    put_hw(s, H_FLAGS, (f & !(B_SPLIT | B_TWICE)) | B_STOP | B_FAILED | B_TRIED)
+    lose_owner(d, owner(s))
+    if f & B_META != 0 {
+        bump_dw(d, D_GMETA, 1)
+    }
+    bump_dw(d, D_GIVEN, 1)
+    kbump(K_GIVEN, 1)
+}
+
+/// Device `d`'s volume stops: block `blk`, of kind `kind` (its order class, or KIND_NEW), was refused twice.
+fn stop(d: u64, blk: u64, kind: u64) {
+    if !ordered_on(d) {
+        return
+    }
+    put_dw(d, D_FLAGS, dw(d, D_FLAGS) | F_STOPPED)
+    put_dw(d, D_GMETA_BLK, blk)
+    put_dw(d, D_GMETA_KIND, kind)
+    var s: u64 = 0
+    while s < st(S_MADE) {
+        let f = hw(s, H_FLAGS)
+        if f & B_DIRTY != 0 && vital(f) && key_dev(hw(s, H_KEY)) == d + 1 {
+            halt(s)
+        }
+        s += 1
+    }
+}
+
+/// What `given_meta_last` answers as its kind for data new to a file, and for a FLUSH.
+pub const KIND_NEW: u64 = 64
+pub const KIND_FLUSH: u64 = 65
+
+fn stop_at(s: u64) {
+    let (d, blk, _b) = parts(s)
+    let f = hw(s, H_FLAGS)
+    stop(d, blk, if f & B_META != 0 { (f & B_CLASS) >> B_CLASS_SHIFT } else { KIND_NEW })
+}
+
+/// A FLUSH of disk `disk` failed: no write since the last good one is known to be kept, whichever volume's it was.
+fn stop_flush(disk: u64) {
+    var d: u64 = 0
+    while d < count() {
+        if present(d) && dw(d, D_DISK) == disk {
+            stop(d, 0, KIND_FLUSH)
+        }
+        d += 1
+    }
 }
 
 /// pax#923: slot `s`'s write refused. `alone`: in a request of its own, so the refusal is its: a dirty buffer marked
@@ -5071,8 +5261,8 @@ fn plain_data(f: u64) -> bool {
 /// pax#923: slot `s` written well: its refusal marks gone.
 fn written_well(s: u64) {
     let f = hw(s, H_FLAGS)
-    if f & (B_FAILED | B_SPLIT | B_TRIED) != 0 {
-        put_hw(s, H_FLAGS, f & !(B_FAILED | B_FT | B_SPLIT | B_TRIED))
+    if f & (B_FAILED | B_SPLIT | B_TRIED | B_TWICE) != 0 {
+        put_hw(s, H_FLAGS, f & !(B_FAILED | B_FT | B_SPLIT | B_TRIED | B_TWICE))
     }
 }
 
@@ -5118,6 +5308,14 @@ fn give_up(s: u64) {
     if f & B_JMETA != 0 {
         fault(d)
         bump_dw(d, D_GLOG, 1) // the pull fix (part 5): the unmount line's L
+    }
+    if f & B_STOP != 0 {
+        // counted when its volume stopped (`halt`)
+        put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
+        io_evict(s, EV_GIVEN)
+        unhash(s)
+        put_hw(s, H_FLAGS, 0)
+        return
     }
     if f & B_JMETA == 0 {
         lose_owner(d, owner(s)) // the pull fix (part 5): before `unhash` clears it; a logged block's log keeps it
@@ -5334,15 +5532,15 @@ pub fn give_up_aged() -> u64 {
     var n: u64 = 0
     var s: u64 = 0
     while s < st(S_MADE) {
-        if givable(s) && refused_for(s) >= GIVE_TURNS && give_or_land(s) {
+        if givable(s) && hw(s, H_FLAGS) & B_STOP == 0 && refused_for(s) >= GIVE_TURNS && give_or_land(s) {
             n += 1
         }
         s += 1
     }
     if n != 0 {
         put_st(S_GIVES, st(S_GIVES) + 1)
-        say_given()
     }
+    say_given() // what a stop counted since the last turn too
     n
 }
 
@@ -5692,7 +5890,7 @@ fn victim() -> u64 {
 fn meta_waiting() -> bool {
     var s: u64 = 0
     while s < st(S_MADE) {
-        if hw(s, H_FLAGS) & (B_DIRTY | B_META | B_JRUN) == (B_DIRTY | B_META) {
+        if hw(s, H_FLAGS) & (B_DIRTY | B_META | B_JRUN | B_STOP) == (B_DIRTY | B_META) {
             return true
         }
         s += 1
@@ -6016,8 +6214,12 @@ fn mark(d: u64, blk: u64, bsize: u64, c: u64, data: bool) -> u64 {
     }
     // pax#849: changed while its write is with the driver: it stays dirty when that completes
     // pax#849: and changed while a copy of it is in its disk's chain: that copy's write leaves it dirty
-    let kept = as_data(f & !(B_META | B_CLASS), data) | (if f & B_IO != 0 { B_AGAIN } else { 0 }) | (if f & B_SN != 0 { B_CHG } else { 0 })
+    let kept = as_data(f & !(B_META | B_CLASS | (if data { 0 } else { B_NEW })), data) | (if f & B_IO != 0 { B_AGAIN } else { 0 }) | (if f & B_SN != 0 { B_CHG } else { 0 })
     put_hw(s, H_FLAGS, if c == 0 { kept | B_DIRTY } else { kept | B_DIRTY | B_META | ((c - 1) << B_CLASS_SHIFT) })
+    if dw(d, D_FLAGS) & F_STOPPED != 0 && vital(hw(s, H_FLAGS)) {
+        halt(s)
+        return if st(S_POLICY) == WRITE_THROUGH { neg(EIO) } else { 0 }
+    }
     if st(S_POLICY) == WRITE_THROUGH && f & (B_JRUN | B_JCOM) == 0 {
         // pax#849: its copy appended to the disk's chain, in the order the call makes its changes, and waited for
         // when the call ends (P2, `p2_end`), not here in its middle
@@ -6179,7 +6381,7 @@ pub fn order_run(d: u64) -> u64 {
 /// pax#849: whether a dirty buffer of flags `f` is one a run writes: no
 /// journal holds it, and it has no copy in a chain that is as it is now.
 fn unwritten(f: u64) -> bool {
-    f & (B_DIRTY | B_JRUN | B_JCOM) == B_DIRTY && (f & B_SN == 0 || f & B_CHG != 0)
+    f & (B_DIRTY | B_JRUN | B_JCOM | B_STOP) == B_DIRTY && (f & B_SN == 0 || f & B_CHG != 0)
 }
 
 /// pax#849: a run appended to device `d`'s disk's chain: with `data` the
@@ -6276,11 +6478,13 @@ fn ordered(d: u64, data: bool) -> u64 {
 /// `ordered`, and whether a write is not FLUSHed yet.
 fn ordered_owed(d: u64, data: bool) -> (u64, bool) {
     var owed = false
+    var err: u64 = 0
     if data {
         let (n, e) = pass(d, 0)
-        if e != 0 {
+        if e != 0 && dw(d, D_FLAGS) & F_ORDERED == 0 {
             return (e, true)
         }
+        err = e // an ordered volume's: data the file had already, or the volume has stopped and nothing below is left
         owed = n > 0
     }
     var c: u64 = 1
@@ -6303,7 +6507,7 @@ fn ordered_owed(d: u64, data: bool) -> (u64, bool) {
         }
         c += 1
     }
-    (0, owed)
+    (err, owed)
 }
 
 /// px151: a buffer's class + 1 (0: none).
@@ -6317,7 +6521,7 @@ fn waiting(d: u64, c: u64) -> bool {
     var s: u64 = 0
     while s < st(S_MADE) {
         let f = hw(s, H_FLAGS)
-        if f & (B_DIRTY | B_JRUN | B_JCOM) == B_DIRTY && class_of(f) == c && key_dev(hw(s, H_KEY)) == d + 1 {
+        if f & (B_DIRTY | B_JRUN | B_JCOM | B_STOP) == B_DIRTY && class_of(f) == c && key_dev(hw(s, H_KEY)) == d + 1 {
             return true
         }
         s += 1
@@ -6335,7 +6539,7 @@ fn pass(d: u64, c: u64) -> (u64, u64) {
     while s < st(S_MADE) {
         // px68: a running transaction's buffer is the journal's to write
         let f = hw(s, H_FLAGS)
-        if f & (B_DIRTY | B_JRUN | B_JCOM) == B_DIRTY && class_of(f) == c && key_dev(hw(s, H_KEY)) == d + 1 {
+        if f & (B_DIRTY | B_JRUN | B_JCOM | B_STOP) == B_DIRTY && class_of(f) == c && key_dev(hw(s, H_KEY)) == d + 1 {
             let w = write_slot(s)
             if w != 0 && err == 0 {
                 err = w

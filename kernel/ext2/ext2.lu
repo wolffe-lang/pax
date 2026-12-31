@@ -198,6 +198,9 @@
 //!   goes to the disk at once, after the inode it names, before the
 //!   pointer to it.
 //!
+//! A write the disk refuses ends the order: kernel/block writes nothing of the volume's metadata after it (`order_begin`,
+//! `stop`; pax#1296), so what `settle` appended and never heard of again is never overtaken.
+//!
 //! What a cut leaves is then at most leaks: bits set that nothing holds, an
 //! inode with no name, counts behind. Not covered (no journal): a cut in
 //! the middle of a sync can leave a file's `i_blocks` or size behind the
@@ -1224,6 +1227,7 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
             // Keep its device claimed until reboot rather than reuse dirty buffers.
             if w != 0 { return w }
             if vw(v, V_JNL) != 0 && journal.failed(v) { return neg(EIO) }
+            if vw(v, V_JNL) == 0 { block.order_begin(dev) }
         } else {
             return neg(EIO)
         }
@@ -2093,6 +2097,9 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     if gone(v) {
         return unmount_gone(v) // the pull fix (part 5)
     }
+    if block.stopped(vw(v, V_DEV)) {
+        return unmount_stopped(v)
+    }
     if vw(v, V_EXT) != 0 && vw(v, V_RO) != 0 && journal.active(v) {
         // W1: a journal the test entry opened on a read-only mount is closed
         // (its last commit, the checkpoint, the log emptied) before the volume
@@ -2129,10 +2136,34 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     // too: the unmount answers it and keeps the volume and its device.
     if vw(v, V_RO) == 0 && vw(v, V_JNL) != 0 && journal.failed(v) { return neg(EIO) }
     dh_volume(v, false) // px264
+    block.order_end(dev)
     block.forget(dev)
     block.release(dev)
     put_vw(v, V_USED, 0)
     r
+}
+
+/// Volume `v`'s unmount after its disk refused a write and it stopped: file data that is still waiting is written, nothing
+/// of its metadata is, the superblock neither, so the disk still says that it was not cleanly unmounted. One line says how
+/// many blocks the disk does not have. Then the volume and its device are let go. 0: fsync and sync said the loss before.
+fn unmount_stopped(v: u64) -> u64 {
+    let dev = vw(v, V_DEV)
+    let _r = block.sync(dev)
+    let _s = meta_lost(v) // said now, when nobody has asked since
+    dh_volume(v, false) // px264
+    log.put("ext2: ")
+    block.put_name(dev)
+    log.put(": unmounted; ")
+    log.dec((block.given(dev) - vw(v, V_GIVEN0)) as int)
+    log.put(" blocks were not written after the disk refused one; not cleanly unmounted: check it (e2fsck -f) before it is used")
+    log.end()
+    block.order_end(dev)
+    block.drop_refused(dev)
+    block.forget(dev)
+    block.release(dev)
+    block.lost_reset(dev)
+    put_vw(v, V_USED, 0)
+    0
 }
 
 /// The pull fix (part 5; pax#921): volume `v`'s unmount once its disk is gone (kernel/tree has found nothing holding
@@ -2259,6 +2290,14 @@ pub fn remount(v: u64, ro: bool, now: u64) -> u64 {
     }
     let dev = vw(v, V_DEV)
     let was = vw(v, V_RO)
+    if block.stopped(dev) {
+        // after a refused write: nothing but waiting file data is written, and no remount makes it writable
+        if !ro { return neg(EROFS) }
+        let _m = meta_lost(v)
+        let _r = block.sync(dev)
+        put_vw(v, V_RO, if was == 0 { 1 } else { was })
+        return 0
+    }
     if ro {
         if was != 0 {
             return 0
@@ -2314,6 +2353,7 @@ pub fn remount(v: u64, ro: bool, now: u64) -> u64 {
     sb_dirty(v, s)
     put_vw(v, V_RO, 0)
     let r = block.sync(dev)
+    if vw(v, V_JNL) == 0 && r == 0 { block.order_begin(dev) }
     if vw(v, V_JNL) != 0 {
         // begin refuses a journal whose device failed during this remount (a
         // mounted-state write the sync then retried): that is no success.
@@ -2359,7 +2399,7 @@ fn gone_journal(v: u64) {
 /// pax#923: whether volume `v` has lost writes since its mount: blocks of its device given up (kernel/block's
 /// `given`) since then.
 pub fn lost(v: u64) -> bool {
-    v < VOLS && vw(v, V_USED) != 0 && block.given(vw(v, V_DEV)) > vw(v, V_GIVEN0)
+    v < VOLS && vw(v, V_USED) != 0 && (block.given(vw(v, V_DEV)) > vw(v, V_GIVEN0) || block.stopped(vw(v, V_DEV)))
 }
 
 /// pax#923: whether volume `v`'s disk is refusing its writes, or has lost some since the mount: kernel/tree then
@@ -2582,7 +2622,11 @@ fn gone(v: u64) -> bool {
 /// pax#923: whether volume `v`'s disk has given up a block of its metadata since the mount; the first time it is seen,
 /// one line names the disk, the block and its kind.
 fn meta_lost(v: u64) -> bool {
-    if v >= VOLS || vw(v, V_USED) == 0 || block.given_meta(vw(v, V_DEV)) <= vw(v, V_GIVENM0) {
+    if v >= VOLS || vw(v, V_USED) == 0 {
+        return false
+    }
+    let stop = block.stopped(vw(v, V_DEV))
+    if !stop && block.given_meta(vw(v, V_DEV)) <= vw(v, V_GIVENM0) {
         return false
     }
     if block.gone(vw(v, V_DEV)) {
@@ -2593,11 +2637,15 @@ fn meta_lost(v: u64) -> bool {
         let (blk, kind) = block.given_meta_last(vw(v, V_DEV))
         log.put("ext2: ")
         block.put_name(vw(v, V_DEV))
-        log.put(": block ")
-        log.dec(blk as int)
-        log.put(", ")
-        put_kind(kind)
-        log.put(", given up (the disk refuses writes): the volume is read-only until it is unmounted")
+        if stop && kind == block.KIND_FLUSH {
+            log.put(": a FLUSH")
+        } else {
+            log.put(": block ")
+            log.dec(blk as int)
+            log.put(", ")
+            put_kind(kind)
+        }
+        log.put(if stop { ", refused by the disk: the volume is read-only until it is unmounted" } else { ", given up (the disk refuses writes): the volume is read-only until it is unmounted" })
         log.end()
     }
     true
@@ -2619,6 +2667,8 @@ fn put_kind(c: u64) {
         log.put("an inode table block")
     } else if c == C_DIR {
         log.put("a directory block")
+    } else if c == block.KIND_NEW {
+        log.put("a file's new data")
     } else {
         log.put("a metadata block")
     }
@@ -4137,6 +4187,7 @@ pub fn wspan(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, u64)
     if a == 0 {
         return (0, 0, 0)
     }
+    if made { block.new_data(vw(v, V_DEV), blk, b) } // on the disk the block still holds what another file left
     block.own(vw(v, V_DEV), blk, b, ino) // the pull fix (part 5): a give-up of it names the inode
     (a + o, n, blk) // px164: `wrote` is given the address back and checks the bytes went there
 }

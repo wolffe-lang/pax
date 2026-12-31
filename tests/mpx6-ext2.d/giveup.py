@@ -31,7 +31,8 @@ Each boot: /m on vda (the failing disk; QEMU blkdebug refuses writes to the bloc
   meta-1         /m/f, 256 KiB, its inode table block refused (debugfs imap), not its data. The probe rewrites it
                  and fsyncs it, waits five turns, reads /other, then creates /m/new, opens /m/f to write a block,
                  fsyncs and syncfs twice. COUNT: 1. RO: ext2's line names vda, the block and "an inode table block",
-                 and says the volume is read-only until it is unmounted. EROFS: the create, and the open or the
+                 and says the volume is read-only until it is unmounted; the disk refused it twice, and nothing of the
+                 volume's metadata is written after (stop.py). EROFS: the create, and the open or the
                  write, answer EROFS. FSYNC, OTHER, IMAGE as count. DATA: the image's /f holds the new bytes (the
                  data landed). LOST: /f's mtime on the image is still the aged one (2000-01-01, set as for count's
                  INODE): the inode's block is what was lost.
@@ -229,7 +230,7 @@ def facts(text, disk="vda"):
          "given": sum(int(n) for n in re.findall(rf"^block: {disk}: (\d+) blocks given up", text, re.M)),
          "proc": re.findall(r"^PROC io-given-up (.*)$", text, re.M),
          "early": re.findall(r"^PROC-EARLY io-given-up (.*)$", text, re.M),
-         "ro": re.findall(rf"^ext2: {disk}: block (\d+), ([a-z ,]+?), given up \(the disk refuses writes\): the volume is "
+         "ro": re.findall(rf"^ext2: {disk}: block (\d+), ([a-z ,]+?), refused by the disk: the volume is "
                           r"read-only until it is unmounted$", text, re.M),
          "nobuf": len(re.findall(r"no buffer to be had", text)),
          "requeued": len(re.findall(r"a refused write was queued again", text)),
@@ -549,8 +550,8 @@ def selftest():
     if v("writes-6m-4", writes.replace("read after3 bytes=1048576 errno=0 right=1", "read after3 bytes=0 errno=2 right=0"))["OTHER-after3"] != "bad":
         bad.append("ENOENT on the healthy disk passed")
     meta = one.replace("PROC-EARLY io-given-up none\n", "") + \
-        ("GIVE op create rc=-1 errno=30\nGIVE op openw rc=-1 errno=30\next2: vda: block 9, an inode table block, given "
-         "up (the disk refuses writes): the volume is read-only until it is unmounted\n")
+        ("GIVE op create rc=-1 errno=30\nGIVE op openw rc=-1 errno=30\next2: vda: block 9, an inode table block, refused "
+         "by the disk: the volume is read-only until it is unmounted\n")
     mimg = dict(img, mtime_after=img["mtime_before"], meta_block=9)
     if [b for b, k in v("meta-1", meta, mimg).items() if k != "ok"]:
         bad.append(f"a right meta row judged {v('meta-1', meta, mimg)}")
