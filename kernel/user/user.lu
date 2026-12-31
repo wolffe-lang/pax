@@ -2076,10 +2076,7 @@ fn sleep_until(req: u64, abs: bool, wall: bool) -> (u64, u64) {
     if nsec >= NS_PER_SEC || sec >= 0x8000000000000000 {
         return (0, NEG_EINVAL)
     }
-    // Past about 58 years of ticks the sleep is forever; cap it there.
-    let cap: u64 = 0x10000000000
-    let s = if sec < cap { sec } else { cap }
-    var target = s * NS_PER_SEC + nsec
+    var target = timer.span_ns(sec, nsec)
     let now = now_ns()
     if !abs {
         if target == 0 {
