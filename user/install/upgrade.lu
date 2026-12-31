@@ -708,7 +708,7 @@ fn leftovers(p: UpPlan) -> List[str] {
     var out = List[str]()
     for a in p.acts {
         if a.op == "delete" || a.op == "rmdir" { continue }
-        (mut out).push("{TARGET_ROOT}{written_to(a)}{PREPARED}")
+        (mut out).push("{TARGET_ROOT}{a.row.path}{PREPARED}.no")
     }
     for t in p.texts { (mut out).push("{TARGET_ROOT}{t[0]}{PREPARED}") }
     for name in ["/etc/shadow", "{MANIFEST_DIR}/manifest", "{MANIFEST_DIR}/switch"] {
