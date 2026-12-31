@@ -5,7 +5,8 @@
   session.py --selftest
 
 A step's list is played in order: `x` a tap, `+x` and `-x` a key pressed and let go, `C2` Ctrl+Alt+F2, `A2` Alt+F2, a
-number a pause in seconds, `=NAME` the whole screen, margins too, against the picture NAME; `serial` an S typed down COM1,
+number a pause in seconds, `=NAME` the whole screen, margins too, against the picture NAME, `~NAME` the same but for the
+one cell the mouse's arrow is on; `serial` an S typed down COM1,
 `unplug` the USB keyboard taken away with whatever is held, `button`, `letgo` and `move` the mouse. The pictures are
 drawn here by tools/screen-ref from the bytes switchprobe writes, so nothing of the kernel's is compared with itself.
 A row is `PASS NAME ...` or `FAIL NAME why` at column 0.
@@ -28,6 +29,7 @@ DISPLAY = runpy.run_path(str(ROOT / 'tools/display-session'))
 REF, W, H = DISPLAY['REF'], DISPLAY['W'], DISPLAY['H']
 PRESS = rb'(\x1b\[<0;\d+;\d+M)'
 CLICK = PRESS + rb'(\x1b\[<0;\d+;\d+m)'
+AWAY = rb'a\x1b\[20;30R'    # the letter, then the cursor's place, asked for while terminal 2 is shown
 NOTHING = rb''
 nap = time.sleep
 PATIENCE = 2    # seconds a picture has to become right
@@ -61,10 +63,8 @@ STEPS = {
                            NOTHING, NOTHING),
     ('switch-chain', 0): (['+ctrl', '+alt', 'f2', 'c', 'f1', '=1', 'f2', '=2', '-alt', '-ctrl', 'c', 'C1', '=1'], NOTHING, rb'cc'),
     ('switch-secret', 0): (['h', 'u', 'n', 'C2', '=2', 'x', 'y', '=2', 'A1', '=1', 't', 'e', 'r', 'ret', '=1'], rb'hunter\n', rb'xy'),
-    ('switch-away', 0): (['C2', '=2'], NOTHING, NOTHING),
-    ('switch-away', 1): (['=2'], rb'\x1b\[20;30R', NOTHING),
-    ('switch-away', 2): (['C1', '=1-away'], NOTHING, NOTHING),
-    ('switch-mouse', 0): (['move', 'button', .1, 'C2', 'move', 'letgo', 'move', '=2'], PRESS, NOTHING),
+    ('switch-away', 0): (['a', 'C2', '=2', 1.5, '=2', 'C1', '=1-away'], AWAY, NOTHING),
+    ('switch-mouse', 0): (['move', 'button', .1, 'C2', 'move', 'letgo', 'move', '~2'], PRESS, NOTHING),
     ('switch-mouse', 1): (['button', 'letgo', .1, 'C1'], NOTHING, CLICK),
     ('switch-serial', 0): (['C2', '=2', 'serial', '=2'], rb'S', NOTHING),
     ('switch-serial', 1): (['=2-two', 'C1', '=1-one'], NOTHING, NOTHING),
@@ -125,6 +125,11 @@ def picture(name, cache={}):
     return cache[name]
 
 
+def one_cell(px, want):
+    """Whether two pictures differ inside one 8 by 16 cell of the grid alone."""
+    return len({(i // 3 % W // 8, i // 3 // W // 16) for i in range(0, len(want), 3) if px[i:i + 3] != want[i:i + 3]}) == 1
+
+
 def judge(steps, log, shots, last=None):
     """{row: [what is wrong]}. `shots`: (row, step, nth, picture's name, what differs); `last`: the fault's two pictures."""
     text = log.replace(b'\r', b'').decode('latin-1')
@@ -140,7 +145,7 @@ def judge(steps, log, shots, last=None):
             if not re.fullmatch(w, r):
                 why[row].append(f'step {k}: terminal {n} read {r!r}, {w!r} wanted')
         taken = [s for s in shots if s[:2] == (row, k)]
-        if len(taken) != sum(isinstance(a, str) and a[0] == '=' for a in acts):
+        if len(taken) != sum(isinstance(a, str) and a[0] in '=~' for a in acts):
             why[row].append(f'step {k}: {len(taken)} pictures taken')
         why[row] += [f'step {k}: picture {n} is not terminal {name}: {bad}' for _, _, n, name, bad in taken if bad]
     if 'switch-serial' in why:
@@ -167,7 +172,7 @@ def play(m, out, steps):
     shots, handled, start = [], set(), time.monotonic()
     held = '+ctrl +alt'.split()
 
-    def shot(row, k, name):
+    def shot(row, k, name, arrow=False):
         nth = sum(s[:2] == (row, k) for s in shots) + 1
         until = time.monotonic() + PATIENCE
         nap(.25)
@@ -175,6 +180,8 @@ def play(m, out, steps):
             m.dump('now.ppm')
             w, h, px = REF['read_ppm'](str(out / 'now.ppm'))
             bad = DISPLAY['differs'](px, picture(name)) if (w, h) == (W, H) else f'{w}x{h}'
+            if arrow and (w, h) == (W, H) and one_cell(px, picture(name)):
+                bad = ''
             if not bad or time.monotonic() > until:
                 break
             nap(.1)
@@ -185,8 +192,8 @@ def play(m, out, steps):
     def act(row, k, a):
         if isinstance(a, float):
             nap(a)
-        elif a[0] == '=':
-            shot(row, k, a[1:])
+        elif a[0] in '=~':
+            shot(row, k, a[1:], a[0] == '~')
         elif a[0] in '+-':
             m.key(a)
         elif a[0] in 'CA':
@@ -274,7 +281,7 @@ class Model:
             self.record(b'PANIC a test' if self.fault else b'VTDONE')
             return
         row, k = step = self.steps[self.at]
-        self.name, self.got = (row.encode(), k), [b'\x1b[20;30R' if step == ('switch-away', 1) else b'', b'']
+        self.name, self.got = (row.encode(), k), [b'', b'']
         self.shown = 1 if step == ('switch-gone', 1) else self.shown
         self.log += drawing(1)  # its line left open, as the probe leaves it
         self.log += placed(b'from one') if step == ('switch-serial', 1) else b''
@@ -308,6 +315,8 @@ class Model:
                 self.shown, self.dropped = n, set(self.down)
         elif name not in ('ctrl', 'alt') and not {'ctrl', 'alt'} & (set(self.down) - self.dropped):
             self.got[self.shown - 1] += b'\n' if name == 'ret' else name.encode()
+            if self.name == (b'switch-away', 0):
+                self.got[0] += b'\x1b[20;30R'
 
     def mouse(self):
         pass
@@ -324,9 +333,12 @@ class Model:
 
     def dump(self, name):
         step = (self.name[0].decode(), self.name[1])
-        one = {('switch-away', 1): '1-away', ('switch-away', 2): '1-away', ('switch-serial', 1): '1-one'}.get(step, '1')
+        one = {('switch-away', 0): '1-away', ('switch-serial', 1): '1-one'}.get(step, '1')
         two = '2-two' if step == ('switch-serial', 1) else '2'
-        (self.out / name).write_bytes(b'P6\n%d %d\n255\n' % (W, H) + picture(one if self.shown == 1 else two))
+        px = bytearray(picture(one if self.shown == 1 else two))
+        if step == ('switch-mouse', 0):
+            px[:3] = b'\xff\xff\xff'  # the arrow
+        (self.out / name).write_bytes(b'P6\n%d %d\n255\n' % (W, H) + px)
 
 
 def rehearse():
@@ -351,7 +363,7 @@ def rehearse():
 
 def selftest():
     """Every row says no to a fault of its own, and only that row."""
-    sample = {NOTHING: b'', PRESS: b'\x1b[<0;5;6M', CLICK: b'\x1b[<0;5;6M\x1b[<0;5;6m', rb'\x1b\[20;30R': b'\x1b[20;30R'}
+    sample = {NOTHING: b'', PRESS: b'\x1b[<0;5;6M', CLICK: b'\x1b[<0;5;6M\x1b[<0;5;6m', AWAY: b'a\x1b[20;30R'}
     sessions = 0
 
     def boot(keyboard='usb', fault=False, read={}, shown={}, drop=None, swap=(b'', b''), last=()):
@@ -360,7 +372,7 @@ def selftest():
         for (row, k), (acts, *want) in steps.items():
             r = read.get((row, k), [sample.get(w, w.replace(rb'\n', b'\n')) for w in want])
             log.append(b'VTGOT %s %d one=%s two=%s' % (row.encode(), k, *(x.hex().encode() or b'-' for x in r)))
-            names = [a[1:] for a in acts if isinstance(a, str) and a[0] == '=']
+            names = [a[1:] for a in acts if isinstance(a, str) and a[0] in '=~']
             shots += [(row, k, n, name, shown.get((row, k, n), '')) for n, name in enumerate(names, 1)]
         log.append(b'VTDONE')
         data = b'\r\n'.join(x for x in log if drop is None or not x.startswith(drop)) + b'\r\n'
@@ -378,7 +390,7 @@ def selftest():
         for (row, k), (acts, *_) in steps_of(keyboard, False).items():
             expect({row}, keyboard=keyboard, read={(row, k): [b'?', b'']})
             expect({row}, keyboard=keyboard, read={(row, k): [b'', b'?']})
-            if any(isinstance(a, str) and a[0] == '=' for a in acts):
+            if any(isinstance(a, str) and a[0] in '=~' for a in acts):
                 expect({row}, keyboard=keyboard, shown={(row, k, 1): '9 pixels'})
     expect({'switch-held'}, read={('switch-held', 0): [b'x', b'xxy']})
     expect({'switch-chain'}, read={('switch-chain', 0): [b'', b'\x1b\x03c']})
@@ -388,7 +400,7 @@ def selftest():
     expect({'switch-desk'}, swap=(b'VTDESK 0', b'VTDESK 1'))
     expect({'switch-busy'}, swap=(b'VTPAGES 0', b'VTPAGES 2'))
     expect({'switch-unplug'}, drop=b'VTDONE')
-    expect({'switch-away'}, drop=b'VTGOT switch-away 1')
+    expect({'switch-away'}, drop=b'VTGOT switch-away 0')
     expect(set(), fault=True)
     expect({'switch-fault'}, fault=True, last=['after the fault: 9 pixels'])
     names = {picture(n) for n in PICTURES}
