@@ -72,6 +72,8 @@ if [ "$only" != pax ] && [ "$only" != part ]; then
         python3 -I "$D/$f.py" "$programs/pax$f" "$work/$f" "${extra[@]}"
         if [ "$f" = ext2 ]; then
             python3 -I "$D/big.py" "$programs/paxext2" "$work/big"
+            # --forecast against the images the formatter makes.
+            python3 -I "$D/forecast.py" "$programs/paxext2" "$work/forecast"
             # The installer's ext3 root: paxext2 --journal against mke2fs -t ext3.
             python3 -I "$D/ext3.py" "$programs/paxext2" "$work/ext3" ${executor:+"$executor"}
             # X3's ext4: paxext2 --extents against mke2fs -t ext4, and Linux's ext4 driver reading it.
