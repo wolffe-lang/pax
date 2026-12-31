@@ -74,11 +74,45 @@ def formats(source, options, size, image):
     return p.returncode == 0
 
 
+def edge_tree():
+    """A payload built to sit where a few more blocks cost more in inode
+    tables than they give: it fits one size exactly and not the next."""
+    root = work / 'tree-edge'
+    root.mkdir()
+    one = root / 'one'
+    one.write_bytes(b'z')
+    base = 200 * MIB
+    free = forecast(root, ext3, base)['bytes_free_after']
+    for i in range(1, 200):
+        step = base + 4096 * i
+        after = forecast(root, ext3, step)['bytes_free_after']
+        if after < free:
+            break
+        free = after
+    else:
+        raise AssertionError('no size at which free space falls')
+    blocks = free // 4096
+    for _ in range(40):
+        fill(one, 4096 * blocks)
+        here = forecast(root, ext3, step - 4096)
+        if here['fits'] and here['bytes_free_after'] == 0:
+            return root
+        if here['fits']:
+            blocks += here['bytes_free_after'] // 4096
+        else:
+            # Short by about what the smallest size is larger by.
+            over = (here['bytes_needed'] - (step - 4096)) // 4096
+            blocks -= max(1, over * 7 // 8)
+    raise AssertionError('no payload fits the size before the fall exactly')
+
+
 ext3, ext4 = ('--journal', '4096'), ('--ext4-root',)
-cases = [('many', ext3), ('large', ext3), ('deep', ext4), ('sparse', ext4), ('full', ext3)]
+cases = [('edge', ext3), ('many', ext3), ('large', ext3), ('deep', ext4), ('sparse', ext4), ('full', ext3)]
+if len(sys.argv) > 4:
+    cases = [c for c in cases if c[0] in sys.argv[4].split(',')]
 failures, total = [], 0
 for name, options in cases:
-    source = tree(name)
+    source = edge_tree() if name == 'edge' else tree(name)
     first = forecast(source, options, 1024 * MIB)
     needed, sure = first['bytes_needed'], first['bytes_sure']
     sizes = sorted({needed + 4096 * d for d in range(-half, half + 1)} |
@@ -96,9 +130,14 @@ for name, options in cases:
     fits = [made for _, _, made in seen]
     flips = sum(1 for a, b in zip(fits, fits[1:]) if a and not b)
     below = [size for size, _, made in seen if size >= sure and not made]
+    smaller = [size for size, _, made in seen if size < needed and made]
     print(f'INFO {name}: needed {needed} sure {sure}; {len(seen)} sizes; fit flips back {flips} times', flush=True)
+    if name == 'edge' and not (flips and sure > needed):
+        failures.append(f'edge: fit was built to flip back and did not: needed {needed} sure {sure} flips {flips}')
     if wrong:
         failures.append(f'{name}: forecast and format differ at {wrong[:3]}')
+    if smaller:
+        failures.append(f'{name}: a size below the smallest one formats: {smaller[:3]}')
     if below:
         failures.append(f'{name}: sizes at or above the sure one do not format: {below[:3]}')
     if not formats(source, options, needed, work / 'image-n'):
