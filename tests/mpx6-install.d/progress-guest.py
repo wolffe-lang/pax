@@ -114,7 +114,7 @@ def ledger_failure(disk):
     return f"{failed[-1]['phase']}: {failed[-1]['detail']}" if failed else 'no failed step recorded'
 
 
-def check(text, failure):
+def check(text, failure, accel):
     lines = text.split('\n')
     if text.count('PROGRESS-DRYRUN-EXIT-0\n') != 1 or text.count('PROGRESS-EXIT-0\n') != 1:
         raise RuntimeError(f'the guest program did not finish; output ends with {text[-2500:]!r}')
@@ -129,13 +129,15 @@ def check(text, failure):
         first = next((i for i, (a, b) in enumerate(zip(got, expected())) if a != b), min(len(got), len(expected())))
         raise RuntimeError(f'whole: {len(got)} events, {len(expected())} expected; first difference at {first}: '
                            f'{got[first:first + 1]}')
-    print(f'PASS I-apply-path-events: {len(got)} events, {len(JOBS)} steps, verify durable, then complete', flush=True)
+    print(f'PASS I-apply-path-events: {len(got)} events, {len(JOBS)} steps, verify durable, then complete '
+          f'(accel {accel})', flush=True)
     broken = [json.loads(line) for line in lines_after(lines, 'EVENT broken ')]
     if broken != expected('limine') or not failure.startswith('limine: spawn '):
         said = [line for line in lines if line.startswith(('user: ', 'pax-install: '))]
         raise RuntimeError(f'broken: {len(broken)} events; last {broken[-2:]}; the ledger says {failure!r}; '
                            f'the console says {said}')
-    print('PASS I-apply-path-failed: a missing tool ends the events at a failed limine step, root durable', flush=True)
+    print(f'PASS I-apply-path-failed: a missing tool ends the events at a failed limine step, root durable '
+          f'(accel {accel})', flush=True)
     disks = {name: lines_after(lines, f'DISK {name} ') for name in ('quiet', 'whole', 'cut')}
     if len({tuple(v) for v in disks.values()}) != 1 or len(disks['quiet'][0]) != 64:
         raise RuntimeError(f'first MiB differs with the listener: {disks}')
@@ -155,26 +157,32 @@ def check(text, failure):
     if lines.count(want) != 1:
         raise RuntimeError(f'cut: expected {want!r}, saw {lines_after(lines, "CUT ")}')
     print(f'PASS I-apply-path-lost: the sink took 7 events and 20 bytes of {len(whole)}, then failed; '
-          f'the install completed with the same {len(console)} lines and first MiB', flush=True)
+          f'the install completed with the same {len(console)} lines and first MiB (accel {accel})', flush=True)
 
 
 images = (stick, target)
 log = here / 'session.log'
 try:
     before = digests(here, 'before.sha256', images)
+    # The row is about the order of events, not speed: hardware virtualisation
+    # where this user may use it, emulation otherwise, and the receipt says which.
     with (here / 'halt.log').open('wb') as halt:
         booted = subprocess.run([str(repo / 'tools/qemu-halt'), '--firmware', 'bios', '--elf', str(kernel),
-                                 '--accel', 'kvm', '--serial', str(log), '--timeout', '300', '--marker', 'halt',
+                                 '--accel', 'auto', '--serial', str(log), '--timeout', '1200', '--marker', 'halt',
                                  '--no-screen', '--boot-ahci', '--drive', f'{target};serial=SCREEN-DATA',
-                                 str(stick)], stdout=halt, stderr=halt, timeout=600)
+                                 str(stick)], stdout=halt, stderr=halt, timeout=1500)
     if booted.returncode or 'qemu-halt: HALTED in pax_halt' not in (here / 'halt.log').read_text():
-        raise RuntimeError('no verified KVM halt')
+        raise RuntimeError(f'no verified halt: {(here / "halt.log").read_text(errors="replace")[-600:]!r}')
+    meta = log.with_suffix('.log.meta').read_text().splitlines()
+    accel = next((line.split(': ', 1)[1] for line in meta if line.startswith('accel: ')), None)
+    if accel not in ('kvm', 'tcg'):
+        raise RuntimeError(f'the boot receipt names no accelerator: {accel!r}')
     if before[target.name] == digests(here, 'after.sha256', images)[target.name]:
         raise RuntimeError('the target did not change')
     # The last apply was the one with a tool missing: its record is on the disk.
     failure = ledger_failure(target)
     print(f'LEDGER {failure}', flush=True)
-    check(log.read_text(errors='replace').replace('\r\n', '\n'), failure)
+    check(log.read_text(errors='replace').replace('\r\n', '\n'), failure, accel)
 except (OSError, RuntimeError, ValueError, StopIteration, subprocess.TimeoutExpired) as error:
     print(f'FAIL I-apply-path: {error}', flush=True)
     sys.exit(1)
