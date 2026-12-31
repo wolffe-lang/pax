@@ -141,6 +141,18 @@ def listing(rows):
     return ('ID FLAGS PATH\n' + ''.join(f'{i} {f} {shown(p)}\n' for i, f, p in rows)).encode()
 
 
+def source_descriptors(text, path):
+    """From a trace: the descriptor the source was opened as, and every one that stands for it (the library keeps a duplicate)."""
+    first = re.search(re.escape(str(path)) + r'".* = (\d+)$', text, re.M).group(1)
+    fds = [first]
+    for m in re.finditer(r'\b(?:dup|dup2|dup3|fcntl)\((\d+)(?:, (?:F_DUPFD\w*, )?\d+(?:, \w+)?)?\) = (\d+)$', text, re.M):
+        if m.group(1) in fds and m.group(2) not in fds and ('dup' in m.group(0) or 'F_DUPFD' in m.group(0)):
+            fds.append(m.group(2))
+    if not any(re.search(rf'\bp?read(v|v2|64)?\({fd}, ', text) for fd in fds):
+        raise RuntimeError(f'no read of the source on descriptors {fds}: the trace is not understood')
+    return first, fds
+
+
 # --- the rows ---------------------------------------------------------------
 
 def b_super(r):
@@ -243,6 +255,16 @@ def b_bounds(r):
         p = r.copy(good)
         change_node(Image(p), at, edits)
         r.refused(p, f'damaged {name} at {at}')
+    # one pointer more than an interior node has room for, every key before it in order
+    many = Image(r.many())
+    b, top = many.node(many.root), many.root
+    n, = struct.unpack_from('<I', b, 0x60)
+    full = (many.node_size - HEAD) // PTR
+    ident, kind, off = struct.unpack_from('<QBQ', b, HEAD + PTR * (n - 1))
+    more = b''.join(struct.pack('<QBQ', ident + i, kind, off) + b[HEAD + PTR * (n - 1) + 17:HEAD + PTR * n] for i in range(1, full - n + 1))
+    p = r.copy(r.many())
+    change_node(Image(p), top, [(0x60, U32(full + 1)), (HEAD + PTR * n, more)])
+    r.refused(p, f'damaged root tree at {top}')
     # the last chunk item: its length, its number of stripes and its place on the device
     b = im.node(chunk)
     n, = struct.unpack_from('<I', b, 0x60)
@@ -383,12 +405,14 @@ def b_source(r):
     opens = [l for l in text.splitlines() if str(good) in l and re.search(r'\bopen(at)?\(', l)]
     if len(opens) != 1 or 'O_RDONLY' not in opens[0]:
         raise Wrong(f'the source is opened as {opens}')
-    fd = re.search(r'= (\d+)', opens[0]).group(1)
-    if not re.search(rf'fcntl\({fd}, F_GETFL\)', text):
+    first, fds = source_descriptors(text, good)
+    if not re.search(rf'fcntl\({first}, F_GETFL\)', text):
         raise Wrong('the kernel is not asked how the source is open')
-    if m := re.search(rf'^.*\b(p?write(v|64)?|fallocate|ftruncate|ioctl|mmap)\((?:[^)]*, )?{fd}, .*$', text, re.M):
-        if re.search(rf'\b(p?write(v|64)?|fallocate|ftruncate)\({fd}, ', m.group(0)):
-            raise Wrong(f'a write to the source: {m.group(0)}')
+    for fd in fds:
+        if m := re.search(rf'^.*\b(p?write(v|v2|64)?|fallocate|ftruncate|fsync|fdatasync|sendfile|copy_file_range|splice)\({fd}, .*$', text, re.M):
+            raise Wrong(f'a change to the source is tried: {m.group(0)}')
+        if m := re.search(rf'^.*\bioctl\({fd}, (?!BLKGETSIZE64|TCGETS).*$', text, re.M):
+            raise Wrong(f'the source is asked for more than its size: {m.group(0)}')
 
 
 def b_usage(r):
