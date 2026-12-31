@@ -12,6 +12,18 @@
  *   full-cache FS map M      /m made M MiB long by ftruncate(2) (a hole), every page of it written through a shared
  *                            mapping, msync(2), fsync(2), and what they answered; then it waits for the power cut
  *
+ *   full-cache FS hold-OP M   a second process asks getppid(2), which takes the kernel lock, over and over while this one
+ *                            does OP: fsync, msync, sync or nothing for 8 seconds (`flusher`) after
+ *                            M MiB written through a mapping, munmap and close (`close`),
+ *                            those and umount (`umount`), or a copy of /mnt/src by
+ *                            copy_file_range(2): the longest answer, and how many took 5 ms or more
+ *   full-cache FS late M     M MiB written through a mapping; a second process, which has no mapping of the file, syncs it,
+ *                            and while that waits for the disk page 0 is written again and unmapped; then sync(2)
+ *   full-cache FS next M     M MiB of /m and 64 pages of /n written through mappings and unmapped; sync(2), and while it
+ *                            waits in /m another process, the last to have it open, deletes it
+ *   full-cache FS moved M    M MiB written through a mapping and unmapped; fsync(2) while another thread puts another
+ *                            file on the descriptor
+ *                            All three say what was answered, and wait for the power cut
  *   full-cache FS nospace M  the same after /fill has taken every block of the volume
  *   full-cache FS shrink M   M MiB of a file in memory, no byte of them 0, copied by sendfile(2) while another process
  *                            cuts it to 1 MiB: what the call answered, the copy's length and its first wrong byte
@@ -39,6 +51,7 @@
 #include <sys/statfs.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <x86intrin.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -182,6 +195,83 @@ static void again(int n) {
     printf("CF again rounds=%d errors=%lld short=%lld calls=%lld\n", n, errors, shorts, calls);
     printf("CF full-waits copies=%lld\n", full_waits());
     printf("CF free before=%lld after=%lld\n", before, blocks_free());
+}
+
+struct seen { volatile int on, stop; unsigned long long longest, slow, asked, limit; };
+
+static double tsc_per_ms(void) {
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a); /* its clock may move in steps of 10 ms: from one step to another */
+    do clock_gettime(CLOCK_MONOTONIC, &b); while (a.tv_nsec == b.tv_nsec);
+    unsigned long long t0 = __rdtsc();
+    a = b;
+    do clock_gettime(CLOCK_MONOTONIC, &b); while ((b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000 < 500);
+    return (double)(__rdtsc() - t0) / (((double)(b.tv_sec - a.tv_sec)) * 1e3 + (double)(b.tv_nsec - a.tv_nsec) / 1e6);
+}
+
+static void hold(const char *op, size_t len) {
+    double ms = tsc_per_ms();
+    struct seen *s = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    int copy = !strcmp(op, "copy"), in = -1, r = 0, fd = open("/mnt/m", O_RDWR | O_CREAT, 0644);
+    unsigned char *p = NULL;
+    struct stat st;
+    if (s == MAP_FAILED || fd < 0) { printf("CF hold-failed errno=%d\n", errno); return; }
+    if (copy) {
+        in = open("/mnt/src", O_RDONLY);
+        if (in < 0 || fstat(in, &st) != 0) { printf("CF hold-failed errno=%d\n", errno); return; }
+    } else {
+        if (ftruncate(fd, (off_t)len) != 0 || (p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)) == MAP_FAILED) {
+            printf("CF hold-failed errno=%d\n", errno);
+            return;
+        }
+        for (size_t k = 0; k < len / 4096; k++) memset(p + k * 4096, (int)(k % 251 + 1), 4096);
+    }
+    s->limit = (unsigned long long)(5 * ms);
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (p) munmap(p, len); /* the file is the parent's alone */
+        close(fd);
+        while (!s->stop) {
+            unsigned long long t0 = __rdtsc();
+            syscall(SYS_getppid);
+            unsigned long long t = __rdtsc() - t0;
+            if (!s->on) continue;
+            s->asked++;
+            if (t > s->longest) s->longest = t;
+            if (t >= s->limit) s->slow++;
+        }
+        _exit(0);
+    }
+    if (pid < 0) { printf("CF hold-failed errno=%d\n", errno); return; }
+    usleep(200000);
+    unsigned long long t0 = __rdtsc();
+    s->on = 1;
+    errno = 0;
+    if (copy) {
+        long long left = st.st_size;
+        while (left > 0) {
+            ssize_t n = copy_file_range(in, NULL, fd, NULL, (size_t)left, 0);
+            if (n <= 0) { r = -1; break; }
+            left -= n;
+        }
+    } else if (!strcmp(op, "sync")) sync();
+    else if (!strcmp(op, "close") || !strcmp(op, "umount")) {
+        r = munmap(p, len) || close(fd) ? -1 : 0;
+        p = NULL;
+        fd = -1;
+        if (!r && !strcmp(op, "umount")) r = umount("/mnt");
+    } else if (!strcmp(op, "flusher")) sleep(8); /* the kernel's own turn comes every 5 s */
+    else r = !strcmp(op, "msync") ? msync(p, len, MS_SYNC) : fsync(fd);
+    int e = r ? errno : 0;
+    s->on = 0;
+    unsigned long long took = __rdtsc() - t0;
+    s->stop = 1;
+    waitpid(pid, NULL, 0);
+    if (p) munmap(p, len);
+    if (in >= 0) close(in);
+    if (fd >= 0) close(fd);
+    printf("CF hold %s errno=%d took=%.1fms asked=%llu longest=%.1fms slow=%llu\n", op, e, (double)took / ms, s->asked,
+           (double)s->longest / ms, s->slow);
 }
 
 static void mapped(size_t len) {
@@ -392,6 +482,96 @@ static void sibling(int seconds) {
     unlink("/mnt/t");
 }
 
+struct pair { volatile int on, ended, err, during; };
+
+/* `len` bytes of `file` written through a mapping, page k all k % 251 + 1; its descriptor, and the mapping in *at. */
+static int written(const char *file, size_t len, unsigned char **at) {
+    int fd = open(file, O_RDWR | O_CREAT, 0644);
+    if (fd < 0 || ftruncate(fd, (off_t)len) != 0) return -1;
+    *at = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (*at == MAP_FAILED) return -1;
+    for (size_t k = 0; k < len / 4096; k++) memset(*at + k * 4096, (int)(k % 251 + 1), 4096);
+    return fd;
+}
+
+static void told(const char *op, int e, int during) {
+    printf("CF %s errno=%d during=%d\n", op, e, during);
+    fflush(stdout);
+    for (;;) pause();
+}
+
+static void late(struct pair *s, int fd, unsigned char *p, size_t len) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        munmap(p, len); /* the parent is the only writer */
+        s->on = 1;
+        s->err = fsync(fd) ? errno : 0;
+        s->ended = 1;
+        _exit(0);
+    }
+    while (pid > 0 && !s->on) usleep(1000);
+    usleep(150000);
+    memset(p, 0xee, 4096);
+    munmap(p, len);
+    int during = pid > 0 && !s->ended;
+    if (pid > 0) waitpid(pid, NULL, 0);
+    sync();
+    told("late", s->err, during);
+}
+
+static void next(struct pair *s, int fd, unsigned char *p, size_t len) {
+    unsigned char *q = NULL;
+    if (written("/mnt/n", 64 * 4096, &q) < 0) { printf("CF map-failed errno=%d\n", errno); return; }
+    munmap(p, len);
+    munmap(q, 64 * 4096);
+    pid_t pid = fork();
+    if (pid == 0) { /* it alone has /m open from here on */
+        s->on = 1;
+        usleep(150000);
+        s->err = unlink("/mnt/m") || close(fd) ? errno : 0;
+        if (!s->err && !s->ended) s->during = 1;
+        _exit(0);
+    }
+    close(fd);
+    while (pid > 0 && !s->on) usleep(1000);
+    sync();
+    s->ended = 1;
+    told("next", s->err, s->during);
+}
+
+static int moved_fd;
+static struct pair moved_said;
+
+static void *mover(void *arg) {
+    int to = open("/etc/pax-run", O_RDONLY);
+    (void)arg;
+    moved_said.on = 1;
+    usleep(150000);
+    if (to >= 0 && dup2(to, moved_fd) == moved_fd && !moved_said.ended) moved_said.err = 1; /* while it waited */
+    return NULL;
+}
+
+static void elsewhere(int fd, unsigned char *p, size_t len) {
+    pthread_t t;
+    munmap(p, len);
+    moved_fd = fd;
+    if (pthread_create(&t, NULL, mover, NULL) != 0) { printf("CF map-failed errno=%d\n", errno); return; }
+    while (!moved_said.on) usleep(1000);
+    int e = fsync(fd) ? errno : 0;
+    moved_said.ended = 1;
+    told("moved", e, moved_said.err);
+}
+
+static void meddled(const char *op, size_t len) {
+    struct pair *s = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    unsigned char *p = NULL;
+    int fd = s == MAP_FAILED ? -1 : written("/mnt/m", len, &p);
+    if (fd < 0) printf("CF map-failed errno=%d\n", errno);
+    else if (!strcmp(op, "late")) late(s, fd, p, len);
+    else if (!strcmp(op, "next")) next(s, fd, p, len);
+    else elsewhere(fd, p, len);
+}
+
 int main(int argc, char **argv) {
     if (argc != 4) { printf("CF usage\nCF end\n"); return 2; }
     if (access("/dev/vda", F_OK) != 0) mount("dev", "/dev", "devtmpfs", 0, NULL);
@@ -400,9 +580,12 @@ int main(int argc, char **argv) {
     } else {
         int n = atoi(argv[3]);
         on_linux();
-        if (!strcmp(argv[2], "nospace")) fill();
-        if (!strcmp(argv[2], "map") || !strcmp(argv[2], "nospace")) mapped((size_t)n << 20);
+        if (!strncmp(argv[2], "hold-", 5)) hold(argv[2] + 5, (size_t)n << 20);
+        else if (!strcmp(argv[2], "nospace")) fill();
+        if (!strncmp(argv[2], "hold-", 5)) sync();
+        else if (!strcmp(argv[2], "map") || !strcmp(argv[2], "nospace")) mapped((size_t)n << 20);
         else if (!strcmp(argv[2], "again")) again(n);
+        else if (!strcmp(argv[2], "late") || !strcmp(argv[2], "next") || !strcmp(argv[2], "moved")) meddled(argv[2], (size_t)n << 20);
         else if (!strcmp(argv[2], "shrink")) shrink((size_t)n << 20);
         else if (!strcmp(argv[2], "offsets")) offsets((size_t)n << 20);
         else if (!strcmp(argv[2], "position")) position((size_t)n << 20);

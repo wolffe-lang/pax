@@ -22,6 +22,20 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 answered. Wanted: either an error from one of them, or, after the journal's replay on the host, every
                 page as it was written: a file reported as on the disk is whole.
 
+  CF-hold-OP-FS while one process does OP (fsync, msync, sync, or nothing while the kernel's own flusher comes, after
+                24 MiB written through a mapping; or a copy of SRC by copy_file_range), another asks getppid, which takes the kernel lock: wanted, no answer later than
+                HOLD_MS. A wait for the disk under the lock holds up every processor that long. `close` and `umount`
+                (the mapping and the file closed, the volume unmounted) still write back under the lock: MEASURED, not
+                judged, unless the call itself fails.
+  CF-late-FS    while one process's fsync of 24 MiB written through a mapping waits for the disk, the last writer changes page
+                0 again and unmaps; then sync(2), and the machine is ended. Wanted, after the replay: page 0 as written
+                last. A sync that goes on where it was must not take the pages behind it for clean.
+  CF-next-FS    sync(2) with two files written through mappings; while it waits in the first, another process, the last to
+                have that file open, deletes it. The machine is ended when sync has answered. Wanted: the second file
+                whole. How far a sync had come in one file must not be taken for its place in the next.
+  CF-moved-FS   fsync, and while it waits another thread puts another file on the descriptor; the machine is ended when
+                fsync has answered. Wanted: 0, and the file it was called for whole.
+                These three FAIL too when the other's step did not fall into the wait (`during=0`).
   CF-nospace-FS the same mapping on a volume with no block left: msync must answer ENOSPC, and e2fsck finds nothing. No
                 Linux control: there the program is stopped at its first write to the page.
 
@@ -47,25 +61,30 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
-SRC, N, MAP_MIB = 55066386, 4, 24
+SRC, N, MAP_MIB, HOLD_MS = 55066386, 4, 24, 30
 SHRINK_MIB, SIBLING_S, LATE = 48, 6, 2
+HOLDS = ("hold-fsync", "hold-msync", "hold-sync", "hold-flusher", "hold-copy")
+SIZED = ("hold-close", "hold-umount")  # measured only
+MEDDLED = ("late", "next", "moved")
 LIMITS = {"free": "", "bps": f",throttling.bps-write={40 << 20}", "iops": ",throttling.iops-write=2000"}
 PIECES = {"whole": 0, "one": 1, "eight": 8}
 ROUNDS = {"free": 200, "bps": 20, "iops": 20}
 # name, who, file system, what the program does, the volume's free space, the disk's limit
-ROWS = [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "bps") for fs in ("ext4", "ext3") for kind in ("copy", "delete", "map", "nospace")]
+ROWS = [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "bps") for fs in ("ext4", "ext3") for kind in ("copy", "delete", "map", "nospace") + MEDDLED + HOLDS + SIZED]
 ROWS += [(f"CF-again-{p}-{limit}", "pax", "ext4", "again", p, limit) for p, limit in
          (("whole", "free"), ("one", "free"), ("eight", "free"), ("whole", "iops"), ("one", "iops"), ("eight", "bps"))]
 ROWS += [(f"CF-{kind}-ext4", "pax", "ext4", kind, "whole", "bps") for kind in ("shrink", "offsets", "position", "self", "sibling")]
-ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map", "shrink", "offsets", "position", "self")]
+ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map", "shrink", "offsets", "position", "self") + MEDDLED + HOLDS + SIZED]
 ROWS += [("CF-again-one-free-linux", "linux", "ext4", "again", "one", "free")]
 PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,"
            "^orphan_file")
-UNTIL = {**{k: r"^CF end$" for k in ("copy", "delete", "again", "shrink", "offsets", "position", "self", "sibling")},
+UNTIL = {**{k: r"^CF end$" for k in ("copy", "delete", "again", "shrink", "offsets", "position", "self", "sibling") + HOLDS + SIZED},
          "map": r"^CF (synced .*|map-failed .*|end)$",
          "nospace": r"^CF (synced .*|map-failed .*|end)$"}
+UNTIL |= {k: rf"^CF ({k} .*|map-failed .*|end)$" for k in MEDDLED}
 
 
 class ToolError(Exception):
@@ -150,6 +169,38 @@ def judge_map(text, pages_wrong, fsck):
         out.append(f"msync and fsync answered 0 and {pages_wrong} of {MAP_MIB * 256} pages are not on the disk")
     if fsck:
         out.append(f"e2fsck -fn exit {fsck} after the replay")
+    return out
+
+
+def judge_meddled(text, kind, pages_wrong, fsck):
+    """What is wrong with a row whose sync another process or thread meddles with, or []."""
+    m = re.search(rf"^CF {kind} errno=(\d+) during=(\d)$", text.replace("\r", ""), re.M)
+    if not m:
+        return ["the sync never answered"]
+    out = [] if m[2] == "1" else ["the other's step did not fall into the wait: nothing was tried"]
+    if m[1] != "0":
+        out.append(f"the sync answered errno {m[1]}")
+    if pages_wrong:
+        out.append(f"{pages_wrong} pages are not on the disk as last written, and the sync answered")
+    if fsck:
+        out.append(f"e2fsck -fn exit {fsck} after the replay")
+    return out
+
+
+def judge_hold(text, fsck):
+    """What is wrong with a row that times another process, or []."""
+    m = re.search(r"^CF hold \S+ errno=(\d+) took=[\d.]+ms asked=(\d+) longest=([\d.]+)ms slow=(\d+)$", text, re.M)
+    if not m:
+        return ["the call did not end"]
+    out = []
+    if m[1] != "0":
+        out.append(f"the call answered errno {m[1]}")
+    if int(m[2]) < 100:
+        out.append(f"the other process asked {m[2]} times only")
+    if float(m[3]) > HOLD_MS:
+        out.append(f"another process waited {m[3]} ms for the kernel lock ({m[4]} waits of 5 ms or more)")
+    if fsck:
+        out.append(f"e2fsck -fn exit {fsck}")
     return out
 
 
@@ -328,33 +379,37 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
     shutil.rmtree(out, ignore_errors=True)
     tree = out / "tree"
     tree.mkdir(parents=True)
-    if kind in ("copy", "delete", "again"):
+    if kind in ("copy", "delete", "again", "hold-copy"):
         (tree / "src").write_bytes(source(SRC))
     image = out / "disk.img"
+    size = {"copy": "768M", "delete": "768M", "again": "384M", "hold-copy": "384M"}
+    size |= {k: "128M" for k in ("map", "nospace") + MEDDLED + HOLDS[:-1] + SIZED}
     tool(out, "mke2fs", "-q", "-F", "-t", "ext4", "-b", 4096, "-I", 256, "-O",
          PROFILE + ("" if fs == "ext4" else ",^extent"), "-J", "size=16", "-E", "lazy_itable_init=0,lazy_journal_init=0",
-         "-d", tree, image, {"copy": "768M", "delete": "768M", "again": "384M", "map": "128M", "nospace": "128M"}.get(kind, "256M"))
+         "-d", tree, image, size.get(kind, "256M"))
     tool(out, "e2fsck", "-fn", image)
     if PIECES[pieces]:
         in_pieces(out, image, PIECES[pieces])
     measured = None
-    n = {"map": MAP_MIB, "nospace": MAP_MIB, "again": ROUNDS[limit], "shrink": SHRINK_MIB, "offsets": SHRINK_MIB,
-         "position": SHRINK_MIB, "self": SHRINK_MIB, "sibling": SIBLING_S}.get(kind, N)
+    n = {"map": MAP_MIB, "nospace": MAP_MIB, "again": ROUNDS.get(limit), "shrink": SHRINK_MIB, "offsets": SHRINK_MIB,
+         "position": SHRINK_MIB, "self": SHRINK_MIB, "sibling": SIBLING_S}
+    n = n.get(kind, MAP_MIB if kind in MEDDLED + HOLDS + SIZED else N)
     text = boot(repo, work, out / "guest", who, image, [fs, kind, str(n)], UNTIL[kind], limit)
     (work / "results" / f"{name}.serial.txt").write_text(text)
-    if kind in ("map", "nospace"):
+    if kind in ("map", "nospace") + MEDDLED:
         tool(out, "e2fsck", "-fy", image, ok=None)  # the replay, on the host
     rc, fsck = tool(out, "e2fsck", "-fn", image, ok=None)
     (work / "results" / f"{name}.e2fsck.txt").write_text(fsck)
-    if kind == "map":
-        size = MAP_MIB << 20
-        dump = out / "m"
-        tool(out, "debugfs", "-R", f"dump /m {dump}", image)
+    if kind in ("map",) + MEDDLED:
+        size, what = (64 * 4096, "n") if kind == "next" else (MAP_MIB << 20, "m")
+        dump = out / what
+        tool(out, "debugfs", "-R", f"dump /{what} {dump}", image)
         got = (dump.read_bytes() if dump.exists() else b"").ljust(size, b"\0")  # a hole at the end may be left off
-        wrong = sum(got[k * 4096:(k + 1) * 4096] != bytes([k % 251 + 1]) * 4096 for k in range(size // 4096))
-        why = judge_map(text, wrong, rc)
-        said = re.search(r"^CF synced (.*)$", text, re.M)  # an error is a pass too: which of the two it was
-        print(f"NOTE {name} {said[1] if said else 'no answer'}, {wrong} of {MAP_MIB * 256} pages not on the disk", flush=True)
+        wrong = sum(got[k * 4096:(k + 1) * 4096] != bytes([0xEE if kind == "late" and k == 0 else k % 251 + 1]) * 4096 for k in range(size // 4096))
+        why = judge_map(text, wrong, rc) if kind == "map" else judge_meddled(text, kind, wrong, rc)
+        if kind == "map":
+            said = re.search(r"^CF synced (.*)$", text, re.M)  # an error is a pass too: which of the two it was
+            print(f"NOTE {name} {said[1] if said else 'no answer'}, {wrong} of {MAP_MIB * 256} pages not on the disk", flush=True)
     elif kind == "nospace":
         why = judge_nospace(text, rc)
     elif kind in OURS:
@@ -362,6 +417,12 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
         if who == "linux" and kind == "position" and re.search(r"^CF position .*$", text, re.M):
             measured, why = f"judged as PAX's row it would say: {'; '.join(why) or 'nothing'}", []
         print(f"NOTE {name} " + " | ".join(re.findall(rf"^CF ({kind} .*)$", text, re.M)), flush=True)
+    elif kind in HOLDS + SIZED:
+        why = judge_hold(text, rc)
+        if kind in SIZED:
+            why = [w for w in why if not w.startswith("another process waited")]
+        said = re.search(r"^CF hold (.*)$", text, re.M)
+        print(f"NOTE {name} {said[1] if said else 'no answer'}", flush=True)
     elif kind == "again":
         why = judge_again(text, ROUNDS[limit], rc)
     else:
@@ -373,9 +434,10 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
         return True
     if who == "pax":
         print(f"NOTE {name} full-waits {' '.join(waits)}", flush=True)
-    word = "FAIL" if why else ("CONTROL" if who == "linux" else "PASS")
-    print(f"{word} {name}: " + ("; ".join(why) if why else ("waited for the disk, whole and clean" if kind in ("copy", "delete") else
-                                                          "no page missing without an error, clean")), flush=True)
+    word = "FAIL" if why else ("MEASURED" if kind in SIZED else "CONTROL" if who == "linux" else "PASS")
+    fine = (f"no answer later than {HOLD_MS} ms" if kind in HOLDS else "its size in the note above" if kind in SIZED else
+            "waited for the disk, whole and clean" if kind in ("copy", "delete") else "no page missing without an error, clean")
+    print(f"{word} {name}: " + ("; ".join(why) if why else fine), flush=True)
     return not why
 
 
@@ -395,6 +457,84 @@ def run(repo, work, named):
             print(f"CF-ERROR {row[0]}: {e}", flush=True)
     print(f"CF-COMPLETE rows={len(pick)} broken={broken}", flush=True)
     return 2 if broken else 0 if ok else 1
+
+
+def said_well(kind, limit):
+    """What a guest prints when a row of this kind goes well."""
+    if kind in ("copy", "delete"):
+        by = ["copy_file_range"] * N + ["sendfile"] * N if kind == "copy" else ["write"] * N
+        return ("".join(f"CF copy {k} by={b} errno=0 bytes=9 of=9 calls=1\nCF compare {k} equal\n" for k, b in enumerate(by))
+                + "CF last errno=0 bytes=9 of=9\nCF full-waits copies=0\nCF unlinked refused=0\nCF free before=7 after=7\nCF umount errno=0\nCF end\n")
+    if kind == "again":
+        n = ROUNDS[limit]
+        return f"CF again rounds={n} errors=0 short=0 calls={n}\nCF full-waits copies=0\nCF free before=7 after=7\nCF end\n"
+    if kind in MEDDLED:
+        return f"CF {kind} errno=0 during=1\n"
+    if kind in HOLDS + SIZED:
+        return f"CF hold {kind[5:]} errno=0 took=600.0ms asked=5000 longest=0.4ms slow=0\nCF end\n"
+    return {"map": "CF synced msync=0 fsync=0\n",
+            "nospace": "CF filled errno=28 bytes=9\nCF synced msync=28 fsync=0\n",
+            "shrink": "CF shrink errno=0 bytes=9 of=48 cut=1 next=0 length=9 wrong=-1\nCF end\n",
+            "offsets": "CF offsets errno=0 bytes=9 of=9 moved=1 from=9 to=9 length=9 wrong=-1\nCF end\n",
+            "position": "CF position errno=0 bytes=9 of=9 written=1 page=4 length=4105 wrong=-1\nCF end\n",
+            "self": "CF self errno=0 bytes=9 of=9 from=9 to=18 length=18 wrong=-1\nCF end\n",
+            "sibling": "CF sibling copying=0 errno=0 calls=0 bytes=0 asked=9 late=1 most_us=40000\n"
+                       "CF sibling copying=1 errno=0 calls=3 bytes=9 asked=9 late=1 most_us=40000\nCF end\n"}[kind]
+
+
+def rehearse():
+    """Every row through `run_row` and `boot` with stand-ins for the disk tools and the machine alone: a row whose tables
+    lack an entry stops here, not after a kernel was built. Each passes on a good guest and fails on a dirty volume."""
+    real = {k: globals()[k] for k in ("tool", "in_pieces", "source", "subprocess")}
+    kernel, now, lines = os.environ.get("PAX_LINUX_KERNEL"), {}, []
+
+    def a_tool(_work, name, *args, ok=(0,)):
+        name = Path(str(name)).name
+        if name == "mke2fs":
+            Path(args[-2]).write_bytes(b"\0")
+        elif name == "debugfs":
+            path = Path(str(args[args.index("-R") + 1]).split()[2])
+            pages = 64 if path.name == "n" else MAP_MIB * 256
+            path.write_bytes(b"".join(bytes([0xEE if now["kind"] == "late" and k == 0 else k % 251 + 1]) * 4096 for k in range(pages)))
+        return (now["fsck"] if name == "e2fsck" and "-fn" in args and ok is None else 0), ""
+
+    class Machine:
+        PIPE = STDOUT = DEVNULL = None
+
+        def __init__(self, argv, **_kw):
+            now["argv"] = " ".join(argv)
+            serial = argv[argv.index("--serial") + 1] if "--serial" in argv else next(a[5:] for a in argv if a.startswith("file:"))
+            Path(serial).write_text(said_well(now["kind"], now["limit"]))
+
+        poll = staticmethod(lambda: None)
+        terminate = staticmethod(lambda: None)
+        wait = staticmethod(lambda timeout: 0)
+    Machine.Popen = Machine
+    with tempfile.TemporaryDirectory() as t:
+        work = Path(t)
+        (work / "results").mkdir()
+        globals().update(tool=a_tool, in_pieces=lambda *_a: None, source=lambda _n: b"", subprocess=Machine,
+                         print=lambda line, **_kw: lines.append(line))
+        os.environ["PAX_LINUX_KERNEL"] = __file__
+        try:
+            for row in ROWS:
+                for fsck in (0, 4):
+                    now.update(kind=row[3], limit=row[5], fsck=fsck)
+                    lines.clear()
+                    good = run_row(work, work, *row)
+                    word = lines[-1].split()[0]
+                    measured = row[0] == "CF-position-ext4-linux"
+                    want = "MEASURED" if measured or (not fsck and row[3] in SIZED) else "FAIL" if fsck else "CONTROL" if row[1] == "linux" else "PASS"
+                    assert word == want and good == (word != "FAIL"), (row, fsck, lines)
+                    assert f"id=d0,format=raw,cache=writeback{LIMITS[row[5]]}" in now["argv"], row
+        finally:
+            for k in ("tool", "in_pieces", "source", "subprocess"):
+                globals()[k] = real[k]
+            del globals()["print"]
+            if kernel is None:
+                del os.environ["PAX_LINUX_KERNEL"]
+            else:
+                os.environ["PAX_LINUX_KERNEL"] = kernel
 
 
 def selftest():
@@ -420,7 +560,15 @@ def selftest():
     said = "CF synced msync=0 fsync=0\n"
     assert judge_map(said, 0, 0) == [] and judge_map(said, 3, 0) and judge_map(said, 0, 4) and judge_map("", 0, 0)
     assert judge_map("CF synced msync=0 fsync=5\n", 3, 0) == []
+    done = "CF late errno=0 during=1\n"
+    assert judge_meddled(done, "late", 0, 0) == [] and judge_meddled(done, "next", 0, 0)
+    for old, new, wrong, fsck in (("during=1", "during=0", 0, 0), ("errno=0", "errno=5", 0, 0), ("late", "late", 1, 0), ("late", "late", 0, 4)):
+        assert len(judge_meddled(done.replace(old, new), "late", wrong, fsck)) == 1
     full = "CF filled errno=28 bytes=9\nCF synced msync=28 fsync=0\n"
+    held = "CF hold fsync errno=0 took=600.0ms asked=5000 longest=0.4ms slow=0\n"
+    assert judge_hold(held, 0) == [] and judge_hold(held, 4) and judge_hold("", 0)
+    for old, new in (("errno=0", "errno=5"), ("asked=5000", "asked=9"), ("longest=0.4", "longest=512.0")):
+        assert len(judge_hold(held.replace(old, new), 0)) == 1, old
     assert judge_nospace(full, 0) == [] and judge_nospace(full, 4) and judge_nospace(full.replace("=28 f", "=0 f"), 0)
     assert judge_nospace(full.replace("errno=28", "errno=5"), 0) and judge_nospace("", 0)
     cut = "CF shrink errno=0 bytes=9 of=48 cut=1 next=0 length=9 wrong=-1\nCF end\n"
@@ -447,8 +595,9 @@ def selftest():
     assert judge_self(own, 0) == [] and judge_self(own, 4) and judge_self("", 0)
     for old, new in (("errno=0", "errno=5"), ("bytes=9", "bytes=17"), ("from=9", "from=8"), ("to=18", "to=17"), ("length=18", "length=26"), ("wrong=-1", "wrong=3")):
         assert judge_self(own.replace(old, new), 0), old
-    assert len(source(SRC)) == SRC and len(ROWS) == 27
-    print("PASS CF-selftest: the judges and twenty-seven rows")
+    assert len(source(SRC)) == SRC and len(ROWS) == 57
+    rehearse()
+    print("PASS CF-selftest: the judges, and fifty-seven rows from end to end with no machine")
 
 
 if __name__ == "__main__":
