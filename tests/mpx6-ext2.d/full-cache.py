@@ -290,7 +290,7 @@ def boot(repo, work, out, who, image, args, until, limit):
         iso = out / "cf.iso"
         tool(out, repo / "tools/mkimage", "--conf", repo / "boot/limine-initramfs.conf", "--add", cpio, "initramfs.cpio",
              work / "kernel.elf", iso)
-        argv = [repo / "tools/qemu-run", "--serial", serial, "--timeout", "600", iso, "--", "-m", "1G",
+        argv = [repo / "tools/qemu-run", "--serial", serial, "--timeout", "86400", iso, "--", "-m", "1G",
                 "-smp", "4" if "sibling" in args else "2", *drive]
     else:
         kernel = os.environ.get("PAX_LINUX_KERNEL", "")
@@ -305,8 +305,13 @@ def boot(repo, work, out, who, image, args, until, limit):
         return serial.read_text(errors="replace").replace("\r", "") if serial.exists() else ""
     with (out / "qemu.log").open("wb") as log:
         q = subprocess.Popen([*map(str, argv)], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-        end = time.monotonic() + 600
+        # given up when it has said nothing for ten times as long as ten copies took on the slowest machine these rows have run
+        # on: 71 s into free pieces of one block (two hundred: 24 minutes), 32 s into free space that is whole
+        quiet = 10 * 71
+        heard, end = 0, time.monotonic() + quiet
         while q.poll() is None and time.monotonic() < end and not re.search(until + "|^PANIC", said(), re.M):
+            if len(said()) > heard:  # it is slow, not stuck: two hundred copies take a while on a slow machine
+                heard, end = len(said()), time.monotonic() + quiet
             time.sleep(0.05)
         if q.poll() is None:
             q.terminate()  # our own QEMU, or our runner, which ends its one QEMU on TERM
