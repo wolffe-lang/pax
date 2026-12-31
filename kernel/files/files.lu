@@ -2297,6 +2297,10 @@ fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> (u64, u64) {
             if r < c {
                 e = 1
             }
+            if block.copy_word(block.CP_SPENT) != 0 {
+                block.put_copy_word(block.CP_SPENT, 0)
+                block.p1_on() // the page is copied: the rest waits off the lock again
+            }
         }
     }
     (done, e)
