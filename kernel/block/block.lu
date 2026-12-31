@@ -247,7 +247,7 @@ const AIO_LIST: u64 = 8
 const AIO_SLOTS: u64 = 40
 const AIO_N: u64 = 72
 const AIO_DATA: u64 = 73
-const AIO_MAX: u64 = 32 // buffers a request at most (128 KiB of 4 KiB blocks)
+pub const AIO_MAX: u64 = 32 // buffers a request at most (128 KiB of 4 KiB blocks)
 // pax#957: the request with the driver's hand-over (TSC, `hand`) and the moment a gap's spin saw it over (TSC; 0 not
 // seen), for its latency (`reap`)
 const AIO_T0: u64 = 76
@@ -3268,6 +3268,12 @@ pub fn p1_take() -> u64 {
 /// rounds spent, or `gap` refused.
 pub fn p1_off() {
     scratch.put_word(scratch.IO_P1, 0)
+}
+
+/// The call waits off the kernel lock again: a copy between files after a stretch of its source that could not be waited
+/// for so (kernel/tree's `copy_ready`). Never for a call whose rounds are spent: that one did not ask.
+pub fn p1_on() {
+    scratch.put_word(scratch.IO_P1, 1)
 }
 
 /// pax#849: a wait for disk `disk` off the kernel lock, from a clean
