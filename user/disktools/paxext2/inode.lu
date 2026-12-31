@@ -235,6 +235,17 @@ fn write_node(mut fs: Fs, node: Node, nodes: List[Node]) -> () ! {invalid, io, f
                 physical += 1
             }
         }
+    } else if fs.discard {
+        // The file was read once, for all the sizes a forecast tries.
+        let at = fs.hole_at[node.ino]
+        for i in 0..(node.size + 4095) / 4096 {
+            var block = 0
+            if !fs.holes[at + i] {
+                block = reserve(mut fs)?
+                physical += 1
+            }
+            (mut pointers).push(block)
+        }
     } else {
         let fd = fs_open_mode(node.source, 5) else |_| { return io }
         defer fs_close(fd) else |_| {}

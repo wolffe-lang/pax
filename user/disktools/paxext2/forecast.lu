@@ -1,0 +1,145 @@
+//! What a format would use, without an image: the formatter's own layout and
+//! allocation, its writes discarded. There is no second formula to drift.
+
+use diskio
+
+const SMALLEST: int = 8388608
+
+struct Used { fits: bool, free: int, inodes: int }
+
+/// Which blocks of each regular file are all zero, and so stay holes: the
+/// flags of every file in one list, and where an inode's flags begin.
+struct Holes { at: List[int], flags: List[bool] }
+
+fn hole_maps(nodes: List[Node]) -> Holes ! {invalid, io} {
+    var last = 0
+    for node in nodes { if node.ino > last { last = node.ino } }
+    var out = Holes { at: List[int](), flags: List[bool]() }
+    for _ in 0..last + 1 { (mut out.at).push(0) }
+    for node in nodes {
+        if !node.primary || node.kind != 0 { continue }
+        let fd = fs_open_mode(node.source, 5) else |_| { return io }
+        defer fs_close(fd) else |_| {}
+        let st = fs_fstat_record(fd) else |_| { return io }
+        if st[0] != 0 || st[1] != node.size { return invalid }
+        out.at[node.ino] = out.flags.len
+        for i in 0..(node.size + 4095) / 4096 {
+            var hole = false
+            region chunk {
+                let amount = if node.size - i * 4096 < 4096 then node.size - i * 4096 else 4096
+                hole = zero(diskio.exact(fd, i * 4096, amount)?)
+            }
+            (mut out.flags).push(hole)
+        }
+    }
+    out
+}
+
+/// One format of `bytes` with nothing written. A size the formatter would
+/// refuse, for whatever room, does not fit.
+fn try_size(
+    nodes: List[Node],
+    known: Holes,
+    bytes: int,
+    inodes: int,
+    root_profile: bool,
+    extents: bool,
+    journal: int,
+    seed: str,
+    epoch: int,
+) -> Used ! {io} {
+    let no = Used { fits: false, free: 0, inodes: 0 }
+    var fs = layout(-1, 0, bytes, inodes, root_profile) else |_| { return no }
+    fs.extents = extents
+    fs.discard = true
+    for at in known.at { (mut fs.hole_at).push(at) }
+    for hole in known.flags { (mut fs.holes).push(hole) }
+    let total = fs.groups.len * fs.ipg
+    for n in nodes { if n.ino > total { return Used { fits: false, free: 0, inodes: total } } }
+    if journal != 0 {
+        if !journal_fits(journal, fs.blocks) { return Used { fits: false, free: 0, inodes: total } }
+        let _words = write_journal(
+            mut fs,
+            journal,
+            volume_uuid(seed, epoch),
+            epoch,
+        ) else |e| match e {
+            io => { return io },
+            _ => { return Used { fits: false, free: 0, inodes: total } },
+        }
+    }
+    for n in nodes {
+        if !n.primary { continue }
+        region inode {
+            write_node(mut fs, n, nodes) else |e| match e {
+                io => { return io },
+                _ => { return Used { fits: false, free: 0, inodes: total } },
+            }
+        }
+    }
+    var free = 0
+    for g in fs.groups { free += g.free }
+    Used { fits: true, free: free, inodes: total }
+}
+
+fn print_forecast(
+    nodes: List[Node],
+    bytes: int,
+    inodes: int,
+    root_profile: bool,
+    extents: bool,
+    journal: int,
+    seed: str,
+    epoch: int,
+) -> () ! {invalid, io, full} {
+    let known = hole_maps(nodes)?
+    var used_inodes = 10
+    for n in nodes { if n.ino > used_inodes { used_inodes = n.ino } }
+    let here = try_size(nodes, known, bytes, inodes, root_profile, extents, journal, seed, epoch)?
+    // The smallest size, in the lowest band of inode density that holds one.
+    var needed = 0
+    var low = SMALLEST / 4096
+    for bound in [536870912 / 4096, 4398046511104 / 4096, EXT2_MAX / 4096 + 1] {
+        var high = bound - 1
+        if try_size(
+            nodes,
+            known,
+            high * 4096,
+            inodes,
+            root_profile,
+            extents,
+            journal,
+            seed,
+            epoch,
+        )?.fits {
+            var at = low
+            while at < high {
+                let middle = at + (high - at) / 2
+                if try_size(
+                    nodes,
+                    known,
+                    middle * 4096,
+                    inodes,
+                    root_profile,
+                    extents,
+                    journal,
+                    seed,
+                    epoch,
+                )?.fits {
+                    high = middle
+                } else {
+                    at = middle + 1
+                }
+            }
+            needed = high * 4096
+            break
+        }
+        low = bound
+    }
+    if needed == 0 { return full }
+    print(
+        "forecast {{\"fits\":{here.fits},\"bytes_needed\":\"{needed}\",\"bytes_available\":\"{bytes}\"," +
+            "\"bytes_free_after\":\"{here.free * 4096}\",\"inodes_needed\":\"{used_inodes}\"," +
+            "\"inodes_available\":\"{here.inodes}\"}}",
+    )
+}
