@@ -9,6 +9,7 @@
    what a fatal signal leaves in a wait status.
 
      threads            every probe, in order
+     threads longest    the longest times a wait takes, alone
      threads soak       10,000 threads made and joined and 10,000
                         signals delivered to a handler, with the
                         program's own counters before and after
@@ -886,6 +887,33 @@ static int soak(void) {
     return 0;
 }
 
+/* The longest times a wait takes: seconds whose nanoseconds just fit 62, 63 and 64 bits, 2^40, and the most a time_t
+   holds. A child waits; it is still waiting when it is killed. A futex whose word has another value answers for that. */
+static int still_waiting(int kind, time_t sec) {
+    static uint32_t word = 1;
+    struct timespec t = {sec, 999999999};
+    int st = 0;
+    pid_t p = fork();
+    if (p == 0) {
+        if (kind < 2) clock_nanosleep(CLOCK_MONOTONIC, kind ? TIMER_ABSTIME : 0, &t, 0);
+        else fut(&word, kind == 2 ? FUTEX_WAIT : FUTEX_WAIT_BITSET, 1, &t, 0, FUTEX_BITSET_MATCH_ANY);
+        _exit(1);
+    }
+    ms(30);
+    kill(p, SIGKILL);
+    return waitpid(p, &st, 0) == p && WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL;
+}
+static void longest(void) {
+    static const time_t secs[] = {4611686018, 9223372036, 18446744073, (time_t)1 << 40, LONG_MAX};
+    static uint32_t word = 1;
+    for (int i = 0; i < 5; i++) {
+        struct timespec t = {secs[i], 999999999};
+        say("longest: %ld s: a sleep still waits %d, to a time %d, a futex %d, to a time %d", (long)secs[i], still_waiting(0, secs[i]),
+            still_waiting(1, secs[i]), still_waiting(2, secs[i]), still_waiting(3, secs[i]));
+        say("; another value %ld, to a time %ld\n", r(fut(&word, FUTEX_WAIT, 0, &t, 0, 0)),
+            r(fut(&word, FUTEX_WAIT_BITSET, 0, &t, 0, FUTEX_BITSET_MATCH_ANY)));
+    }
+}
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "exec")) {
         const char *want = getenv("PROBE_PID");
@@ -893,8 +921,13 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "soak")) return soak();
+    if (argc > 1 && !strcmp(argv[1], "longest")) {
+        longest();
+        return 0;
+    }
     ids();
     futexes();
+    longest();
     signals();
     takers();
     frame();
