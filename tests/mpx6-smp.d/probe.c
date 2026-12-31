@@ -2868,8 +2868,10 @@ static void mem_vforkwait(void) {
    mean was 450 ms/round. At that speed 15 s buys 33 more attempts, not
    just the 11 that five seconds would buy. The boot timeout is unchanged. */
 #define EW_WINDOW_MS 15000ul
-/* Test controls. Keeping the holder idle closes the window, temporarily
-   or for the entire run. Neither is on in a normal build. */
+/* A test control still execs a sibling and reaps the child, but starts
+   neither the holder nor the waiter. Omitting just the holder is not
+   enough: the mapper can still wait and be refused. Both controls are
+   off in normal builds. */
 #define EW_SKIP_FIRST 0ul
 #define EW_SHUT 0
 static L ew_refused(L n) {
@@ -2917,8 +2919,10 @@ static void mem_execwait(void) {
         L p = fork();
         if (p == 0) {
             struct thr th, tw, te;
-            if (spawn(&th, EW_SHUT || r <= EW_SKIP_FIRST ? vw_idle : gw_holder, 0) <= 0 ||
-                spawn(&tw, ew_waiter, 0) <= 0 || spawn(&te, ew_exec, 0) <= 0) exit_group(68);
+            if (!EW_SHUT && r > EW_SKIP_FIRST) {
+                if (spawn(&th, gw_holder, 0) <= 0 || spawn(&tw, ew_waiter, 0) <= 0) exit_group(68);
+            }
+            if (spawn(&te, ew_exec, 0) <= 0) exit_group(68);
             for (;;) nap(1000000); /* the leader sleeps: the exec is a sibling's, so the area moves */
         }
         int st = 0;
@@ -2935,7 +2939,7 @@ static void mem_execwait(void) {
             ls(&l, " refused "); lsd(&l, refused); le(&l);
         }
     }
-    if (begin) elapsed = (mono_ns() - begin) / 1000000;
+    if (r > GUARD_ROUNDS) elapsed = (mono_ns() - begin) / 1000000;
     sc(NR_GETPPID, ENTRY_DISARM, 0, 0);
     ls(&l, "SMP-MEM execwait window-ms "); ld(&l, EW_WINDOW_MS); ls(&l, " elapsed-ms "); ld(&l, elapsed);
     ls(&l, " first-six "); lsd(&l, first); ls(&l, " bad "); ld(&l, M->ebad); le(&l);

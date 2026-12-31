@@ -4356,7 +4356,7 @@ elif a.kind == 'memory':
         kids = len(re.findall(r'^SMP-MEM execwait child pid \d+$', text, re.M))
         if ek != er or kids != er:
             why.append(f'{ek} of {er} execs ran (status 9), {kids} child lines')
-        if er < least:
+        elif er < least:
             why.append(f'only {er} rounds, at least {least} required')
         if gc is None:
             why.append(gwhy)
@@ -4375,7 +4375,7 @@ elif a.kind == 'memory':
                 why.append(f'{bad} failed waiter call(s)')
             if bound != 15000:
                 why.append(f'window is {bound} ms, want 15000 ms')
-            if not (gap and exec_judged) and er > least:
+            if not (gap and exec_judged) and (er > least or elapsed):
                 why.append('unexpected retry where the window is only printed')
             if len(retries) != max(0, er - least) or any(r != i for i, (r, _, _) in enumerate(retries, least + 1)):
                 why.append(f'retry receipts do not cover rounds {least + 1} through {er}')
@@ -4384,7 +4384,8 @@ elif a.kind == 'memory':
             if starts != sorted(starts) or (starts and (starts[-1] >= bound or starts[-1] > elapsed)):
                 why.append('retry start outside the window or out of order')
             if min(counts) < 0:
-                why.append('refusal count unreadable or regressed')
+                if not why:  # an aborted first round has no sixth sample
+                    why.append('refusal count unreadable or regressed')
             elif any(counts[:-1]):
                 why.append('continued after a refusal')
             elif gc and counts[-1] != gc['refused']:
