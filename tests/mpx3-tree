@@ -589,7 +589,11 @@ for leg in $legs; do
             fb=${1:-} fa=${2:-}
             set -- $(printf '%s\n' "$tl" | sed -n -E "s/^tree: frames ([0-9]+) \\(([0-9]+) when made\\), ([0-9]+) \\(([0-9]+)\\) of them the inode table's, inodes ([0-9]+) \\(([0-9]+)\\), cap ([0-9]+), refusals [0-9]+\$/\\1 \\2 \\3 \\4 \\5 \\6/p")
             th=${1:-} tb=${2:-} tt=${3:-} ttb=${4:-} ti=${5:-} tib=${6:-}
-            left=0 hist=0
+            left=0 hist=0 tables=0
+            # The probe mounts two tmpfs as root: the first mount of a boot makes the mount tables (kernel/tree's
+            # `vol_ready`: the volumes' frame, 32 of the side table, 2 of the hash), kept until the power goes off.
+            # They are not the tree's frames, so its own line does not count them. A user's mount is -EPERM.
+            [ "$s" != probes ] || tables=35
             [ "$p" != shell ] || [ "$(linux_of "$s")" != shell-tree ] || left=1 # the page of /etc/motd the session appended to
             [ "$s" != probes ] || left=1 # the page of /etc/pax-run, which the probe removed and made again
             # px46: pelt keeps its history in $HOME/.sh_history since sh12,
@@ -605,7 +609,7 @@ for leg in $legs; do
                 why+=" no frames line or no tree line ('$fl' / '$tl');"
             else
                 grew=$((tt - ttb)) # the inode table's frames are never given back
-                [ $((fb - fa)) = $((left + grew)) ] || why+=" $((fb - fa)) frames not back, not $left and the inode table's $grew ('$fl');"
+                [ $((fb - fa)) = $((left + grew + tables)) ] || why+=" $((fb - fa)) frames not back, not $left, the inode table's $grew and the mount tables' $tables ('$fl');"
                 [ $((th - tb)) = $((left + grew)) ] || why+=" the tree holds $((th - tb)) frames more than when made, not $left and the inode table's $grew ('$tl');"
                 [ "$ti" = $((tib + hist)) ] || why+=" the tree has $ti inodes, $tib when made$( [ "$hist" != 0 ] && echo " and $hist history files");"
             fi
