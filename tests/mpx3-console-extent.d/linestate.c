@@ -209,7 +209,10 @@ static void frames(void) {
 
 static void refuse(void) {
     static struct { void *at; size_t n; } took[4096];
-    int n = 0, spare = -1;
+    int n = 0;
+    const size_t back = 128 * 4096; /* set aside first: how the rest divides depends on the machine */
+    void *spare = mmap(0, back, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    NEED(spare != MAP_FAILED, "no spare piece");
     int two = open("/dev/tty2", FREE_FLAGS);
     NEED(two >= 0, "tty2");
     raw(two);
@@ -219,16 +222,14 @@ static void refuse(void) {
             NEED(n < 4096, "too many pieces");
             void *p = mmap(0, want * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
             if (p == MAP_FAILED) break;
-            if (want == 128 && spare < 0) spare = n;
             took[n].at = p;
             took[n++].n = want * 4096;
         }
-    NEED(spare >= 0, "no spare piece");
     int three = open("/dev/tty3", FREE_FLAGS), error = errno;
     NEED(three < 0 && error == ENOMEM, "tty3 gave %d, errno %d", three, error);
     NEED(holds(two, "\033[7;8R"), "tty2's answer is gone");
     NEED(say(two, "x\033[6n") && holds(two, "\033[7;9R"), "tty2 no longer answers");
-    NEED(!munmap(took[spare].at, took[spare].n), "munmap");
+    NEED(!munmap(spare, back), "munmap");
     three = open("/dev/tty3", FREE_FLAGS);
     NEED(three >= 0, "tty3 after memory came back");
     raw(three);
