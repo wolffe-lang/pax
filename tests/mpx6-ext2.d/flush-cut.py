@@ -33,8 +33,10 @@ disk PAX has replayed is mounted by PAX once more, and that may change no byte o
 
 Where the plan takes more than one transaction (`steps`), a cut may fall between two of them. This kernel puts nothing
 on the volume's orphan list (LISTS): each step of a shrink stores the size it has reached, so `short` is a pass there,
-its sizes only going down. A deleted file's space stays in use after such a cut until e2fsck runs: those rows say KNOWN
-when that is all that is wrong.
+its sizes only going down. A deleted file's space stays in use after a cut between the transaction that takes its name
+away and the last one that frees it, until e2fsck runs. That can happen to a file freed in one step too (`apart`). Those
+rows say KNOWN when that is all that is wrong: `nameless` reads e2fsck's own words, one deleted inode and its blocks marked
+in use, and takes nothing else.
 
   never-lists  every cut disk PAX wrote names no orphan (s_last_orphan) in the superblock a replay would leave: its
                newest committed copy in the log, or the one in its place (`newest`). The same count on disks whose
@@ -138,7 +140,7 @@ def cases():
                                       plan=more + ["unlink /mnt/f"])
     out["shrink-ext4-pair-zero"] = dict(kind="shrink", fs="ext4", base="pair-ext4", blocks=PAIR_N, to=0, plan=["trunc /mnt/f 0"])
     out["unlink-pair"] = dict(kind="gone", fs="ext4", base="pair-ext4", blocks=PAIR_N, path="/mnt/f", plan=["unlink /mnt/f"])
-    out["unlink-soon"] = dict(kind="gone", fs="ext4", base="soon-ext4", blocks=SOON_N, also=SOON_N - 1, path="/mnt/f",
+    out["unlink-soon"] = dict(kind="gone", fs="ext4", base="soon-ext4", blocks=SOON_N, also=SOON_N - 1, path="/mnt/f", apart=True,
                               plan=[f"fillrun /mnt/many {SOON_FILL}", f"trunc /mnt/f {(SOON_N - 1) * BS}", "unlink /mnt/f"])
     for many, more in (("one", []), ("two", ["wblocks /mnt/g 30 3", "hold /mnt/g", "unlink /mnt/g"])):
         out[f"open-{many}"] = dict(kind="gone", fs="ext4", base="plain-ext4", blocks=PLAIN_N, path="/mnt/f", writers=("linux",),
@@ -284,6 +286,27 @@ def state(case, ops, names, dump):
     if r["rc"] != 0:
         return ("old", "") if r["errno"] == 2 else ("other", f"readlink errno {r['errno']}")
     return ("new", "") if r.get("target") == TARGET else ("other", "another target")
+
+
+def nameless(text):
+    """Whether all that `e2fsck -fn` finds is one deleted inode whose blocks and own bit are still marked in use."""
+    dead, bits, blocks = [], [], 0
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or re.match(r"e2fsck \d|Pass [1-5]: |Fix\? no$|/\S+: (\*+ WARNING: Filesystem still has errors \*+|\d+/\d+ files .*)$", line):
+            continue
+        m = re.match(r"Deleted inode (\d+) has zero dtime\.  Fix\? no$", line)
+        if m:
+            dead.append(m[1])
+            continue
+        m = re.match(r"(Block|Inode) bitmap differences: ((?: +-(?:\d+|\(\d+--\d+\)))+)$", line)
+        if not m:
+            return False
+        if m[1] == "Inode":
+            bits += m[2].split()
+        else:
+            blocks += 1
+    return len(dead) == 1 and bits == ["-" + dead[0]] and blocks == 1
 
 
 def wrote(case, ops):
@@ -762,6 +785,7 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
     now = copy(base, out / "now.img")
     jobs = {r: [] for r in readers}
     ended = {r: 0 for r in readers}
+    leaks = set()  # the cuts of which e2fsck says no more than `nameless`
     listed = []
     uses_list = writer == "lister" or case.get("stay") or (writer == "pax" and LISTS and case["steps"])
 
@@ -782,6 +806,8 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
                 rig.pax(at / "again", image, read_plan(case))
                 if digest(image) != before:
                     cls, why = "other", f"was {cls}; a second mount changed the disk"
+            if rc == 4 and nameless(fsck):
+                leaks.add((reader, k))
             if rc:
                 (logs / f"{cname}-{writer}-{reader}-{k}.e2fsck.txt").write_text(fsck)
             if cls not in ("old", "new"):
@@ -822,7 +848,8 @@ def run_case(rig, cname, case, writer, pool, rows, table, tails):
         said += f" ended={ended[r]}"
         if uses_list and r == "pax":
             ok = ok and ended[r] > 0
-        if short and case["kind"] == "gone" and not ok and judge(calls, [(c, d, 0) for c, d, _f in cuts])[0]:
+        spared = [(c, d, 0 if (r, k) in leaks else f) for k, (c, d, f) in enumerate(cuts)]
+        if writer == "pax" and case["kind"] == "gone" and (short or case.get("apart")) and not ok and judge(calls, spared)[0]:
             word = "KNOWN"  # a deleted file's space in use until e2fsck runs
         elif writer != "linux" or (r == "pax" and case.get("stay")):
             word = "PASS" if ok else "FAIL"
@@ -1086,6 +1113,16 @@ def selftest():
         assert says(([(0, a)], [0], True), ([(0, b)], [], True), start=start) == (b, "log")
         assert says(([(5, a)], [], True), start=start) == (z, "home")
     assert newest(head + z * 15, a) == (a, "home")
+    leak = ("e2fsck 1.47.0 (5-Feb-2023)\nPass 1: Checking inodes, blocks, and sizes\nDeleted inode 12 has zero dtime.  Fix? no\n\n"
+            "Pass 5: Checking group summary information\nBlock bitmap differences:  -(32766--32767) -65535\nFix? no\n\n"
+            "Inode bitmap differences:  -12\nFix? no\n\n\n/w/a.img: ********** WARNING: Filesystem still has errors **********\n\n"
+            "/w/a.img: 12/4320 files (0.0% non-contiguous), 1542/2949120 blocks\n")
+    assert nameless(leak) and not nameless("")
+    for a, b in ((" -65535", " +65535"), ("differences:  -12", "differences:  -13"), ("differences:  -12", "differences:  -12 -13"),
+                 ("Pass 5", "Entry 'f' in / (2) has deleted/unused inode 12.  Clear? no\nPass 5"),
+                 ("Pass 5", "Free blocks count wrong (1, counted=2).\nPass 5"), ("Deleted inode 12 has zero dtime.  Fix? no\n", ""),
+                 ("Pass 5", "Inode 12, i_size is 0, should be 4096.  Fix? no\nPass 5")):
+        assert a in leak and not nameless(leak.replace(a, b)), b
     print("PASS FC-selftest: the classes, the judge and twenty-four cases")
 
 
