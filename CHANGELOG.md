@@ -64,6 +64,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   pieces. The volume gave up with "aborted after an I/O or resource failure" and took no more writes until it was mounted
   again. No disk had failed: the block that holds the file's map had not been planned for.
 
+- **An upgrade of thousands of files no longer runs out of memory.** The installation record and the run's log were
+  grown a line at a time, keeping every shorter copy: memory went as the number of files squared, and 3,000 files did
+  not fit in a gigabyte.
+
 - **A power cut can no longer leave the EFI partition one that PAX refuses to open.** A cut between the writes of a
   sector into the two FATs left them different, and `paxfat` then refused the whole volume, so no upgrade or boot
   maintenance could read or write it. It now reads the first FAT, as the firmware and the loader do, and makes the

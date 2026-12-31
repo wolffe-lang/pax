@@ -8,6 +8,7 @@
 //! Every step is safe to do again. The finisher is built from this file,
 //! layout.lu and its own main alone.
 
+use std.str
 use std.x.crypto.sha2
 
 const SWITCH_LIST: str = "/etc/pax-install/switch"
@@ -237,8 +238,12 @@ fn finish_config() -> str {
 }
 
 fn switch_text(s: Switch) -> str {
-    var t = "{SWITCH_HEAD}\nto {s.to}\nbios {if s.bios then 1 else 0}\n"
-    for x in s.steps { t += "{x.op}\t{x.kind}\t{x.mode}\t{x.uid}\t{x.gid}\t{x.digest}\t{x.path}\n" }
+    var parts = List[str]()
+    (mut parts).push("{SWITCH_HEAD}\nto {s.to}\nbios {if s.bios then 1 else 0}\n")
+    for x in s.steps {
+        (mut parts).push("{x.op}\t{x.kind}\t{x.mode}\t{x.uid}\t{x.gid}\t{x.digest}\t{x.path}\n")
+    }
+    let t = str.join("", parts)
     "{t}end {s.steps.len} {text_digest(t)}\n"
 }
 
