@@ -2957,11 +2957,20 @@ static void mem_execwait(void) {
    reads the file's offset, which its descriptor shares with the reader's: every byte below it delivered once, in order,
    none above it. The kernel lock's ledger is read around the step (klock 9 and 10, its `mmrestart` line). At four
    processors take a sample after each round: finish both an end and an exec, then stop as soon as a refusal is seen,
-   at most 24 rounds. At other widths run the original six rounds. */
+   at most 24 rounds. At other widths run the original six rounds.
+   A forced boot at four or sixteen instead runs on by the clock after six clean misses (RS_WINDOW_MS). */
 #define RS_ARM 0x5105ca14ul /* a test kernel's marks in getppid's first argument: the step's gap armed, disarmed */
 #define RS_DISARM 0x5105ca15ul
 #define RS_ROUNDS 6
 #define RS_ROUNDS_FOUR 24
+/* a forced boot above two processors, after six clean rounds with no refusal, starts more by the guest's clock, as
+   MEM-EXEC-WAIT does (EW_WINDOW_MS says why this long) */
+#define RS_WINDOW_MS 15000ul
+/* Test controls, both off in normal builds. The first RS_SKIP_FIRST rounds, or with RS_SHUT every round, make each
+   class of call a few times and stop before the group is ended or exec'd, with no holder: nobody can be waiting. */
+#define RS_SKIP_FIRST 0ul
+#define RS_SHUT 0
+#define RS_QUIET_CALLS 2
 #define RS_BYTES 8192ul
 #define RS_DENTS 4096ul
 #define RS_O_DIRECTORY 0x10000
@@ -2977,6 +2986,7 @@ struct rsh {
     volatile L dref_n, fd, dfd, expect_fd;
     volatile U ino, mode, size;
     volatile U read_fail, stats, stat_bad, opens, open_bad, lists, list_bad;
+    volatile U quiet, stopped; /* the controls: a round whose callers stop first; how many have */
 };
 static struct rsh *R;
 static void rs_count(volatile U *c) { __atomic_add_fetch(c, 1, __ATOMIC_SEQ_CST); }
@@ -2989,7 +2999,8 @@ static int rs_stat_same(void) {
 static void rs_reader(void *arg) {
     (void)arg;
     U i = 0;
-    for (;;) {
+    for (U k = 0;; k++) {
+        if (R->quiet && k == RS_QUIET_CALLS) { rs_count(&R->stopped); for (;;) nap(1000000); }
         if (i < RS_BYTES) {
             if (sc(NR_READ, R->fd, &R->buf[i], 1) == 1) i++;
             else rs_count(&R->read_fail);
@@ -3002,7 +3013,8 @@ static void rs_reader(void *arg) {
 static void rs_lister(void *arg) {
     (void)arg;
     char d[RS_DENTS];
-    for (;;) {
+    for (U k = 0;; k++) {
+        if (R->quiet && k == RS_QUIET_CALLS) { rs_count(&R->stopped); for (;;) nap(1000000); }
         L fd = sc(NR_OPEN, rs_file, 0, 0);
         int good = fd == R->expect_fd;
         if (fd >= 0 && sc(NR_CLOSE, fd, 0, 0) != 0) good = 0;
@@ -3015,27 +3027,36 @@ static void rs_lister(void *arg) {
         rs_count(&R->lists);
     }
 }
-static void rs_ender(void *arg) { (void)arg; nap(30000000); exit_group(5); }
+static void rs_fire_wait(void) {
+    nap(30000000);
+    while (R->quiet && R->stopped < 2) nap(1000000);
+}
+static void rs_ender(void *arg) { (void)arg; rs_fire_wait(); exit_group(5); }
 static void rs_exec(void *arg) {
     (void)arg;
-    nap(30000000);
+    rs_fire_wait();
     char *argv[] = { "/bin/smpprobe", "restart-child", 0 };
     sc(NR_EXECVE, argv[0], argv, envp);
     exit_group(66);
 }
-static L rs_refused(L n) {
+static L rs_count_of(L n, const char *key) {
     if (n <= 0) return -1;
     const char *line = find(klock_buf, klock_buf + n, "\nmmrestart waits ");
     if (!line) return -1;
     line++;
     const char *end = find(line, klock_buf + n, "\n");
-    return end ? after(line, end, " refused ") : -1;
+    return end ? after(line, end, key) : -1;
 }
 static void mem_restart(void) {
-    struct ln l;
-    const int retry = started_cpus == 4;
-    const U cap = retry ? RS_ROUNDS_FOUR : RS_ROUNDS;
-    U rounds = 0, first = 0;
+    struct ln l = {0};
+    L cl = readfile("/proc/cmdline", klock_buf, sizeof klock_buf);
+    /* forced above two processors: a missed window is retried by the clock; else the rounds are counted */
+    const int asked = started_cpus > 2 && cl > 0 && find(klock_buf, klock_buf + cl, "pax.entrygap=");
+    const int early = started_cpus == 4; /* four processors stop at a refusal from round 2 on */
+    const int counted = asked || early; /* the counter is read and said after every round */
+    const U cap = early ? RS_ROUNDS_FOUR : RS_ROUNDS;
+    U rounds = 0, first = 0, begin = 0, elapsed = 0, bad = 0;
+    L delta = 0, first_six = -1;
     U ended = 0, execs = 0, bytes = 0, read_bad = 0;
     R = map((sizeof(struct rsh) + 4095) & ~4095ul, PROT_RW, MAP_SHARED_ANON);
     if (failed_ret((L)R)) { say("SMP-MEM restart refused: no shared pages"); return; }
@@ -3059,11 +3080,21 @@ static void mem_restart(void) {
     if (R->dref_n <= 0) R->list_bad++;
     sc(NR_GETPPID, RS_ARM, 0, 0);
     L n = klock_dump("SMP-MEM klock 9 begin", "SMP-MEM klock 9 end");
-    L base_refused = retry ? rs_refused(n) : -1;
-    if (retry) {
+    L base_refused = counted ? rs_count_of(n, " refused ") : -1;
+    if (early && !asked) {
         l.n = 0; ls(&l, "SMP-MEM restart retry cap "); ld(&l, cap); le(&l);
     }
-    for (U r = 0; r < cap; r++) {
+    for (;;) {
+        U r = rounds;
+        if (!asked) {
+            if (r >= cap) break;
+        } else if (r >= RS_ROUNDS) {
+            if (bad || delta != 0) break;
+            elapsed = (mono_ns() - begin) / 1000000;
+            if (elapsed >= RS_WINDOW_MS) break;
+        }
+        R->quiet = RS_SHUT || r < RS_SKIP_FIRST;
+        R->stopped = 0;
         R->fd = sc(NR_OPEN, rs_file, 0, 0);
         R->dfd = sc(NR_OPEN, rs_dir, RS_O_DIRECTORY, 0);
         L x = sc(NR_OPEN, rs_file, 0, 0); /* the next descriptor number: each open the lister makes is given it */
@@ -3074,7 +3105,7 @@ static void mem_restart(void) {
         L p = fork();
         if (p == 0) {
             struct thr th, ta, tb, te;
-            spawn(&th, gw_holder, 0);
+            if (!R->quiet) spawn(&th, gw_holder, 0);
             spawn(&ta, rs_reader, 0);
             spawn(&tb, rs_lister, 0);
             spawn(&te, (r & 1) ? rs_exec : rs_ender, 0);
@@ -3093,15 +3124,29 @@ static void mem_restart(void) {
         if (R->fd >= 0) sc(NR_CLOSE, R->fd, 0, 0);
         if (R->dfd >= 0) sc(NR_CLOSE, R->dfd, 0, 0);
         rounds++;
-        if (retry) {
-            L now = rs_refused(readfile("/proc/pax-klock", klock_buf, sizeof klock_buf));
-            L delta = base_refused >= 0 && now >= base_refused ? now - base_refused : -1;
-            l.n = 0; ls(&l, "SMP-MEM restart retry "); ld(&l, rounds); ls(&l, " refused "); lsd(&l, delta); le(&l);
+        if (rounds == RS_ROUNDS) begin = mono_ns();
+        if (counted) {
+            L got_n = readfile("/proc/pax-klock", klock_buf, sizeof klock_buf);
+            L now = rs_count_of(got_n, " refused ");
+            delta = base_refused >= 0 && now >= base_refused ? now - base_refused : -1;
+            l.n = 0; ls(&l, "SMP-MEM restart retry "); ld(&l, rounds);
+            if (asked && rounds > RS_ROUNDS) { ls(&l, " start-ms "); ld(&l, elapsed); }
+            ls(&l, " refused "); lsd(&l, delta); le(&l);
             if (!first && delta > 0) first = rounds;
-            if (rounds >= 2 && first) break;
+            if (rounds == RS_ROUNDS) first_six = delta;
+            /* a failed call, a lost round or a stale try is never a reason to go on */
+            bad = read_bad + R->stat_bad + R->open_bad + R->list_bad + (rounds - ended - execs)
+                  + (rs_count_of(got_n, " stale ") != 0);
+            if (early && rounds >= 2 && first) break;
         }
     }
+    if (rounds > RS_ROUNDS && asked) elapsed = (mono_ns() - begin) / 1000000;
     sc(NR_GETPPID, RS_DISARM, 0, 0);
+    if (asked) {
+        if (rounds < RS_ROUNDS) first_six = delta; /* four processors, stopped by a refusal before the sixth */
+        l.n = 0; ls(&l, "SMP-MEM restart window-ms "); ld(&l, RS_WINDOW_MS); ls(&l, " elapsed-ms "); ld(&l, elapsed);
+        ls(&l, " first-six "); lsd(&l, first_six); ls(&l, " bad "); ld(&l, bad); le(&l);
+    }
     l.n = 0; ls(&l, "SMP-MEM restart rounds "); ld(&l, rounds); ls(&l, " ended "); ld(&l, ended);
     ls(&l, " execs "); ld(&l, execs); ls(&l, " bytes "); ld(&l, bytes); ls(&l, " read-bad "); ld(&l, read_bad);
     ls(&l, " stats "); ld(&l, R->stats); ls(&l, " stat-bad "); ld(&l, R->stat_bad);
