@@ -29,7 +29,9 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 judged, unless the call itself fails.
   CF-late-FS    while one process's fsync of 24 MiB written through a mapping waits for the disk, the last writer changes page
                 0 again and unmaps; then sync(2), and the machine is ended. Wanted, after the replay: page 0 as written
-                last. A sync that goes on where it was must not take the pages behind it for clean.
+                last. A sync that goes on where it was must not take the pages behind it for clean. The
+                disk takes 8 MiB/s, so that fsync needs seconds and the change, 100 ms after its start, falls into them; the row says
+                when each step was.
   CF-next-FS    sync(2) with two files written through mappings; while it waits in the first, another process, the last to
                 have that file open, deletes it. The machine is ended when sync has answered. Wanted: the second file
                 whole. How far a sync had come in one file must not be taken for its place in the next.
@@ -75,15 +77,17 @@ HOLDS = ("hold-fsync", "hold-msync", "hold-sync", "hold-flusher", "hold-copy")
 SIZED = ("hold-close", "hold-umount")  # measured only
 MEDDLED = ("late", "next", "moved")
 TWO, TWO_MIB = ("gone", "worn", "both"), 1
-LIMITS = {"slow": f",throttling.bps-write={1 << 20}", "free": "", "bps": f",throttling.bps-write={40 << 20}", "iops": ",throttling.iops-write=2000"}
+LIMITS = {"late": f",throttling.bps-write={8 << 20}", "slow": f",throttling.bps-write={1 << 20}", "free": "", "bps": f",throttling.bps-write={40 << 20}", "iops": ",throttling.iops-write=2000"}
 PIECES = {"whole": 0, "one": 1, "eight": 8}
 ROUNDS = {"free": 200, "bps": 20, "iops": 20}
 # name, who, file system, what the program does, the volume's free space, the disk's limit
 ROWS = [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "bps") for fs in ("ext4", "ext3") for kind in ("copy", "delete", "map", "nospace") + MEDDLED + HOLDS + SIZED]
+ROWS = [r[:5] + ("late",) if r[3] == "late" else r for r in ROWS]
 ROWS += [(f"CF-again-{p}-{limit}", "pax", "ext4", "again", p, limit) for p, limit in
          (("whole", "free"), ("one", "free"), ("eight", "free"), ("whole", "iops"), ("one", "iops"), ("eight", "bps"))]
 ROWS += [(f"CF-{kind}-ext4", "pax", "ext4", kind, "whole", "bps") for kind in ("shrink", "offsets", "position", "self", "sibling")]
-ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map", "shrink", "offsets", "position", "self") + MEDDLED + HOLDS + SIZED]
+ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map", "shrink", "offsets", "position", "self") + MEDDLED[1:] + HOLDS + SIZED]
+ROWS += [("CF-late-ext4-linux", "linux", "ext4", "late", "whole", "late")]
 ROWS += [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "slow") for fs in ("ext4", "ext3") for kind in TWO]
 ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "slow") for kind in TWO]
 ROWS += [("CF-again-one-free-linux", "linux", "ext4", "again", "one", "free")]
@@ -431,7 +435,7 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
             why.append(f"{first} pages of the first volume's file are not on its disk")
         if kind in ("gone", "worn") and who == "linux":
             why = [w for w in why if not w.startswith("the other's step")]
-        if kind in TWO:
+        if kind in TWO + ("late",):
             print(f"NOTE {name} {' '.join(re.findall(r'^CF times (.*)$', text, re.M)) or 'no times'}", flush=True)
         if kind == "map":
             said = re.search(r"^CF synced (.*)$", text, re.M)  # an error is a pass too: which of the two it was
