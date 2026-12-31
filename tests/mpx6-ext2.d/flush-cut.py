@@ -23,9 +23,11 @@ before it. Each cut has one class:
   other    anything else, said in cuts.tsv
   refused  the mount was refused; the guest's own line is in cuts.tsv
 
-A PAX row passes when every cut is old or new, no cut goes back from new to old, the last one is new, every call
-of the plan answered 0 and every e2fsck exits 0. The Linux rows are the control: they are counted and printed the
-same way, and must only have run to their end with every call answering 0 and the last cut new.
+Linux writes first, and what Linux replays from its own cuts is the control: every call answered 0, the last cut
+new, every e2fsck 0, no cut `part`, `other` or `refused`. A PAX row passes when every cut is old, new or, only where
+the control shows it too, `tail` (both systems write a file's zeroed end in place before the commit that shortens
+it); no cut goes back from new to old, the last one is new, every call answered 0 and every e2fsck exits 0. A cut
+disk PAX has replayed is mounted by PAX once more, and that may change no byte of it.
 
 Of each cut disk, before anything replays it, two marks are read as well: the journal superblock's s_start (not
 zero: the log holds transactions) and needs_recovery in the superblock (ext4's Super Block and Journal documents).
@@ -40,6 +42,8 @@ The cases:
                        TO few: 5000 bytes, two blocks, the second partly used. TO zero: 0 bytes.
   grow-create          /d, a directory made by Linux with 56 names of 64 bytes, which fill its one block, gets
   grow-rename          a 57th by open(2) with O_CREAT, or by rename(2) from the root directory.
+  unlink-wide          unlink(2) of the 100 blocks in 100 groups: the file whole, or no file and no space lost.
+  rmdir-linux          rmdir(2) of an empty directory made by Linux.
   link-full            symlink(2) with a target of 200 bytes, the running transaction already at 127 blocks.
 
 WORK holds what flush-cut-row's build made. WORK/results gets rows.txt, cuts.tsv and the guests' logs.
@@ -93,6 +97,9 @@ def cases():
                                                         plan=[f"trunc /mnt/f {size}"])
     out["grow-create"] = dict(kind="grow", fs="ext4", base="dir", plan=[f"create /mnt/d/{name(57)}"])
     out["grow-rename"] = dict(kind="grow", fs="ext4", base="dir", plan=[f"rename /mnt/src /mnt/d/{name(57)}"])
+    out["unlink-wide"] = dict(kind="gone", fs="ext4", base="wide-ext4", blocks=WIDE_N, path="/mnt/f",
+                              plan=["unlink /mnt/f"])
+    out["rmdir-linux"] = dict(kind="gone", fs="ext4", base="dir", path="/mnt/e", plan=["rmdir /mnt/e"])
     out["link-full"] = dict(kind="link", fs="ext4", base="link",
                             plan=[f"fillrun /mnt/many {FILL}", f"symlink {TARGET} /mnt/slow"])
     return out
@@ -100,6 +107,7 @@ def cases():
 
 READ = {"shrink": ["stat /mnt/f", "file /mnt/f"],
         "grow": ["stat /mnt/d", "list /mnt/d", "stat /mnt/src"],
+        "gone": [],
         "link": ["readlink /mnt/slow"]}
 
 
@@ -108,7 +116,10 @@ def write_plan(case):
 
 
 def read_plan(case):
-    return [f"mount /dev/vda /mnt {case['fs']} ro"] + READ[case["kind"]] + ["umount /mnt"]
+    reads = list(READ[case["kind"]])
+    if case["kind"] == "gone":
+        reads = [f"stat {case['path']}"] + ([f"file {case['path']}"] if "blocks" in case else [])
+    return [f"mount /dev/vda /mnt {case['fs']} ro"] + reads + ["umount /mnt"]
 
 
 # --- the judge: pure functions of what the guests printed and what the disk holds --------------------------------
@@ -191,6 +202,15 @@ def state(case, ops, names, dump):
         if hashlib.sha256(data).hexdigest() != f.get("sha256"):
             return "other", "the guest read other bytes than the disk's map gives"
         return shrink_class(content(case["blocks"]), case["to"], int(st["size"]), data)
+    if case["kind"] == "gone":
+        st = ops.get(f"stat {case['path']}")
+        if st and st["rc"] != 0:
+            return ("new", "") if st["errno"] == 2 else ("other", f"stat errno {st['errno']}")
+        if not st or "blocks" not in case:
+            return ("old", "") if st else ("other", "no stat answer")
+        whole = hashlib.sha256(content(case["blocks"])).hexdigest()
+        same = ops.get(f"file {case['path']}", {}).get("sha256") == whole
+        return ("old", "") if same else ("other", "the name there, not the whole file")
     if case["kind"] == "grow":
         d, src, ls = ops.get("stat /mnt/d"), ops.get("stat /mnt/src"), ops.get("list /mnt/d")
         if not d or not src or not ls or d["rc"] or ls["rc"]:
@@ -221,9 +241,9 @@ def wrote(case, ops):
     return out
 
 
-def judge(calls, cuts):
+def judge(calls, cuts, tail=False):
     """(ok, control ok, summary) of one case, writer and reader: `calls` from wrote(), `cuts` a list of
-    (class, detail, e2fsck's exit)."""
+    (class, detail, e2fsck's exit); `tail`: the control shows the class `tail` too."""
     count = {c: sum(1 for x in cuts if x[0] == c) for c in CLASSES}
     bad = sum(1 for x in cuts if x[2] != 0)
     seen, back = False, False
@@ -231,13 +251,15 @@ def judge(calls, cuts):
         back |= seen and c != "new"
         seen |= c == "new"
     last = cuts[-1][0] if cuts else "none"
-    ok = not calls and bool(cuts) and count["old"] + count["new"] == len(cuts) and not bad and not back and last == "new"
+    held = bool(cuts) and not calls and not bad and not back and last == "new"
+    whole = count["old"] + count["new"]
+    ok = held and whole + (count["tail"] if tail else 0) == len(cuts)
     said = f"cuts={len(cuts)} " + " ".join(f"{c}={count[c]}" for c in CLASSES) + f" e2fsck-bad={bad} last={last}"
     if back:
         said += " went-back"
     if calls:
         said += " calls: " + "; ".join(calls)
-    return ok, not calls and last == "new", said
+    return ok, held and whole + count["tail"] == len(cuts), said
 
 
 # --- the volumes ---------------------------------------------------------------------------------------------------
@@ -291,8 +313,10 @@ def make_wide(work, image, fs):
     where = [last[g] for g in sorted(last)][:WIDE_N]
     if len(where) != WIDE_N:
         raise ToolError(f"only {len(where)} groups with a free block")
-    (work / "empty").write_bytes(b"")
-    debugfs(work, image, [f"write {work}/empty f"] + [f"setb {b}" for b in where]
+    # A block map has no room for block 12 and on until its indirect block exists, and debugfs's bmap makes none:
+    # there the file is written whole first, then every block moved; e2fsck frees the places it had.
+    (work / "first").write_bytes(content(WIDE_N) if fs == "ext3" else b"")
+    debugfs(work, image, [f"write {work}/first f"] + [f"setb {b}" for b in where]
             + [f"bmap /f {k} {b}" for k, b in enumerate(where)] + [f"sif /f size {WIDE_N * BS}"], write=True)
     tool(work, "e2fsck", "-fy", image, ok=(0, 1))
     with image.open("r+b") as f:
@@ -334,7 +358,7 @@ def make_volume(rig, fix, base):
     else:
         mkfs(fix, image, "64M", "ext4")
         text = rig.linux(fix / "dir-made", image, ["mount /dev/vda /mnt ext4 rw", "mkdir /mnt/d",
-                         f"names /mnt/d {NAMES} {NAME_LEN}", "create /mnt/src", "umount /mnt"], raw=True)
+                         f"names /mnt/d {NAMES} {NAME_LEN}", "create /mnt/src", "mkdir /mnt/e", "umount /mnt"], raw=True)
         ops, _n, end = answers(text)
         if not end or any(a["rc"] for a in ops.values()):
             raise ToolError(f"Linux did not make the directory: {ops}")
@@ -461,7 +485,28 @@ class Rig:
         return (self.pax if who == "pax" else self.linux)(*args, **kw)
 
 
-def run_case(rig, cname, case, writer, pool, rows, table):
+def digest(image):
+    """Every block of the image that is not zero, and where it is: the holes of a sparse one are not read."""
+    h = hashlib.sha256()
+    with image.open("rb") as f:
+        at, end = 0, os.fstat(f.fileno()).st_size
+        while at < end:
+            try:
+                at = os.lseek(f.fileno(), at, os.SEEK_DATA)
+            except OSError:
+                break
+            stop = os.lseek(f.fileno(), at, os.SEEK_HOLE)
+            at -= at % BS
+            while at < stop:
+                b = os.pread(f.fileno(), 256 * BS, at)
+                for i in range(0, len(b), BS):
+                    if b[i:i + BS].strip(b"\0"):  # a hole that became zeros is no change
+                        h.update((at + i).to_bytes(8, "little") + b[i:i + BS])
+                at += len(b)
+    return h.hexdigest()
+
+
+def run_case(rig, cname, case, writer, pool, rows, table, tails):
     base = rig.work / "fix" / f"{case['base']}.img"
     out = rig.work / "cut" / f"{cname}-{writer}"
     shutil.rmtree(out, ignore_errors=True)
@@ -486,7 +531,7 @@ def run_case(rig, cname, case, writer, pool, rows, table):
     now = copy(base, out / "now.img")
     jobs = {r: [] for r in readers}
 
-    def one(reader, k, image):
+    def one(reader, k, image, again):
         at = out / f"{reader}-{k}"
         try:
             text = rig.guest(reader, at, image, read_plan(case))
@@ -496,6 +541,11 @@ def run_case(rig, cname, case, writer, pool, rows, table):
                 said = [l.strip() for l in text.replace("\r", "").splitlines() if re.search(r"ext[234]|EXT4|JBD2", l)]
                 why += ": " + " / ".join(said[-2:])
             rc, fsck = tool(at, "e2fsck", "-fn", image, ok=None)
+            if again and cls != "refused":
+                before = digest(image)
+                rig.pax(at / "again", image, read_plan(case))
+                if digest(image) != before:
+                    cls, why = "other", f"was {cls}; a second mount changed the disk"
             if rc:
                 (logs / f"{cname}-{writer}-{reader}-{k}.e2fsck.txt").write_text(fsck)
             if cls not in ("old", "new"):
@@ -515,9 +565,11 @@ def run_case(rig, cname, case, writer, pool, rows, table):
             for sector, data in epoch:
                 f.seek(sector * 512)
                 f.write(data)
-            seen[marks(f, jb)] += 1
+            mark = marks(f, jb)
+            seen[mark] += 1
             for r in readers:
-                jobs[r].append(pool.submit(one, r, k, copy(now, out / f"{r}-{k}.img")))
+                again = r == writer == "pax" and mark == "log+flag"
+                jobs[r].append(pool.submit(one, r, k, copy(now, out / f"{r}-{k}.img"), again))
             for r in readers:  # no more copies on the disk than the guests can use
                 if k >= 4:
                     jobs[r][k - 4].result()
@@ -526,7 +578,9 @@ def run_case(rig, cname, case, writer, pool, rows, table):
         cuts = [j.result() for j in jobs[r]]
         for k, (cls, why, rc) in enumerate(cuts):
             table.append(f"{cname}\t{writer}\t{r}\t{k}\t{cls}\t{rc}\t{why}")
-        ok, control, said = judge(calls, cuts)
+        if writer == r == "linux" and any(c[0] == "tail" for c in cuts):
+            tails.add(cname)
+        ok, control, said = judge(calls, cuts, cname in tails)
         if writer == "pax":
             word = "PASS" if ok else "FAIL"
         elif r == "linux":
@@ -555,14 +609,15 @@ def run(repo, work, named):
     print("NOTE FC-tools " + tool(rig.work, "mke2fs", "-V")[1].splitlines()[0], flush=True)
     made = make_volumes(rig, list(dict.fromkeys(c["base"] for c in pick.values())))
     broken = [c for c in pick if pick[c]["base"] not in made]
+    tails = set()
     rows, table = [], ["case\twriter\treader\tcut\tclass\te2fsck\tdetail"]
     threads = max(2, min(8, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else 2))
     try:
         with ThreadPoolExecutor(threads) as pool:
             for cname, case in pick.items():
-                for writer in ("pax", "linux") if cname not in broken else ():
+                for writer in ("linux", "pax") if cname not in broken else ():
                     try:
-                        run_case(rig, cname, case, writer, pool, rows, table)
+                        run_case(rig, cname, case, writer, pool, rows, table, tails)
                     except ToolError as e:
                         broken.append(cname)
                         print(f"FC-ERROR {cname} {writer}: {e}", flush=True)
@@ -601,6 +656,16 @@ def selftest():
     for bad in ([("old", "", 0)], [("old", "", 4), ("new", "", 0)], [("new", "", 0), ("old", "", 0), ("new", "", 0)],
                 [("part", "", 0), ("new", "", 0)], [("tail", "", 0), ("new", "", 0)], []):
         assert not judge([], bad)[0], bad
+    late = [("old", "", 0), ("tail", "", 0), ("new", "", 0)]
+    assert judge([], late, True)[0] and not judge([], late)[0] and judge([], late)[1]
+    assert not judge([], [("part", "", 0), ("new", "", 0)], True)[0] and not judge([], [("part", "", 0), ("new", "", 0)])[1]
+    gone = cases()["unlink-wide"]
+    whole = hashlib.sha256(content(WIDE_N)).hexdigest()
+    for rest, want in (("XRO stat /mnt/f rc=-1 errno=2", "new"), ("XRO stat /mnt/f rc=-1 errno=5", "other"),
+                       (f"XRO stat /mnt/f rc=0 errno=0 size=1\nXRO file /mnt/f rc=0 errno=0 sha256={whole}", "old"),
+                       ("XRO stat /mnt/f rc=0 errno=0 size=1\nXRO file /mnt/f rc=0 errno=0 sha256=0", "other")):
+        ops = answers("XRO mount /dev/vda /mnt ext4 ro rc=0 errno=0\n" + rest + "\n")
+        assert state(gone, *ops[:2], None)[0] == want, rest
     assert not judge(["trunc: errno 28"], good)[0] and not judge([], good[:2])[1]
     case = cases()["grow-create"]
     text = "XRO mount /dev/vda /mnt ext4 ro rc=0 errno=0\r\nXRO stat /mnt/d rc=0 errno=0 mode=40755 size=%d nlink=2\n"
@@ -620,8 +685,8 @@ def selftest():
         assert state(link, *answers(head + rest + "\n")[:2], None)[0] == want, rest
     refused = answers("XRO mount /dev/vda /mnt ext4 ro rc=-1 errno=22\n")
     assert state(link, *refused[:2], None)[0] == "refused"
-    assert wrote(link, {}) and len(cases()) == 11
-    print("PASS FC-selftest: the classes, the judge and eleven cases")
+    assert wrote(link, {}) and len(cases()) == 13
+    print("PASS FC-selftest: the classes, the judge and thirteen cases")
 
 
 if __name__ == "__main__":

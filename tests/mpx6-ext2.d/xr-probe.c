@@ -45,6 +45,7 @@
  *                                in LEN digits; stops at the first refusal
  *   create PATH                  open(2) with O_CREAT and O_EXCL
  *   rename FROM TO               rename(2)
+ *   rmdir PATH                   rmdir(2)
  *   fillrun DIR N                sync(2), then one chmod(2) in each of N
  *                                different inode-table blocks (16 inodes
  *                                each), so N blocks join the journal's
@@ -494,6 +495,9 @@ int main(int argc, char **argv) {
             say(line, fd < 0 ? -1 : 0, e, "");
         } else if (!strcmp(op, "rename") && sscanf(line, "%*s %511s %511s", x, y) == 2) {
             int rc = rename(x, y);
+            say(line, rc, errno, "");
+        } else if (!strcmp(op, "rmdir") && sscanf(line, "%*s %511s", x) == 1) {
+            int rc = rmdir(x);
             say(line, rc, errno, "");
         } else if (!strcmp(op, "fillrun") && sscanf(line, "%*s %511s %lld", x, &n1) == 2) {
             op_fillrun(line, x, (int)n1);
