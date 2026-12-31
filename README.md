@@ -816,6 +816,54 @@ onto a used 1 TB disk shaped like the CachyOS host's own target. Nothing here is
 [docs/INSTALL-METAL.md](docs/INSTALL-METAL.md) is the runbook for the CachyOS host. See
 [Guided installation](docs/BOOT.md#guided-installation).
 
+### What an upgrade does, and when it stops
+
+An upgrade, from the stick or sent over ssh, is whole or not at all. It works in three parts.
+
+1. **It writes everything new beside the old.** Each new or changed file is written as `PATH.pax-tmp` and read back.
+   No installed file changes. The installed root needs room for all of the new files at once, beside the old ones.
+2. **It decides, in one write** of the boot configuration on the EFI partition.
+3. **It switches the files into place**, saves the boot files, and puts the boot configuration back.
+
+**If something fails in the first part**, or the power goes, the installed system is as it was. The screen says
+`The upgrade did not happen. Every installed file is as it was.` and then the reason: not enough space, a file it
+cannot read, a write the disk refused. Fix that and run the upgrade again.
+
+**From the second part on, the upgrade will be finished.** If the power goes, switch the machine on again. There is
+nothing to choose in the boot menu: its only entry finishes the upgrade, and no other program runs until it has. The
+screen shows:
+
+    PAX is finishing an upgrade of this machine. If it is switched off, it carries on at the next start.
+    Finishing the upgrade: 51 of 1029
+    ...
+    Saved EFI boot file: /boot/pax
+    The upgrade is finished. Starting the new system.
+
+and the machine restarts into the new system. It asks nothing. It can be switched off at any time; it carries on where
+it was. A staged upgrade cannot be asked about over ssh while this runs, since no system is up.
+
+**If it stops**, the screen names the file and the reason:
+
+    The upgrade is decided but not finished at /usr/bin/example: I/O error. This machine runs nothing else until it is
+    finished, and tries again at the next start.
+    Type t and press Enter to try again, or p and press Enter to power off.
+
+- Type `t` first. A disk that failed once may answer the next time.
+- If it stops at the same place, power off and check the disk from other media: boot a PAX stick, leave the installed
+  root unmounted and run `e2fsck -f` on it. Then start the machine without the stick; it tries again by itself.
+- You can also finish from the upgrade stick **of the same image**: choose `PAX: upgrade the installed system` and run
+  `pax-install --upgrade`. It finishes without asking for the confirmation again. A stick of another image refuses,
+  and names both.
+- `... is neither old nor new` means a prepared file is gone or changed. Check the disk as above. If it still says so,
+  the files it names have to be restored by hand or the system installed again.
+
+**Other stops, before anything is written.** `... are one file that counts one name` means a power cut left an ext2
+root with a damaged directory entry: run `e2fsck -f` from other media, then upgrade again.
+
+**What this does not cover.** On a machine that boots by BIOS, rewriting the loader's own boot sectors is not a single
+write: a power cut in that moment can leave a disk that does not boot, and the stick then puts it right. UEFI machines
+have no such step. A disk that reports writes as saved and then loses them is beyond what the upgrade can see.
+
 ### Upgrading over ssh
 
 An installed PAX that already has `pax-upgrade` (the stick that brings it installs or upgrades as before) takes a
@@ -875,9 +923,8 @@ stops instead, go to the console:
   entry, `PAX ext3`, `PAX ext4` or `PAX ext2 developer preview`, with the arrow keys and Enter. The installed system sees that it booted while armed, disarms and says so
   (or log in and run `sudo pax-upgrade disarm`). Each power cycle into the staged entry counts as a try, so after two
   the installed system boots by itself.
-- The installed system does not boot either (an upgrade cut after it began writing): boot the stick. Its entry `PAX:
-  upgrade the installed system` mounts the root, and `pax-install --upgrade` finishes the cut upgrade from its
-  record.
+- The screen says `PAX is finishing an upgrade of this machine`: the upgrade was decided and is being carried out
+  ("What an upgrade does, and when it stops" above). Leave it, or answer what it asks.
 
 ### The network at the console
 
