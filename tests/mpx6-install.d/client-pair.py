@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """client-pair.py PROGRAM WORK: pair-upgrade.py's table on directories, with its own judge. PROGRAM is tools/mkinstall's
-`client-pair`. The machine rows show the same on disks, with the real installer; these need no machine."""
+`client-pair`. The machine rows show the same on disks, with the real installer; these need no machine. WORK is taken away
+afterwards, pass or fail: it holds links that loop, and whatever walks build/ and follows links stops on one."""
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -194,4 +195,8 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        code = main()
+    finally:
+        shutil.rmtree(WORK, ignore_errors=True)
+    sys.exit(code)
