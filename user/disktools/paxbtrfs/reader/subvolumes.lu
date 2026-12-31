@@ -1,0 +1,166 @@
+//! The subvolumes of a volume and their paths.
+
+const DEFAULT_DIR: u64 = 6
+
+const INODE_REF: u64 = 12
+
+const DIR_ITEM: u64 = 84
+
+const ROOT_ITEM: u64 = 132
+
+const ROOT_BACKREF: u64 = 144
+
+/// A subvolume; `parent`, `dir` and `name` say where it hangs, and are empty for the top one.
+pub struct Subvolume {
+    id: u64,
+    tree: Tree,
+    read_only: bool,
+    snapshot: bool,
+    parent: u64,
+    dir: u64,
+    name: List[byte],
+}
+
+/// Why a subvolume has no path: the node at this address is damaged, or the chain of parents of this subvolume breaks.
+pub error PathEnd = {Damaged(u64), Lost(u64)}
+
+/// All that `list` shows: the subvolumes in order of id, and the id of the default one.
+pub struct Listing {
+    all: List[Subvolume],
+    normal: u64,
+}
+
+fn file_tree(id: u64) -> bool { id == FILE_TREE || id >= FIRST && id <= LAST }
+
+/// Every subvolume the root tree holds that is not being deleted.
+pub fn subvolumes(mut v: Volume, root: Tree) -> Listing ! {Damaged(u64)} {
+    var out = Listing { all: List[Subvolume](), normal: FILE_TREE }
+    var walk = start_walk(root)
+    while true {
+        let leaf = next_leaf(mut v, mut walk, root) else |e| match e {
+            Damaged(at) => { return Damaged(at) },
+            done => { break },
+        }
+        for i in 0..leaf.count {
+            let k = leaf_key(leaf, i)
+            let (at, size) = leaf_data(leaf, i)
+            if k.kind == ROOT_ITEM {
+                if size < 239 { return Damaged(leaf.at) }
+                if !file_tree(k.id) || le(leaf.b, at + 216, 4) == 0 { continue }
+                var made_from = false
+                if size >= 279 {
+                    for j in 263..279 { if leaf.b[at + j] != 0 as byte { made_from = true } }
+                }
+                let tree = Tree {
+                    name: "file tree",
+                    at: le(leaf.b, at + 176, 8),
+                    level: leaf.b[at + 238] as int,
+                    owner: k.id,
+                    generation: le(leaf.b, at + 160, 8),
+                }
+                (mut out.all).push(Subvolume {
+                    id: k.id,
+                    tree: tree,
+                    read_only: le(leaf.b, at + 208, 8) & 1 == 1,
+                    snapshot: made_from,
+                    parent: 0,
+                    dir: 0,
+                    name: List[byte](),
+                })
+            } else if k.kind == ROOT_BACKREF &&
+                out.all.len > 0 &&
+                out.all[out.all.len - 1].id == k.id {
+                if size < 18 || size - 18 != le(leaf.b, at + 16, 2) as int || size == 18 {
+                    return Damaged(leaf.at)
+                }
+                let last = out.all.len - 1
+                out.all[last].parent = k.off
+                out.all[last].dir = le(leaf.b, at, 8)
+                out.all[last].name = leaf.b[at + 18..at + size]
+            } else if k.kind == DIR_ITEM && k.id == DEFAULT_DIR {
+                if size < 30 { return Damaged(leaf.at) }
+                let n = le(leaf.b, at + 27, 2) as int
+                if n > size - 30 { return Damaged(leaf.at) }
+                if n == 7 && same(leaf.b, at + 30, "default".bytes(), 0, 7) {
+                    out.normal = le(leaf.b, at, 8)
+                }
+            }
+        }
+    }
+    out
+}
+
+fn holds(xs: List[u64], x: u64) -> bool {
+    for y in xs { if y == x { return true } }
+    false
+}
+
+fn position(l: Listing, id: u64) -> int ! {none} {
+    var lo = 0
+    var hi = l.all.len
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if l.all[mid].id < id { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == l.all.len || l.all[lo].id != id { return none }
+    lo
+}
+
+/// The path of subvolume `i` from the volume's top, `/` for the top itself. Each name is looked up, never searched for.
+pub fn path(mut v: Volume, l: Listing, i: int) -> List[byte] ! PathEnd {
+    var parts = List[List[byte]]()
+    var at = i
+    var turns = 0
+    while l.all[at].id != FILE_TREE {
+        // More steps up than there are subvolumes is a ring.
+        if turns > l.all.len || l.all[at].name.len == 0 { return Lost(l.all[i].id) }
+        turns += 1
+        (mut parts).push(copy l.all[at].name)
+        var dir = l.all[at].dir
+        let up = position(l, l.all[at].parent) else |_| { return Lost(l.all[i].id) }
+        var seen = List[u64]()
+        while dir != FIRST {
+            if holds(seen, dir) { return Lost(l.all[i].id) }
+            (mut seen).push(dir)
+            let (parent, name) = directory(mut v, l.all[up].tree, dir) else |e| match e {
+                Damaged(where) => { return Damaged(where) },
+                none => { return Lost(l.all[i].id) },
+            }
+            (mut parts).push(name)
+            dir = parent
+        }
+        at = up
+    }
+    var out = List[byte]()
+    var n = parts.len
+    while n > 0 {
+        n -= 1
+        (mut out).push(47 as byte)
+        for b in parts[n] { (mut out).push(b) }
+    }
+    if out.len == 0 { (mut out).push(47 as byte) }
+    out
+}
+
+/// The directory that holds directory `dir`, and its name there.
+fn directory(mut v: Volume, tree: Tree, dir: u64) -> (u64, List[byte]) ! {Damaged(u64), none} {
+    let from = Key { id: dir, kind: INODE_REF, off: 0 }
+    let to = Key { id: dir, kind: INODE_REF, off: 0xffffffffffffffff }
+    var walk = walk_range(tree, from, to)
+    while true {
+        let leaf = next_leaf(mut v, mut walk, tree) else |e| match e {
+            Damaged(at) => { return Damaged(at) },
+            done => { return none },
+        }
+        for i in 0..leaf.count {
+            let k = leaf_key(leaf, i)
+            if k.id != dir || k.kind != INODE_REF { continue }
+            let (at, size) = leaf_data(leaf, i)
+            if size < 11 { return Damaged(leaf.at) }
+            let n = le(leaf.b, at + 8, 2) as int
+            if n == 0 || n > size - 10 { return Damaged(leaf.at) }
+            return (k.off, leaf.b[at + 10..at + 10 + n])
+        }
+    }
+    none
+}
