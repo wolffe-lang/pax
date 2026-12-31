@@ -2397,7 +2397,7 @@ fn seat_sync() {
     if n == sv(CON, C_SEAT) { return }
     put_sv(CON, C_SEAT, n)
     let all = K_LSHIFT | K_RSHIFT | K_LCTRL | K_RCTRL | K_LALT | K_RALT
-    put_sv(CON, C_DROP, (sv(CON, C_KEYS) | sv(CON, 30)) & all)
+    put_sv(CON, C_DROP, 0 & all)
     put_sv(CON, C_PDROP, sv(CON, C_PBTN))
     put_sv(CON, C_ENTRY, 0)
     if sv(CON, C_DOWN) != 0 { put_sv(CON, C_EATEN, sv(CON, C_DOWN)) }
