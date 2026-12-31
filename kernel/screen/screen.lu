@@ -1759,7 +1759,6 @@ fn feed(b: u64) {
 pub fn put(b: u8) {
     let other = selected()
     if other != 0 {
-        select_line(0)
         put_shown(b)
         select_line(other)
         return
