@@ -380,6 +380,9 @@ const S_LENTWAIT: u64 = 114
 const S_LENTCHG: u64 = 115
 // pax#957: the disk requests' latencies, LAT_WORDS words from here (LAT_*; `lat`)
 const S_LAT: u64 = 96
+// the admissions that found the cache's buffers all on their way to a disk and waited for them holding the kernel lock
+// (`spare_waited`), since the boot
+const S_FULLWAIT: u64 = 116
 // pax#957: S_LAT's words. A request's latency runs from its hand-over (`hand`) to the moment a processor spinning on
 // it saw it over: a wait under the lock (`waited`, from `reap` or a synchronous request) or a gap's spin off it.
 // Those are exact to the spin's step; a completion first seen by a pump (the tick's or a call's) is known only to
@@ -6808,6 +6811,31 @@ pub fn spare(n: u64) -> bool {
         have += 1
     }
     have >= n
+}
+
+/// `spare`, and when too few are takeable because writes and reads on their way to a disk hold the rest, those are
+/// waited for (under the lock, as `victim` waits) and it looks again after each: false only when no request is left
+/// that could free one. A cache full of a file's data being written is a wait, never a refusal.
+pub fn spare_waited(n: u64) -> bool {
+    var round: u64 = 0
+    if base() != 0 && !spare(n) {
+        put_st(S_FULLWAIT, st(S_FULLWAIT) + 1)
+    }
+    while !spare(n) {
+        // each round ends a request of at least one buffer and nothing new is queued meanwhile, so more rounds than
+        // buffers means that no request moves
+        if base() == 0 || (st(S_AIOQ) == 0 && !busy_disks() && !chains_waiting()) || round > NB {
+            return false
+        }
+        settle_disks()
+        round += 1
+    }
+    true
+}
+
+/// How often `spare_waited` had to wait, since the boot (/proc/pax-io's io-late line, `full-wait`).
+pub fn full_waits() -> u64 {
+    if base() == 0 { 0 } else { st(S_FULLWAIT) }
 }
 
 /// The disk's lines (kernel/vblk's, then the layer's), then what its
