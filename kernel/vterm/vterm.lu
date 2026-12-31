@@ -6,6 +6,7 @@
 
 use boot_info
 use frames
+use screen
 
 extern "c" let pax_con_state: *u64
 
@@ -90,16 +91,22 @@ pub fn session(t: u64, w: u64) -> u64 { get(t, SESSION + w) }
 
 pub fn put_session(t: u64, w: u64, value: u64) { put(t, SESSION + w, value) }
 
+/// The live line of this number, or 0 when nobody has it open.
+pub fn find(n: u64) -> u64 {
+    var item = get(control(), HEAD)
+    while item != 0 && number(item) != n {
+        item = get(item, NEXT)
+    }
+    item
+}
+
 /// Acquire one open description. Only first open needs storage. Reserve
 /// everything before publishing a handle so failure leaves no partial line.
 pub fn open(n: u64, cols: u64, rows: u64, root: bool) -> (u64, bool) {
-    var item = get(control(), HEAD)
-    while item != 0 {
-        if number(item) == n {
-            put(item, OPENS, get(item, OPENS) + 1)
-            return (item, false)
-        }
-        item = get(item, NEXT)
+    let item = find(n)
+    if item != 0 {
+        put(item, OPENS, get(item, OPENS) + 1)
+        return (item, false)
     }
     let per = (cols * rows + 511) / 512
     if per == 0 || GRIDS + per * 2 > NAME || !frames.charge_for(2 + per * 2, root) {
@@ -130,6 +137,7 @@ pub fn open(n: u64, cols: u64, rows: u64, root: bool) -> (u64, bool) {
 /// last close without a session. A closed generation is never resurrected.
 pub fn retire(t: u64) {
     if live(t) {
+        if screen.shown() == t + SCREEN { screen.show_line(0) } // the console is back
         var prev: u64 = 0
         var item = get(control(), HEAD)
         while item != t {
