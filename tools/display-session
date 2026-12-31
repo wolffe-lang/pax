@@ -36,6 +36,8 @@ REF = runpy.run_path(str(ROOT / 'tools/screen-ref'))
 W, H = 800, 600
 GRID = (H // 16) * 16 * W * 3      # the bytes of a picture the console's cells cover; the rest is margin
 START = b'PAX: the console'        # the kernel's first line: the screen's picture starts there
+# A fault's report. A program's last bytes may be a clear, which moves no line on the wire: only escape sequences come before.
+PANIC = rb'^(?:\x1b\[[0-9;]*[A-Za-z])*PANIC '
 PANICS = ('panic-held', 'panic-trap', 'panic-fault', 'panic-in-screen', 'panic-drawing', 'panic-drawing-trap',
           'panic-hidden-write')
 BACK = ('back-release', 'back-close', 'back-exit', 'back-kill', 'back-fault', 'back-exec', 'back-child', 'back-threads',
@@ -127,9 +129,9 @@ class Console:
         self.at = log.find(START)
         self.picture_log = REF["ConsoleLog"](log)
         # A fault starts with a blank screen, not a replay of the session.
-        panic = re.search(rb"^PANIC ", log, re.M)
+        panic = re.search(PANIC, log, re.M)
         if panic and self.at >= 0:
-            self.at = panic.start()
+            self.at = panic.end() - len(b'PANIC ')
         self.term = REF['Term'](W // 8, H // 16, {c for c in self.glyphs if c >= 256})
 
     def picture(self, upto):
@@ -453,7 +455,7 @@ class Judge:
         elif mode == 'end':
             self.last('end-held', rb'^halt\r?$')
         else:
-            self.last(mode, rb'^PANIC ')
+            self.last(mode, PANIC)
         return not self.failed
 
 
@@ -625,7 +627,7 @@ def run(args, out):
             time.sleep(1)
             dump(row, k, time.monotonic())
 
-    end = {'rows': None, 'early': None, 'stuck': None, 'end': rb'^halt\r?$', 'by-hand': rb'^halt\r?$'}.get(args.mode, rb'^PANIC ')
+    end = {'rows': None, 'early': None, 'stuck': None, 'end': rb'^halt\r?$', 'by-hand': rb'^halt\r?$'}.get(args.mode, PANIC)
     try:
         m.connect()
         while True:
@@ -650,7 +652,7 @@ def run(args, out):
             if end and (handled or args.mode == 'by-hand'):
                 last('end-held' if args.mode == 'end' else args.mode, end)
                 break
-            if b'\nPANIC ' in text or m.proc.poll() is not None:
+            if re.search(PANIC, text, re.M) or m.proc.poll() is not None:
                 raise RuntimeError('the guest ended before the probe did')
             time.sleep(.01)
         until = time.monotonic() + 10
