@@ -242,7 +242,7 @@ EDITS = (
     ("hand", "fn hand(disk: u64, r: u64) {", "after", "    fh_hand(disk, r) // pax#957 witness\n", "first"),
     ("waited", "fn waited(disk: u64, r: u64) -> u64 {", "replace",
      "fn waited_driver(disk: u64, r: u64) -> u64 { // pax#957 witness: `waited` holds a FLUSH after it\n", "first"),
-    ("reap", "if !force && !done {", "before",
+    ("reap", "if !force && !done && !lost(disk, f) {", "before",
      "    if done && fh_ahead(f) { done = false } // pax#957 witness: a held FLUSH is not over\n", "first"),
     ("gap", "let (h1, h2) = probe(disk)", "after", "    let fh_gap = fh_watch(disk) // pax#957 witness\n", "first"),
     ("gap", "while what & SOON == 0 && !done_at(drv, h1, h2) {", "replace",
@@ -338,7 +338,7 @@ SHAPE_BLOCK = (
     "fn hand(disk: u64, r: u64) {\n    x\n}\n"
     "fn request(d: u64, op: u64) -> u64 {\n    let origin = o\n    hand(disk, r)\n    0\n}\n"
     "fn waited(disk: u64, r: u64) -> u64 {\n    if a {\n        b\n    } else {\n        c\n    }\n}\n"
-    "fn reap(disk: u64, force: bool) -> bool {\n    var done = d\n    if !force && !done {\n        return false\n"
+    "fn reap(disk: u64, force: bool) -> bool {\n    var done = d\n    if !force && !done && !lost(disk, f) {\n        return false\n"
     "    }\n    true\n}\n"
     "fn settle_disks() {\n    var k: u64 = 0\n    while k < disks() {\n        k += 1\n    }\n}\n"
     "pub fn gap(what: u64) -> bool {\n    let (h1, h2) = probe(disk)\n    while what & SOON == 0 && !done_at(drv, h1, h2) {\n"
@@ -365,7 +365,7 @@ def selftest():
             bad.append("missing " + want.strip().splitlines()[0])
     a, b = span(blk.splitlines(keepends=True), "reap")
     body = blk.splitlines()[a:b + 1]
-    i = next(k for k, l in enumerate(body) if l.strip() == "if !force && !done {")
+    i = next(k for k, l in enumerate(body) if l.strip() == "if !force && !done && !lost(disk, f) {")
     if not body[i - 1].strip().startswith("if done && fh_ahead(f)"):
         bad.append("the reap line is not just before the poll's return")
     if "block.fh_counts()" not in pfs or pfs.index("block.fh_counts()") < pfs.index("LAT_LONGEST_US"):
