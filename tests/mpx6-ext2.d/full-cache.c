@@ -487,7 +487,7 @@ static void sibling(int seconds) {
     unlink("/mnt/t");
 }
 
-struct pair { volatile int on, ended, err, during; };
+struct pair { volatile int on, ended, err, during; volatile long long from, to; };
 
 /* `len` bytes of `file` written through a mapping, page k all k % 251 + 1; its descriptor, and the mapping in *at. */
 static int written(const char *file, size_t len, unsigned char **at) {
@@ -509,18 +509,24 @@ static void late(struct pair *s, int fd, unsigned char *p, size_t len) {
     pid_t pid = fork();
     if (pid == 0) {
         munmap(p, len); /* the parent is the only writer */
+        s->from = now_ns() / 1000;
         s->on = 1;
         s->err = fsync(fd) ? errno : 0;
+        s->to = now_ns() / 1000;
         s->ended = 1;
         _exit(0);
     }
     while (pid > 0 && !s->on) usleep(1000);
-    usleep(150000);
+    usleep(100000); /* page 0 is written back at the start; the disk needs seconds for the rest */
+    long long t1 = now_ns() / 1000;
     memset(p, 0xee, 4096);
+    long long t2 = now_ns() / 1000;
     munmap(p, len);
+    long long t3 = now_ns() / 1000;
     int during = pid > 0 && !s->ended;
     if (pid > 0) waitpid(pid, NULL, 0);
     sync();
+    printf("CF times fsync=%lld change-from=%lld change-to=%lld unmapped=%lld us\n", s->to - s->from, t1 - s->from, t2 - s->from, t3 - s->from);
     told("late", s->err, during);
 }
 
