@@ -682,7 +682,7 @@ static void ro_half(struct ln *l) {
     ro_tag(l); ls(l, "publish-half rounds "); ld(l, RO_ROUNDS); ls(l, " met "); ld(l, met); ls(l, " none "); ld(l, none);
     ls(l, " empty "); ld(l, empty); ls(l, " bad "); ld(l, bad); le(l);
 }
-/* publish-grow: a round meets when the read file has the highest number there is, the table grew by a frame of 32 records
+/* publish-grow: a round meets when the read file is in the highest page of records, the table grew by a page, 32 numbers,
    while it was read, and reads of it were answered before the lock meanwhile */
 enum { RO_GROWS = 40, RO_FRAME = 32 };
 static volatile U ro_want_c, ro_bad_reads;
@@ -708,13 +708,13 @@ static void ro_growth(struct ln *l) {
     U made = 0, newest = 0, met = 0, reads = 0, first = ro_count(6);
     if (!first) made = 9000; /* a kernel with no answer of its own to count for: no round can meet */
     sc(RO_NR_MKDIR, "/ro-many", 0755, 0);
-    /* records given back are taken first: until the next one made is new */
+    /* free places are taken first: until the next file made is in a new page */
     while (made < 4000 && ro_count(6) == first) sc(NR_CLOSE, sc(NR_OPEN, ro_nth("/ro-many/f", made++), RO_RDWR | RO_CREAT_TRUNC, 0644), 0, 0);
     ro_bad_reads = 0;
     first = ro_count(6);
     for (U i = 0; i < RO_GROWS; i++) {
         L fd = ro_file(ro_nth("/ro-p", i), RO_RDWR);
-        U top = ro_count(6), high = ro_count(5) == top;
+        U top = ro_count(6), high = (ro_count(5) - 1) / RO_FRAME == (top - 1) / RO_FRAME;
         ro_want_c = 'a' + i % 26;
         ro_fill(fd, (char)ro_want_c);
         ro_warm(fd, 0);
@@ -723,7 +723,7 @@ static void ro_growth(struct ln *l) {
         spawn(&t, ro_grow_reader, 0);
         U f1 = f0;
         for (int k = 0; k < 2000 && f1 < f0 + 10; k++) f1 = ro_count(3); /* the reader at work */
-        while (made < 9000 && ro_count(6) < top + RO_FRAME + 1) sc(NR_CLOSE, sc(NR_OPEN, ro_nth("/ro-many/f", made++), RO_RDWR | RO_CREAT_TRUNC, 0644), 0, 0);
+        while (made < 9000 && ro_count(6) < top + RO_FRAME) sc(NR_CLOSE, sc(NR_OPEN, ro_nth("/ro-many/f", made++), RO_RDWR | RO_CREAT_TRUNC, 0644), 0, 0);
         U f2 = ro_count(3);
         ro_quit = 1;
         join(&t);

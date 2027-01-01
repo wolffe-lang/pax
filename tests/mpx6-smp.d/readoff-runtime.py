@@ -48,7 +48,7 @@ READ-INODE-PUBLISH an inode is whole to every reader that can name it, on three 
                    half-missed lines say how long the host took and why a round missed. Its green
                    shows only that the moment was met and nothing leaked: no one place changed in the kernel is known to
                    turn it red, since a number names no inode until its descriptor is stored.
-                   publish-grow: a file with the highest number there is, read in a loop while the inode table grows by a
+                   publish-grow: a file in the highest page of records, read in a loop while the inode table grows by a
                    frame: its own bytes each time, 30 of 40 rounds met"""
 import re
 import sys
