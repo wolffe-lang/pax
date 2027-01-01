@@ -49,6 +49,8 @@ const FREE: u64 = 0
 
 const VFORK: u64 = 8
 
+const IDLE: u64 = 1 // its slot of the boot processor's idle context
+
 /// The states that count, a bit each: kernel/sched's READY (1), RUNNING (2) and VFORK.
 const COUNTS: u64 = 1 << 1 | 1 << 2 | 1 << VFORK
 
@@ -76,10 +78,13 @@ fn put_hot(i: u64, v: u64) {
     unsafe { ((pax_sched_state as u64 + i * 8) as *u64).write_volatile(v) }
 }
 
-/// A thread's state goes from `old` to `v`, each below 64. Here and not in kernel/sched's `put_field`, which the compiler
-/// copies into its 330 uses only while it is small: most writes are of other words, and most changes of a state are
-/// between two that count, or two that do not, and cost the tests alone.
-pub fn changes(old: u64, v: u64) {
+/// Slot `s`'s state goes from `old` to `v`, each below 64; the idle context's counts for nothing. Here and not in
+/// kernel/sched's `put_field`, which the compiler copies into its 330 uses only while it is small. Most changes are
+/// between two states that count, or two that do not, and cost the tests alone.
+pub fn changes(s: u64, old: u64, v: u64) {
+    if s == IDLE {
+        return
+    }
     if (COUNTS >> old ^ COUNTS >> v) & 1 != 0 {
         // # Safety: boot/fpu.S's RDTSC, which every x86-64 CPU has.
         moves(COUNTS >> v & 1 != 0, unsafe { pax_rdtsc() })

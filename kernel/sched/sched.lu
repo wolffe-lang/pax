@@ -618,8 +618,8 @@ fn put_field(s: u64, off: int, v: u64) {
     if off == offset_of(Thread, state) && v != FUTEX && field(s, off) == FUTEX {
         futex_detach(s)
     }
-    if off == offset_of(Thread, state) && s != IDLE {
-        load.changes(field(s, off), v)
+    if off == offset_of(Thread, state) {
+        load.changes(s, field(s, off), v)
     }
     store_field(s, off, v)
     revoke_written(s, off) // px259 (Car 3b): a return duty voids an open return permit
