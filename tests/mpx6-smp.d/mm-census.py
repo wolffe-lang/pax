@@ -71,6 +71,9 @@ EXEMPT = {
 HELD = {
     ('uaccess', 'page_ok'): 'kernel/uaccess\'s public functions take the word around their checks and copies',
     ('uaccess', 'kaddr'): 'as page_ok',
+    ('uaccess', 'get_any'): 'as page_ok: a number in one page or in two, by get_part',
+    ('uaccess', 'get_part'): 'as page_ok: a number\'s part in one page, checked, looked up and read',
+    ('uaccess', 'put_part'): 'as page_ok: a number\'s part in one page, checked, looked up and written',
 }
 TEST_KERNELS = re.compile(r'^kernel/kmain_(paging|sched)\.lu$')
 # amendment 11: the memory call's entry (kernel/user's `mm_take_entry`) and `sched.mm_try`, which takes the word or
