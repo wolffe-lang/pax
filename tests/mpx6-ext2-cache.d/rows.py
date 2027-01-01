@@ -376,7 +376,7 @@ IO_EVICT_HAND = ("clean-data", "clean-meta", "written-data", "written-meta", "re
 IOCOUNT_LINES = ("io-reads", "io-rsect", "io-size", "io-lat", "io-cache", "io-evict", "io-ahead", "io-map", "io-kind",
                  "io-kreq", "io-reuse")
 PAXIO_LINES = IOCOUNT_LINES + ("ext2-dir", "io", "io-under", "io-late")
-PAXIO_TAIL = ("io-given-up-total", "text-refused")
+PAXIO_TAIL = ("io-given-up-total", "disks-left-out", "text-refused")
 GIVEN_LINES = 16
 PAXCPUS_IO = ()
 # /proc/meminfo's lines the probe prints (`mem: POINT NAME kB ...`), the block cache's whole size (NB, 512 buffers), the
