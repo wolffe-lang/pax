@@ -77,6 +77,9 @@ written with whole-block writes only.
 | WW-extend | extend: every write 0, size 100 blocks, one extent, the bytes | **FAIL** |
 | WW-split-root | ra and rb: every write 0, depth 1, six extents, the bytes | **FAIL** |
 | WW-split-leaf | la and lb: every write 0, depth 2, 1,400 extents, every leaf at most 340, the bytes | **FAIL** |
+| WW-walk | la and lb: for each written block the writer looks at no more than 24 tree entries (2 · log2 of a leaf's 340, and 8), counted by the kernel | added later |
+| WW-hurt-told, WW-hurt-kept | la's tree with one entry damaged in the cache, the cache told of it or not: a write that uses the entry is refused (-EUCLEAN), and told of it, so is one that does not; made once the entry is whole | added later |
+| WW-hurt-cut | a cut over a damaged entry of a leaf that was checked before: refused, nothing cut | added later |
 | WW-trunc | ta, tb, tc, td: every write and truncation 0, the sizes and mapped blocks above; tp as written | **FAIL** |
 | WW-unwritten | unw: the write 0, the three extents and their flags, the bytes, zeros where uninitialized | **FAIL** |
 | WW-iblocks | every written file: the guest's i_blocks, debugfs's Blockcount and debugfs `ex`'s data and tree blocks agree, and the data blocks are the row's | **FAIL** |

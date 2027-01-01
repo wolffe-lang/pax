@@ -397,6 +397,7 @@ const V_ERRS: u64 = 25 // structures found wrong (a block out of range, a free b
 const V_CURSOR: u64 = 26 // the block after the last allocated
 const V_BARE: u64 = 47 // the groups with no XW_RUN free blocks in a row (`bare_word`): the frame of their frames, 0 none yet
 const V_BARES: u64 = 48 // how many groups are noted there
+const V_LOOKED: u64 = 49 // books: the extent tree entries the writer's walk has looked at (`walk_looked`)
 const V_RBLOCKS: u64 = 27
 const V_STATE: u64 = 28 // s_state as found
 const V_MNT: u64 = 29 // s_mnt_count after this mount
@@ -6210,6 +6211,7 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
         put_xw_lv(p, l, 0, blk)
         put_xw_lv(p, l, 1, n)
         put_xw_lv(p, l, 2, mx)
+        put_vw(v, V_LOOKED, vw(v, V_LOOKED) + n) // each is checked
         if depth == 0 {
             var hit: u64 = 0
             var at = n
@@ -6285,6 +6287,12 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
         l += 1
     }
     xw_bad(v, ino, "the writer met an extent tree deeper than 5, logical block", f)
+}
+
+/// The extent tree entries the writer's walks on volume `v` have looked at since its mount: what finding a block costs
+/// (tests/mpx6-journal.d/ww.py's WW-walk).
+pub fn walk_looked(v: u64) -> u64 {
+    vw(v, V_LOOKED)
 }
 
 /// Whether block `b` is one the step has taken already (its data block or a tree block it makes).
