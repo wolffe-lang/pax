@@ -10,8 +10,9 @@ the source alone:
   (a) S_NEXT's word has one name: no other S_ constant of kernel/tree has its number, every call of the state words'
       accessors names its word, and pax_tree_state is touched by those accessors alone, in boot/ only reserved;
   (b) every load of S_NEXT is st_now's (atomic, acquire or stronger) and its store put_st_now's (release or stronger);
-  (c) it has one store, in inode_new: the number just taken plus one, so it never falls; after the table slot of a new
-      frame, before the record's first store;
+  (c) it has one store, in page_take: one page of numbers more than it was, and only when the page taken lies past every
+      other, so it never falls; after the page's address leads to its frame. A record is given out by place_take, from a
+      page that was so taken, and inode_for stores nothing in it before;
   (d) install stores a descriptor's four words with put_now (release or stronger) between an odd and an even put_seq;
       every other store of one is put_now's; read_node loads the sequence word, then the words, then the sequence word
       again, all with now_at (acquire or stronger), and refuses one that is odd or has moved.
@@ -91,21 +92,23 @@ def clause_b(fns, why):
 def clause_c(fns, why):
     stores = [key[1] for key in sorted(fns) if key[0] == 'tree' for _n, c in fns[key][2][1:]
               for _m in re.finditer(r'(?<![\w.])put_st(?:_now)?\(S_NEXT,', c)]
-    if stores != ['inode_new']:
-        why.append(f'(c) S_NEXT is stored in {" ".join(stores) or "no function"}: once, in inode_new, wanted')
+    if stores != ['page_take']:
+        why.append(f'(c) S_NEXT is stored in {" ".join(stores) or "no function"}: once, in page_take, wanted')
         return
-    t = text(fns, ('tree', 'inode_new'))
-    take = re.search(r'(?<!\w)i = st(?:_now)?\(S_NEXT\)', t)
-    slot = re.search(r'(?<![\w.])wr\(st\(S_TABLE\)', t)
-    raise_ = re.search(r'(?<![\w.])put_st(?:_now)?\(S_NEXT, i \+ 1\)', t)
-    first = re.search(r'(?<![\w.])(?:ip|put_side)\(i,', t)
-    if not take or not raise_ or re.search(r'(?<!\w)i (?:[-+]?=) ', t[take.end():raise_.start()] if take and raise_ else ''):
-        why.append('(c) tree.inode_new does not raise S_NEXT to the number it took plus one')
+    t = text(fns, ('tree', 'page_take'))
+    pages = re.search(r'let pages = st_now\(S_NEXT\) / NUM\n', t)
+    there = re.search(r'if !table_page\(page_va\(p\), over\) \{ return NONE \}', t)
+    raise_ = re.search(r'if p == pages \{ put_st_now\(S_NEXT, \(p \+ 1\) \* NUM\) \}', t)
+    if not pages or not raise_ or re.search(r'(?<!\w)p (?:[-+]?=) ', t[there.end():raise_.start()] if there and raise_ else ''):
+        why.append('(c) tree.page_take does not raise S_NEXT by the one page past every other')
         return
-    if not slot or not take.end() < slot.start() < raise_.start():
-        why.append('(c) tree.inode_new raises S_NEXT before the new frame is in the inode table')
-    if not first or not raise_.start() < first.start():
-        why.append('(c) tree.inode_new stores a record before S_NEXT reaches past it')
+    if not there or not there.start() < raise_.start():
+        why.append('(c) tree.page_take raises S_NEXT before the page is there')
+    t = text(fns, ('tree', 'inode_for'))
+    take = re.search(r'let i = place_take\(over\)\n\s*if i == NONE \{ return NONE \}', t)
+    first = re.search(r'(?<![\w.])(?:ip|ip_now|put_side)\(i,', t)
+    if not take or not first or not take.end() <= first.start():
+        why.append('(c) tree.inode_for stores a record before it has its place')
 
 
 def clause_d(fns, why):
@@ -151,7 +154,7 @@ def evaluate(root):
 def row(root):
     why = evaluate(root)
     print('FAIL READ-INODE-PUBLISH-STATIC: ' + '; '.join(why) if why else
-          'PASS READ-INODE-PUBLISH-STATIC: the first number never used has one name, atomic loads and one store, which only raises it, after '
+          'PASS READ-INODE-PUBLISH-STATIC: the first number past the table has one name, atomic loads and one store, which only raises it, after '
           'the table reaches there; a descriptor is stored whole between an odd and an even sequence, and read between two loads of it; '
           'whether an access time is due is read once')
     return 1 if why else 0
@@ -163,7 +166,6 @@ GOOD = {TREE: '''extern "c" let pax_tree_state: *u64
 const S_LIVE: u64 = 5
 const S_NEXT: u64 = 6
 const S_TABLE: u64 = 7
-const S_FREE: u64 = 8
 const SD_BIT: u64 = 6
 fn st(i: u64) -> u64 {
     unsafe { ((pax_tree_state as u64 + i * 8) as *u64).read_volatile() }
@@ -186,24 +188,23 @@ pub fn read_ready(i: u64, off: u64, n: u64) -> (u64, u64, u64) {
     }
     (n, off, 0)
 }
-fn inode_new(mode: u64) -> u64 {
-    var i = NONE
-    if st(S_FREE) != 0 {
-        i = st(S_FREE) - 1
-    } else {
-        i = st_now(S_NEXT)
-        if i % IPF == 0 {
-            wr(st(S_TABLE) + hh() + (i / IPF) * 8, pa)
-        }
-        put_st_now(S_NEXT, i + 1)
-    }
-    ip(i, I_MODE, mode)
-    put_side(i, 0)
+fn page_take(over: bool) -> u64 {
+    let pages = st_now(S_NEXT) / NUM
+    var p = set_next(SET_GONE, 0)
+    if p == NONE { p = pages }
+    if !table_page(page_va(p), over) { return NONE }
+    if p == pages { put_st_now(S_NEXT, (p + 1) * NUM) } else { set_del(SET_GONE, p) }
+    p
+}
+fn inode_for(mode: u64, over: bool) -> u64 {
+    let i = place_take(over)
+    if i == NONE { return NONE }
+    ip_now(i, I_MODE, mode)
     put_st(S_LIVE, st(S_LIVE) + 1)
     i
 }
 fn inode_free(i: u64) {
-    put_st(S_FREE, i + 1)
+    place_free(i)
 }
 ''', FILES: '''fn now_at(a: u64, i: u64) -> u64 {
     unsafe { ((a + i * 8) as *u64).atomic_load(Order.acquire) }
@@ -243,8 +244,8 @@ pax_tree_state:
 
 
 def selftest():
-    slot = '            wr(st(S_TABLE) + hh() + (i / IPF) * 8, pa)\n'
-    up = '        put_st_now(S_NEXT, i + 1)\n'
+    there = '    if !table_page(page_va(p), over) { return NONE }\n'
+    up = '    if p == pages { put_st_now(S_NEXT, (p + 1) * NUM) } else { set_del(SET_GONE, p) }\n'
     free = 'fn inode_free(i: u64) {\n'
     cases = [
         ('green', [], ''),
@@ -258,13 +259,13 @@ def selftest():
         ('the load made volatile inside', [(TREE, '.atomic_load(Order.acquire)', '.read_volatile()')], '(b) tree.st_now is not'),
         ('a relaxed load', [(TREE, 'atomic_load(Order.acquire)', 'atomic_load(Order.relaxed)')], '(b) tree.st_now is not'),
         ('a relaxed store', [(TREE, 'atomic_store(v, Order.release)', 'atomic_store(v, Order.relaxed)')], '(b) tree.put_st_now is not'),
-        ('raised before the table reaches there', [(TREE, up, ''), (TREE, '        if i % IPF == 0 {\n', up + '        if i % IPF == 0 {\n')],
-         '(c) tree.inode_new raises S_NEXT before the new frame'),
-        ('raised after the first store', [(TREE, up, ''), (TREE, '    put_side(i, 0)\n', '    put_side(i, 0)\n' + up)], '(c) tree.inode_new stores a record before'),
-        ('lowered when a record goes', [(TREE, free, free + '    put_st_now(S_NEXT, i)\n')], '(c) S_NEXT is stored in inode_free inode_new'),
-        ('raised to another number', [(TREE, 'put_st_now(S_NEXT, i + 1)', 'put_st_now(S_NEXT, i)')], '(c) tree.inode_new does not raise'),
-        ('the number changed on the way', [(TREE, up, '        i -= 1\n' + up)], '(c) tree.inode_new does not raise'),
-        ('no slot stored', [(TREE, slot, '')], '(c) tree.inode_new raises S_NEXT before the new frame'),
+        ('raised before the table reaches there', [(TREE, there + up, up + there)], '(c) tree.page_take raises S_NEXT before the page'),
+        ('raised for a page taken again', [(TREE, up, '    put_st_now(S_NEXT, (p + 1) * NUM)\n')], '(c) tree.page_take does not raise'),
+        ('lowered when a record goes', [(TREE, free, free + '    put_st_now(S_NEXT, i)\n')], '(c) S_NEXT is stored in inode_free page_take'),
+        ('raised to another number', [(TREE, '(p + 1) * NUM', 'p * NUM')], '(c) tree.page_take does not raise'),
+        ('the page changed on the way', [(TREE, up, '    p -= 1\n' + up)], '(c) tree.page_take does not raise'),
+        ('the page not asked for', [(TREE, there, '')], '(c) tree.page_take raises S_NEXT before the page'),
+        ('a record written before it has its place', [(TREE, '    let i = place_take(over)\n', '    ip(i, I_MODE, 0)\n    let i = place_take(over)\n')], '(c) tree.inode_for stores a record before'),
         ('a descriptor word stored volatile (the parent)', [(FILES, 'put_now(a, fdw(fd, D_NODE), node)', 'put(a, fdw(fd, D_NODE), node)')], '(d) files.install: put of D_NODE'),
         ('flags stored volatile elsewhere', [(FILES, 'put_now(a, fdw(fd, D_FLAGS), 1)', 'put(a, fdw(fd, D_FLAGS), 1)')], '(d) files.set_status: put of D_FLAGS'),
         ('a word stored after the even sequence', [(FILES, '    put_now(a, fdw(fd, D_OF), o)\n', ''), (FILES, '    put_seq(a, q + 2)\n', '    put_seq(a, q + 2)\n    put_now(a, fdw(fd, D_OF), o)\n')],

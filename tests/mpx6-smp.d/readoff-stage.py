@@ -143,26 +143,34 @@ pub fn ro_waits() -> u64 {
 REAL_TREE = '''
 // --- the kernel's own answer, held still (tests/mpx6-smp.d/readoff-stage.py) ---
 extern "c" fn pax_invlpg(va: u64)
-// the counts and the armed point, shared by several processors: the last words of the inodes' bars, whose inodes no
-// test boot makes
-const RF_YES: u64 = MAX_INODES - 1
-const RF_NO: u64 = MAX_INODES - 2
-const RF_CTL: u64 = MAX_INODES - 3
-const RF_UNTIL: u64 = MAX_INODES - 4
-const RF_MADE: u64 = MAX_INODES - 5 // the last record made, + 1
-const RF_FROM: u64 = MAX_INODES - 6 // the TSC where its making stood still at point 7, and where it went on
-const RF_TO: u64 = MAX_INODES - 7
+extern "c" let pax_rf_words: *u64
+// the counts and the armed point, shared by several processors: words of their own (boot/tree.S, staged)
+const RF_YES: u64 = 0
+const RF_NO: u64 = 1
+const RF_CTL: u64 = 2
+const RF_UNTIL: u64 = 3
+const RF_MADE: u64 = 4 // the last record made, + 1
+const RF_FROM: u64 = 5 // the TSC where its making stood still at point 7, and where it went on
+const RF_TO: u64 = 6
 extern "c" fn pax_rdtsc() -> u64
+fn rf_cell(i: u64) -> *u64 {
+    // # Safety: the cast only; word i < 8 of the staged pax_rf_words.
+    unsafe { (pax_rf_words as u64 + i * 8) as *u64 }
+}
+fn rf_put(i: u64, v: u64) {
+    // # Safety: as `rf_cell`; one aligned word.
+    unsafe { rf_cell(i).atomic_store(v, Order.seq_cst) }
+}
 /// Record `i` is taken for a new inode, nothing written in it yet: under the kernel lock, so for the cycles alone.
 fn rf_making(i: u64) {
-    put_bar(RF_MADE, i + 1)
+    rf_put(RF_MADE, i + 1)
     let c = rf_word(RF_CTL)
     if c & 7 != 7 { return }
     // # Safety: boot/fpu.S's RDTSC.
-    put_bar(RF_FROM, unsafe { pax_rdtsc() })
+    rf_put(RF_FROM, unsafe { pax_rdtsc() })
     testwords.rp_spin(c >> 3)
     // # Safety: as above.
-    put_bar(RF_TO, unsafe { pax_rdtsc() })
+    rf_put(RF_TO, unsafe { pax_rdtsc() })
 }
 /// This processor's ticks, or where the last maker stood still: for a caller without the kernel lock.
 pub fn rf_look(what: u64) -> u64 {
@@ -174,12 +182,12 @@ fn rf_due() -> bool {
     true
 }
 pub fn rf_arm(v: u64, until: u64) {
-    put_bar(RF_UNTIL, until)
-    put_bar(RF_CTL, v)
+    rf_put(RF_UNTIL, until)
+    rf_put(RF_CTL, v)
 }
 fn rf_word(i: u64) -> u64 {
     // # Safety: as `bar_word`.
-    unsafe { bar_word(i).atomic_load(Order.seq_cst) }
+    unsafe { rf_cell(i).atomic_load(Order.seq_cst) }
 }
 pub fn rf_tried(i: u64) -> u64 {
     if i == 3 { return st_now(S_NEXT) }
@@ -187,7 +195,7 @@ pub fn rf_tried(i: u64) -> u64 {
 }
 pub fn rf_count(yes: bool) {
     // # Safety: as `bar_word`.
-    let _n = unsafe { bar_word(if yes { RF_YES } else { RF_NO }).atomic_add(1, Order.seq_cst) }
+    let _n = unsafe { rf_cell(if yes { RF_YES } else { RF_NO }).atomic_add(1, Order.seq_cst) }
 }
 /// Stand still when this is the armed point and this processor holds an open permit (never a locked caller).
 pub fn rf_at(at: u64) -> bool {
@@ -238,7 +246,8 @@ REAL = {  # the points in the kernel's own functions: (its text, the same held s
              ('    let d = ig(i, I_DEPTH)\n    let root = ig_now(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n',
               '    let d = ig(i, I_DEPTH)\n    let _held = rf_at(2)\n    let root = ig_now(i, I_ROOT)\n    if root == 0 || pg >= cap_pages(d) { return 0 }\n'),
              ('ig_now(i, I_VW) & !VW_DUE == VW_TAG && volume.inode_held(', 'ig_now(i, I_VW) & !VW_DUE == VW_TAG && rf_due() && volume.inode_held('),
-             ('        put_st_now(S_NEXT, i + 1)\n    }\n', '        put_st_now(S_NEXT, i + 1)\n    }\n    rf_making(i)\n')]}
+             ('    let i = place_take(over)\n    if i == NONE { return NONE }\n', '    let i = place_take(over)\n    if i == NONE { return NONE }\n    rf_making(i)\n')]}
+WORDS_AT = '        .p2align 6\n        .globl pax_scratch\npax_scratch:\n'
 REAL_MARKS = ('\n        if a0 == 0x5105fd43 { return 0xfffffffffffffff5 }'
               '\n        if a0 == 0x5105fd42 { tree.rf_arm(a1, a2); return 0 }'
               '\n        if a0 == 0x5105fd41 && a1 >= 3 { return tree.rf_tried(a1 - 3) }')
@@ -286,6 +295,7 @@ def stage(src, out):
         for m, pairs in REAL.items():
             edit(out, f'kernel/{m}/{m}.lu', *pairs)
         edit(out, 'kernel/tree/tree.lu', tail=REAL_TREE)
+        edit(out, 'boot/tree.S', (WORDS_AT, WORDS_AT.replace('pax_scratch', 'pax_rf_words') + '        .zero 64\n        .p2align 6\n' + WORDS_AT[WORDS_AT.index('        .globl'):]))
     edit(out, 'kernel/user/user.lu', (ANCHOR, ANCHOR + (REAL_MARKS if real else '') + MARKS))
     for m, mods in (('fastcall', ('files', 'tree')), ('files', ('testwords',)), ('tree', ('percpu', 'testwords') if real else ('testwords',)),
                     ('user', ('files', 'sched', 'tree'))):
