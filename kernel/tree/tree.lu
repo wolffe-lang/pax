@@ -9,17 +9,19 @@
 //! Linux source; no other kernel's or file system's source.
 //!
 //! **Inodes.** A file or a directory is an inode: 16 words (128 bytes)
-//! in a table that grows a frame at a time, 32 to a frame, at most
-//! 16,384 (the table's one root frame holds 512 pointers). An inode is
+//! and three more (19 words, 152 bytes), in a table that grows a page
+//! at a time, 26 to a page, and that only the tree's share of memory
+//! bounds. An inode is
 //! named by its index; kernel/files keeps the descriptors and the
 //! paths and asks here. Its words: the mode (0: a free record), the
 //! link count, the size, the holders (open files, working
 //! directories, and a removed directory's hold on its parent), the
 //! three times and the time it was made (nanoseconds since the epoch),
 //! where its bytes are, and for a directory its parent and how many
-//! entries it has, and (px42) its owner and its group. A freed inode
-//! goes on a list and is the next one made; the table's frames are
-//! never given back (at most 512).
+//! entries it has, and (px42) its owner and its group; then its
+//! readers' bar, its side word and its chain. A new inode takes the
+//! lowest free place, so the high pages empty, and a page with no inode
+//! goes back to memory, but for one.
 //!
 //! **Owners (px42).** An inode's last word holds its owner's user id
 //! (the low 32 bits) and its group's id (the high 32). The sixteen
@@ -103,9 +105,9 @@
 //! a running count, a FIFO's words and the file's page cache. A mapping
 //! and a read share the same sparse index; a write updates resident pages
 //! as it submits bytes through the block cache. The volume owns the size,
-//! times, owner, blocks and directory entries. A side table beside the
-//! inode table says which records are a volume's (the ext2 number, the
-//! volume) and chains them in a hash by number, so an inode in use has
+//! times, owner, blocks and directory entries. A record's side word
+//! says whether it is a volume's (the ext2 number, the
+//! volume), and those are chained in a hash by number, so an inode in use has
 //! one record. A record nobody holds is kept while there are fewer than
 //! VOL_KEEP of them, then the oldest not looked up in the current system
 //! call are given back (`evict`); an inode with no name left goes off the
@@ -205,11 +207,11 @@ const S_CENSUS: u64 = 13 // the count the last census line was for
 const S_FULL: u64 = 14 // 0: there is room; 1: a frame was refused, not yet said; 2: said
 const S_ITABLE: u64 = 15 // frames of the table of records: its pages, the sets of them, their page tables
 const S_BASE_ITABLE: u64 = 16 // and when the archive was in
-const S_VOLF: u64 = 17 // px63: the volumes' frame (physical): the mounts, the side table's frames, the hash; 0 before the first mount
+const S_VOLF: u64 = 17 // px63: the volumes' frame (physical): the mounts, the hash's frames; 0 before the first mount
 const S_GEN: u64 = 18 // px63: system calls since boot (`tick`): a volume record's stamp
 const S_VLIVE: u64 = 19 // px63: records standing for a volume's inodes (not in S_LIVE)
 const S_VEVICT: u64 = 20 // px63: of them, given back while their inode lives
-const S_VSIDE: u64 = 21 // px63: frames of the side table and the hash
+const S_VSIDE: u64 = 21 // px63: the volumes' frame and the hash's
 const S_ROOTM: u64 = 22 // px67: the root mount + 1 (`/` on a volume, kernel/fstab's `root=`); 0: `/` is the memory's ROOT
 const S_GUARDS: u64 = 23 // pax#599: directories guarded (`guard`); while 0, `guarded` walks nothing
 const S_SHARED: u64 = 24 // pax#912: records whose side word has SD_SHARED (`put_side` keeps it); while 0, `shared_pending` walks nothing
