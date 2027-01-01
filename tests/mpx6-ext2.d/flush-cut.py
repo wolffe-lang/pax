@@ -83,6 +83,16 @@ The cases:
   rmdir-linux          rmdir(2) of an empty directory made by Linux.
   link-full            symlink(2) with a target of 200 bytes, the running transaction already at 127 blocks.
 
+  unlink-attr-ext3     unlink(2) of a file whose extended attributes lie in a block of their own: the file whole, or no
+                       file and no space lost.
+  attr-block-ext3, -ext2   such blocks, as Linux keeps what does not fit in the inode (attributes.rst): one file alone
+                       on its block, a directory and a short symbolic link with one each, two files that share one (its count
+                       of users 2). All but one of the two go, then, at the next start, that one: a block goes with its last
+                       user, the count follows, and e2fsck finds nothing at either point. No cut. (Not on ext4: a volume with the
+                       ext_attr feature is refused there.)
+  attr-bad-ext3, -ext2   the block a file names holds no attributes: the file goes, the block stays as it is, and the
+                       kernel says so.
+
 WORK holds what flush-cut-row's build made. WORK/results gets rows.txt, cuts.tsv and the guests' logs.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -156,6 +166,7 @@ def cases():
     out["grow-rename"] = dict(kind="grow", fs="ext4", base="dir", plan=[f"rename /mnt/src /mnt/d/{name(57)}"])
     out["unlink-wide"] = dict(kind="gone", fs="ext4", base="wide-ext4", blocks=WIDE_N, path="/mnt/f",
                               plan=["unlink /mnt/f"])
+    out["unlink-attr-ext3"] = dict(kind="gone", fs="ext3", base="attr-ext3", blocks=PLAIN_N, path="/mnt/f", plan=["unlink /mnt/f"])
     out["rmdir-linux"] = dict(kind="gone", fs="ext4", base="dir", path="/mnt/e", plan=["rmdir /mnt/e"])
     out["link-full"] = dict(kind="link", fs="ext4", base="link",
                             plan=[f"fillrun /mnt/many {FILL}", f"symlink {TARGET} /mnt/slow"])
@@ -376,8 +387,8 @@ def debugfs(work, image, commands, write=False):
 
 def mkfs(work, image, size, fs, *more):
     image.unlink(missing_ok=True)
-    feature = PROFILE + ("" if fs == "ext4" else ",^extent")
-    tool(work, "mke2fs", "-q", "-F", "-t", "ext4", "-b", BS, "-I", 256, "-O", feature, "-U", UUID, "-J", "size=4",
+    feature = PROFILE + ("" if fs == "ext4" else ",^extent") + (",^has_journal" if fs == "ext2" else "")
+    tool(work, "mke2fs", "-q", "-F", "-t", "ext4", "-b", BS, "-I", 256, "-O", feature, "-U", UUID, *(() if fs == "ext2" else ("-J", "size=4")),
          "-E", "lazy_itable_init=0,lazy_journal_init=0", *more, image, size)
 
 
@@ -456,6 +467,15 @@ def make_volume(rig, fix, base):
         tree.mkdir(exist_ok=True)
         (tree / "f").write_bytes(content(PLAIN_N))
         mkfs(fix, image, "64M", base[6:], "-d", tree)
+    elif base.startswith("attr"):
+        tree = fix / "attr-tree"
+        tree.mkdir(exist_ok=True)
+        (tree / "f").write_bytes(content(PLAIN_N))
+        (fix / "value").write_bytes(b"v" * 600)
+        mkfs(fix, image, "64M", base[5:], "-d", tree)
+        debugfs(fix, image, ["feature ext_attr", f"ea_set -f {fix / 'value'} /f user.note"], write=True)
+        if re.search(r"File ACL: 0\b", debugfs(fix, image, ["stat /f"])):
+            raise ToolError(f"{base}: /f has no block of attributes")
     elif base.startswith("wide"):
         make_wide(fix, image, base[5:])
     elif base == "soon-ext4":
@@ -481,7 +501,7 @@ def make_volume(rig, fix, base):
         text = debugfs(fix, image, [f"stat {what}"])
         flags = int(re.search(r"Flags: 0x([0-9a-f]+)", text)[1], 16)
         size = int(re.search(r"Size: (\d+)", text)[1])
-        want = BS * (1 if base == "dir" else {"plain": PLAIN_N, "wide": WIDE_N, "pair": PAIR_N, "soon": SOON_N}.get(base.split("-")[0], PIECES_N))
+        want = BS * (1 if base == "dir" else {"plain": PLAIN_N, "attr": PLAIN_N, "wide": WIDE_N, "pair": PAIR_N, "soon": SOON_N}.get(base.split("-")[0], PIECES_N))
         if bool(flags & 0x80000) != (not base.endswith("ext3")) or size != want:
             raise ToolError(f"{base}: flags {flags:#x}, size {size}")
         if base != "dir" and dump_file(fix, image, "/f", want) != content(want // BS):
@@ -1058,6 +1078,84 @@ def hand_list(rig, cname, rows):
     shutil.rmtree(out)
 
 
+def attr_cases():
+    return {f"attr-{what}-{fs}": (what, fs) for what in ("block", "bad") for fs in ("ext3", "ext2")}
+
+
+NO_ATTR = "a block of extended attributes that is none:"
+
+
+def attr_blocks(rig, cname, rows):
+    """attr-block-* and attr-bad-* (above)."""
+    what, fs = attr_cases()[cname]
+    out = rig.work / "cut" / cname
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    image = out / "disk.img"
+    mkfs(out, image, "64M", fs)
+    clean = free_counts(out, image)
+    (out / "data").write_bytes(content(2))
+    (out / "value").write_bytes(b"v" * 600)
+    debugfs(out, image, ["feature ext_attr"] + [f"write {out / 'data'} {n}" for n in ("alone", "one", "two")] + ["mkdir dir", "symlink link short"]
+            + [f"ea_set -f {out / 'value'} /{n} user.note" for n in ("alone", "one", "dir", "link")], write=True)
+
+    def field(n, word):
+        return int(re.search(rf"{word}:?\s+(\d+)", debugfs(out, image, [f"stat /{n}"]))[1])
+    own = [field(n, "File ACL") for n in ("alone", "one", "dir", "link")]
+    if 0 in own or len(set(own)) != 4:
+        raise ToolError(f"{cname}: debugfs put the attributes in no block of their own: {own}")
+    shared = own[1]
+    debugfs(out, image, [f"sif /two file_acl {shared}", f"sif /two blocks {field('one', 'Blockcount')}"], write=True)
+
+    def header(block):
+        with image.open("rb") as disk:
+            disk.seek(block * BS)
+            return disk.read(8)
+    with image.open("r+b") as disk:
+        disk.seek(shared * BS + 4)
+        disk.write((2).to_bytes(4, "little"))
+    check_clean(out, image)
+    if what == "bad":
+        with image.open("r+b") as disk:
+            disk.seek(own[0] * BS)
+            disk.write(b"none")
+        # the file's two blocks alone; its attributes' block holds what it held and is still in use
+        steps = ((["unlink /mnt/alone"], 2, 2),)
+    else:
+        steps = ((["unlink /mnt/alone", "unlink /mnt/one", "rmdir /mnt/dir", "unlink /mnt/link"], 3 + 2 + 2 + 1, 1),
+                 (["unlink /mnt/two"], 2 + 1, None))
+    wrong, said, at = [], [], free_counts(out, image)
+    for plan, blocks, count in steps:
+        text = rig.pax(out / f"boot-{len(said)}", image, [f"mount /dev/vda /mnt {fs} rw"] + plan + ["umount /mnt"])
+        ops = answers(text)[0]
+        wrong += [f"{a}: {ops.get(a)}" for a in plan + ["umount /mnt"] if ops.get(a, {}).get("rc") != 0]
+        now = free_counts(out, image)
+        if now[0] - at[0] != blocks:
+            wrong.append(f"{now[0] - at[0]} blocks came back, not {blocks}")
+        if count is not None and header(shared) != b"\0\0\x02\xea" + count.to_bytes(4, "little"):
+            wrong.append(f"the shared block's head is {header(shared).hex()}, not {count} users")
+        rc, fsck = tool(out, "e2fsck", "-fn", image, ok=None)
+        if what == "block" and rc:
+            wrong.append(f"e2fsck -fn exit {rc}: " + " / ".join(x for x in fsck.split("\n") if re.search(r"[Ee]xtended|bitmap differences|count wrong", x))[:300])
+        if what == "block" and NO_ATTR in text:
+            wrong.append("a good block was called none")
+        if what == "bad" and (f"{NO_ATTR} {own[0]} " not in text or header(own[0])[:4] != b"none"):
+            wrong.append(f"the kernel {'says it' if NO_ATTR in text else 'says nothing'}, the block's head is {header(own[0]).hex()}")
+        said.append(f"{now[0] - at[0]} blocks")
+        at = now
+    if what == "block" and at != clean:
+        wrong.append(f"free blocks and inodes {at} at the end, {clean} on the empty volume")
+    if what == "bad":  # what is left is that block alone
+        tool(out, "e2fsck", "-fy", image, ok=None)
+        at2 = free_counts(out, image)
+        if at2[0] != at[0] + 1 or tool(out, "e2fsck", "-fn", image, ok=None)[0]:
+            wrong.append(f"e2fsck -fy frees {at2[0] - at[0]} blocks, not 1")
+    rows.append(("FAIL" if wrong else "PASS", cname, "hand", "pax", []))
+    print(f"{'FAIL' if wrong else 'PASS'} FC-{cname} replayed-by=pax: "
+          + ("; ".join(wrong) or ", then ".join(said) + (" came back, e2fsck clean" if what == "block" else " came back, the other block said and left")), flush=True)
+    shutil.rmtree(out)
+
+
 def free_counts(out, image):
     text = tool(out, "dumpe2fs", "-h", image)[1]
     return tuple(int(re.search(rf"^Free {w}:\s+(\d+)", text, re.M)[1]) for w in ("blocks", "inodes"))
@@ -1065,8 +1163,9 @@ def free_counts(out, image):
 
 def run(repo, work, named):
     every = cases() | {c: dict(kind="hand", base=f"plain-{fs}", writers=()) for c, (_w, fs, _k) in hand_cases().items()}
+    every |= {c: dict(kind="hand", base="plain-ext4", writers=()) for c in attr_cases()}
     if named == ["lists"]:  # every list written by hand that this kernel mounts: no Linux
-        named = [c for c, (_w, _fs, who) in hand_cases().items() if who == "pax"]
+        named = [c for c, (_w, _fs, who) in hand_cases().items() if who == "pax"] + list(attr_cases())
     unknown = [c for c in named if c not in every]
     if unknown:
         raise ToolError(f"no such case: {unknown}")
@@ -1097,7 +1196,7 @@ def run(repo, work, named):
             for cname, case in pick.items():
                 if case["kind"] == "hand" and cname not in broken:
                     try:
-                        hand_list(rig, cname, rows)
+                        (attr_blocks if cname in attr_cases() else hand_list)(rig, cname, rows)
                     except (ToolError, TypeError) as e:
                         broken.append(cname)
                         print(f"FC-ERROR {cname}: {e}", flush=True)
@@ -1172,7 +1271,7 @@ def selftest():
         assert state(link, *answers(head + rest + "\n")[:2], None)[0] == want, rest
     refused = answers("XRO mount /dev/vda /mnt ext4 ro rc=-1 errno=22\n")
     assert state(link, *refused[:2], None)[0] == "refused"
-    assert wrote(link, {}) and len(cases()) == 26 and len(hand_cases()) == 14
+    assert wrote(link, {}) and len(cases()) == 27 and len(hand_cases()) == 14 and len(attr_cases()) == 4
     boot = "block: vda: 81 reads (629 sectors), 1 writes (8 sectors), 2 flushes, 0 errors, 0 refused; cache 76 buffers\n"
     twice = f"ext2: vda: {HAND['free']}\next2: vda: {LEFT}\n" * 2
     assert says_left(twice + boot, HAND["free"]) and not says_left(boot, HAND["free"]) and not says_left(twice, HAND["reserved"])
@@ -1214,7 +1313,7 @@ def selftest():
     assert lists_well(True, 2, 2, True) and lists_well(False, 0, 0, True)
     assert not lists_well(True, 1, 0, True)  # what a reader blind to the log counted on Linux's cuts of open-one
     assert not lists_well(True, 0, 0, True) and not lists_well(False, 1, 1, True) and not lists_well(False, 0, 0, False)
-    print("PASS FC-selftest: the classes, the judge and forty cases")
+    print("PASS FC-selftest: the classes, the judge and forty-five cases")
 
 
 if __name__ == "__main__":
