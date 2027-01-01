@@ -59,6 +59,7 @@
 #include <sys/resource.h>
 #include <sys/sendfile.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <sys/ioctl.h>
 #include <sys/time.h>
@@ -1964,8 +1965,78 @@ static int kinds(const char *only) {
     return 0;
 }
 
+/* `tree many`: more files at once than a table of a fixed size would hold, 1,000 to a directory (a name is found by reading
+   its directory from the start, here and on no file system that keeps an index of names). Each is made, found, listed and
+   removed; then all of it again, so that what the second round leaves can be told from what the first did. */
+static long mem_free(void) {
+    char b[512], *p;
+    int fd = open("/proc/meminfo", O_RDONLY);
+    ssize_t n = fd < 0 ? -1 : read(fd, b, sizeof b - 1);
+    if (fd >= 0) close(fd);
+    if (n <= 0) return -1;
+    b[n] = 0;
+    return (p = strstr(b, "MemFree:")) ? strtol(p + 8, NULL, 10) : -1;
+}
+static void many_of(int files, int round) {
+    enum { EACH = 1000 };
+    char p[64];
+    struct stat s;
+    struct statvfs v0, v1;
+    int made = 0, found = 0, listed = 0, gone = 0, dirs = 0;
+    long why = 0, before = mem_free();
+    ino_t last = 0;
+    int twice = 0;
+    statvfs("/t", &v0);
+    for (int i = 0; i < files && !why; i++) {
+        if (i % EACH == 0) {
+            snprintf(p, sizeof p, "/t/d%d", i / EACH);
+            if (mkdir(p, 0755) != 0) { why = errno; break; }
+            dirs++;
+        }
+        snprintf(p, sizeof p, "/t/d%d/f%d", i / EACH, i);
+        int fd = open(p, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (fd < 0) { why = errno; break; }
+        close(fd);
+        made++;
+    }
+    statvfs("/t", &v1);
+    for (int i = 0; i < made; i++) {
+        snprintf(p, sizeof p, "/t/d%d/f%d", i / EACH, i);
+        if (stat(p, &s) != 0 || !S_ISREG(s.st_mode) || s.st_nlink != 1 || s.st_size != 0) continue;
+        found++;
+        twice += s.st_ino == last;
+        last = s.st_ino;
+    }
+    for (int d = 0; d < dirs; d++) {
+        snprintf(p, sizeof p, "/t/d%d", d);
+        DIR *o = opendir(p);
+        for (struct dirent *e; o && (e = readdir(o));) listed += e->d_name[0] == 'f';
+        if (o) closedir(o);
+    }
+    long held = mem_free();
+    for (int i = 0; i < made; i++) {
+        snprintf(p, sizeof p, "/t/d%d/f%d", i / EACH, i);
+        gone += unlink(p) == 0;
+    }
+    for (int d = 0; d < dirs; d++) {
+        snprintf(p, sizeof p, "/t/d%d", d);
+        gone += rmdir(p) == 0;
+    }
+    say("many: %d files, round %d: made %d (%ld), found %d, two of one number %d, listed %d, removed with their directories %d; %d more files in use\n",
+        files, round, made, -why, found, twice, listed, gone, (int)((v1.f_files - v1.f_ffree) - (v0.f_files - v0.f_ffree)));
+    say("~many: %d files, round %d: KiB free %ld before, %ld with them, %ld after\n", files, round, before, held, mem_free());
+}
+static int many(void) {
+    mkdir("/t", 0755);
+    for (int k = 1; k <= 2; k++) many_of(20000, k);
+    for (int k = 1; k <= 2; k++) many_of(200000, k);
+    say("many: rmdir /t %ld\n", r(rmdir("/t")));
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "soak")) return soak();
+    if (argc > 1 && !strcmp(argv[1], "many")) return many();
     if (argc > 1 && !strcmp(argv[1], "speed")) return speed();
     if (argc > 1 && !strcmp(argv[1], "noop")) return 7;
     if (argc > 1 && !strcmp(argv[1], "mounts")) { mkdir("/t", 0755); mounted(); return 0; }
