@@ -500,7 +500,7 @@ pub fn start() {
     if boot_info.cmdline_has("pax.walkcheck") {
         // # Safety: written once here, at the boot, before any program runs.
         unsafe { walks = true }
-        log.line("testwords: pax.walkcheck (a test kernel): every extent tree block the writer takes as checked is looked at whole")
+        log.line("testwords: pax.walkcheck (a test kernel): every extent tree block the writer takes as checked is looked at whole, and all of them when a step ends")
     }
     // the TSC's answer to a relative wait (tests/mpx6-smp's tscwait kind): compared with the clock's, forced either way
     var tw: u64 = 0
@@ -2413,8 +2413,9 @@ pub fn counts_compare(which: u64, kept: u64, found: u64) {
 
 // --- the extent writer's checked tree blocks (tests/mpx6-journal's XFW) -------------------------------------------------
 // `pax.walkcheck`: kernel/ext2's writer checks a tree block whole once, and then only the entries it uses while nobody else has
-// changed the block. In a test kernel given this word each such walk also looks at the whole block, so that a store by the kernel's
-// own code that the cache was not told of stops it by name. The looks are said at each power of two, so a boot shows that there were any.
+// changed the block. In a test kernel given this word each such walk also looks at the whole block, and each step that may have changed
+// a tree looks at every checked block when it ends, so that a store by the kernel's own code that the cache was not told of stops it by
+// name. The looks are said at each power of two, so a boot shows that there were any.
 var walks: bool = false
 var walked: u64 = 0
 

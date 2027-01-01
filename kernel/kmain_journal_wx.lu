@@ -1768,7 +1768,7 @@ fn ad_xwrite(cx: u64, v: u64, d: u64, ino: u64, fb: u64, n: u64, fill: u64) -> u
 /// After each write and cut: every tree block that the cache holds as checked, looked at whole. A wrong entry is a store by
 /// our own code that the cache was not told of.
 fn checked_hold(v: u64) {
-    let b = ext2.checked_wrong(v)
+    let (b, _e) = ext2.checked_wrong(v)
     if b != 0 { panic.fail("WW: a tree block held as checked has a wrong entry, block ", b) }
 }
 
