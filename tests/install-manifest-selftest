@@ -10,6 +10,9 @@ Rows:
   M1 an archive with none of them: a `g` row, digest `-`, for each, and no other row for them
   M2 an archive with all of them: each a `g` row, digest `-` (the text is the install's), none twice
   M3 tools/install-manifest's GENERATED is manifest.lu's generated_paths(), path for path
+  M4 an archive with what only the install stick has (its sudo rule) and with files in /run: no row for them, as the
+     installer's own walk leaves them out; /run, /etc/sudoers.d and the files beside the rule have theirs
+  M5 the tool's `listed` still takes the rule's path: an upgrade may remove the file where an installed system has it
 Ends `PASS install-manifest-selftest` (exit 0) or FAIL lines (exit 1).
 """
 from importlib.machinery import SourceFileLoader
@@ -74,8 +77,18 @@ for r in rows:
 twice = [p for p, rs in named.items() if len(rs) > 1]
 wrong = [p for p in GEN if [r[0] + ' ' + r[5] for r in named.get(p, [])] != ['g -']]
 row('M2', not twice and not wrong, f'an archive with all {len(GEN)}: named twice {twice}, not one `g -` row {wrong}')
+RULE = '/etc/sudoers.d/pax-setup'
+there = ['/run', '/runner', '/etc/sudoers.d', '/etc/sudoers.d/pax-setup.local', '/etc/sudoers.d/wheel']
+away = [RULE, '/run/user', '/run/user/notes']
+rows = manifest(base + [(p[1:], 0o040755, b'') for p in ('/run', '/run/user', '/runner', '/etc/sudoers.d')]
+                + [(p[1:], 0o100644, b'x\n') for p in (RULE, '/run/user/notes', *there[3:])])
+named = {r[6] for r in rows}
+row('M4', not named & set(away) and set(there) <= named,
+    f"the stick's rule and what is in /run: listed {sorted(named & set(away))}, lost {sorted(set(there) - named)}")
 sys.dont_write_bytecode = True
-gen = SourceFileLoader('install_manifest_under_test', str(tool)).load_module().GENERATED
+under_test = SourceFileLoader('install_manifest_under_test', str(tool)).load_module()
+gen = under_test.GENERATED
+row('M5', under_test.listed(RULE) and under_test.listed('/run'), 'the paths a manifest may hold are not cut short by this')
 row('M3', sorted(gen) == sorted(GEN), f"tools/install-manifest's GENERATED {sorted(gen)} is manifest.lu's {GEN}")
 print('PASS install-manifest-selftest' if not bad else 'FAIL install-manifest-selftest')
 sys.exit(1 if bad else 0)
