@@ -28,8 +28,10 @@
 //!   `env_reset` leaves: the variables `env_keep` and `env_check` allow, in
 //!   the caller's order, then `MAIL`, `PATH` when `secure_path` is set,
 //!   `LOGNAME`, `USER`, `HOME`, `SHELL`, `TERM=unknown` when none is kept,
-//!   and `SUDO_COMMAND`, `SUDO_USER`, `SUDO_UID` and `SUDO_GID`. argv[0] is
-//!   the command's resolved path.
+//!   and `SUDO_COMMAND`, `SUDO_USER`, `SUDO_UID` and `SUDO_GID`. **What runs
+//!   is the path the rule names**, whatever name of that file was given;
+//!   under a rule of `ALL`, the command as it was found. argv[0] is the
+//!   path that runs, and so are `SUDO_COMMAND` and the log's `COMMAND=`.
 //! - `-i` and `-s`: the target's login shell (or `$SHELL` for `-s`), given
 //!   `-c` and the words with every character but letters, digits, `_`, `-`
 //!   and `$` escaped; `-i` also enters the target's home directory.
@@ -84,7 +86,7 @@
 //! `#uid` and `%group` specs with the host `ALL`; `(users[:groups])`
 //! run-as lists of `ALL`, names and `#ids`; `NOPASSWD:`, `PASSWD:`,
 //! `SETENV:` and `NOSETENV:` tags; commands that are `ALL` or a plain absolute
-//! path (a symbolic link is matched by its own name, never followed); `#includedir`. **Anything else is a
+//! path (matched by the path, or by the real file it leads to); `#includedir`. **Anything else is a
 //! parse error naming the file and line, and every command is denied**
 //! (Linux reports a syntax error with a caret and goes on). Options the
 //! subset has no use for (`-A -b -B -C -D -e -H -P -R -r -T -t`, long
@@ -372,6 +374,7 @@ fn main() -> int {
     var hit = false
     var best = Entry { who: "", users: List[str](), groups: List[str](), has_groups: false, nopasswd: false, explicit: false, setenv: false, cmd: "", file: "", line: 0 }
     var named = false
+    var spelled = false // a rule that applies names this very path
     for e in pol.entries {
         if !who_matches(e.who, me, my_groups, group_text) {
             continue
@@ -382,10 +385,11 @@ fn main() -> int {
         }
         if cmd_matches(e.cmd, path) {
             hit = true
+            spelled = spelled || e.cmd == path
             best = e
         }
     }
-    let shown_log = if a.login || a.shell then shown.replace("\\", "\\\\") else shown_log_cmd
+    var shown_log = if a.login || a.shell then shown.replace("\\", "\\\\") else shown_log_cmd
     // px106: the caller's password first, as Linux's sudo asks it before it says no: for anyone but
     // root, unless the rule that allows the command says NOPASSWD or the target is the caller with
     // no -g or with one of the caller's own groups (measured: `-u pax -g pack` as pax, a PASSWD
@@ -432,6 +436,21 @@ fn main() -> int {
         eprint("sudo: sorry, you are not allowed to preserve the environment")
         let _l = log_line(pol.wrap, me.name, "environment not preserved", cwd, target.name, gname, shown_log, true)
         return 1
+    }
+
+    // What runs is a path that a rule names, not another name of its file: argv[0], SUDO_COMMAND,
+    // $SHELL for a shell, and the log follow it.
+    if best.cmd != "ALL" && !spelled {
+        let given = path
+        path = best.cmd
+        argv[0] = if a.login then "-" + base_name(path) else path
+        shown = "{path}{shown[given.len..]}"
+        if a.login || a.shell {
+            shell = path
+            shown_log = shown.replace("\\", "\\\\")
+        } else {
+            shown_log = "{path}{shown_log[given.len..]}"
+        }
     }
 
     // The environment and the ids.
