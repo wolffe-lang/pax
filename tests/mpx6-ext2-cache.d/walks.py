@@ -9,6 +9,7 @@ out of the source as it stands (give-back.py's way); what they call is made up h
   WALK-SYNC          writeback_vol: 3,000 files in memory, five of two disks: the marked ones of the one disk are
                      written, the first error is the answer, and no more than 60 records are looked at
   WALK-PENDING       shared_pending, the same table, the one marked file last: found, with as few looks
+  WALK-CLEAN         writeback_vol and lost_vol with no record marked: none is looked at
   WALK-LOST          lost_vol, the same
   WALK-FORGET        vforget, the same: the read words of the one disk's regular files go
   WALK-EVICT         evict, the same: the records nobody holds go, a root, a held one and one of this call stay
@@ -156,7 +157,16 @@ CASES = (
     if !shared_pending() { return 2 }
     few(0)
 '''),
-    ('WALK-LOST', ('lost_vol',), 45000, FEW + '''    lost_vol(1)
+    ('WALK-CLEAN', ('writeback_vol', 'lost_vol'), 45000, FEW + '''    if writeback_vol(0) != 0 { return 1 }
+    lost_vol(1)
+    if word(WRITTEN) != 0 || word(LOST) != 0 { return 2 }
+    if word(LOOKED) != 0 { return 3 }
+    0
+'''),
+    ('WALK-LOST', ('lost_vol',), 45000, FEW + '''    marked(64)
+    marked(2047)
+    store(LOOKED, 0)
+    lost_vol(1)
     if word(LOST) != 65 + 2048 { return 2 }
     few(0)
 '''),
