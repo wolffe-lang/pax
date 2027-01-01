@@ -15,7 +15,9 @@
 # Linux jobs use Ubuntu 24.04, never the moving `ubuntu-latest` label.
 # The standard runner is the default. On trusted trunk events only, the
 # plan can route three long suites to the larger Ubuntu 24.04 runner.
-# tests/ci-runners.py checks the routing and both runner images.
+# tests/ci-runners.py checks the routing and both runner images. The
+# sixteen KVM suites can move to the project's own runners by a switch
+# that is off by default (tools/ci-plan says when, and for whom).
 #
 # QEMU, OVMF, xorriso and gdb come from the distro (apt) and Homebrew;
 # Limine comes from its release archive BY DIGEST (tools/fetch-limine
@@ -183,6 +185,8 @@ jobs:
       also_release: ${{ steps.plan.outputs.also_release }}
       kvm: ${{ steps.plan.outputs.kvm }}
       heavy_runner: ${{ steps.plan.outputs.heavy_runner }}
+      pool_runner: ${{ steps.plan.outputs.pool_runner }}
+      pool_suites: ${{ steps.plan.outputs.pool_suites }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -275,6 +279,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           PAX_CI_REF: ${{ github.ref }}
           PAX_LARGE_RUNNER: ${{ vars.PAX_LARGE_RUNNER }}
+          PAX_POOL_RUNNERS: ${{ vars.PAX_POOL_RUNNERS }}
+          PAX_POOL_SUITES: ${{ vars.PAX_POOL_SUITES }}
+          PAX_REPOSITORY: ${{ github.repository }}
+          PAX_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           ACTION: ${{ github.event.action }}
           LABEL: ${{ github.event.label.name }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
@@ -2379,7 +2387,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-trace') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-trace') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 100 || needs.plan.outputs.tier == 'partial' && 100 || 60 }}
     steps:
       - uses: actions/checkout@v4
@@ -2705,7 +2713,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-slots') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-slots') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -3548,7 +3556,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-console-net') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx4-console-net') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
@@ -3932,7 +3940,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-tcp') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx4-tcp') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
@@ -4047,7 +4055,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-ready') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx4-ready') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
@@ -4260,7 +4268,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-unix') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx4-unix') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -4493,7 +4501,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-users') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-users') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     # px83: all ISO legs plus rootdisk, measured stage peaks and 40% margin. On KVM (the plan's kvm=yes) it
     # takes 18 minutes at most, so 210 holds; on TCG (the Sunday run) its slowest green all run took 174, so
     # 360, which is also GitHub's limit for a hosted job.
@@ -4624,7 +4632,7 @@ jobs:
   mpx5-users-ahci:
     needs: [plan, runner-packages]
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-users-ahci') }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-users-ahci') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     # R-px75b-6: CI's leg 3436 s (run 40818748481), the users virtio root
     # floor 3422 s x hasu's TCG ratio 1733/1728 = 3432 s; floor 50 + 3436 + 180
     # = 3666 s, 40% above it 5132 s: 90 min (tests/ci-budgets.py).
@@ -4900,7 +4908,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-jobs') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-jobs') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     # pax#467's follow-up: sized from its wall time (no phase data), the
     # all tier's peak 7013 s over sixteen runs plus 40%; pr's and full's
     # peaks are 1714 s and 2287 s. See ci-budgets.
@@ -5164,7 +5172,7 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_PELT_CASES: ${{ inputs.pelt_cases }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-pelt') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     # px83: replay + rootdisk + one Linux retry, measured with 40% margin.
     # px122: step by step, the USB typing step counted, floors all and partial
     # 14904 s, pr 4232 s, full 6532 s, 40% headroom (tests/ci-budgets.py, shell-pelt.json).
@@ -5397,7 +5405,7 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_DEN_EXPECT_ACCEL: ${{ needs.plan.outputs.kvm == 'yes' && 'kvm' || 'tcg' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-den') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 240 || needs.plan.outputs.tier == 'partial' && 240 || 120 }}
     steps:
       - uses: actions/checkout@v4
@@ -5873,7 +5881,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-lupin') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-lupin') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 65 || needs.plan.outputs.tier == 'partial' && 65 || 60 }}
     steps:
       - uses: actions/checkout@v4
@@ -6936,7 +6944,7 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_NVME_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx6-nvme') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -7127,7 +7135,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-staged') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx6-staged') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 120 || needs.plan.outputs.tier == 'partial' && 120 || 60 }}
     steps:
       - uses: actions/checkout@v4
@@ -7216,7 +7224,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-bootlog') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx6-bootlog') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 75 || needs.plan.outputs.tier == 'partial' && 75 || 60 }}
     steps:
       - uses: actions/checkout@v4
@@ -7833,7 +7841,7 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_ROOT_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx6-disktools') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 140 || needs.plan.outputs.tier == 'partial' && 140 || 90 }}
     steps:
       - uses: actions/checkout@v4
