@@ -395,7 +395,7 @@ def refused_late(con, book):
     if re.search(EXIT % 1, con.seen, re.M) or replaced(con, 422):
         why.append('a hook with a unit ran before alpha refused')
     mark = len(con.seen)
-    con.type('touch /run/refuse; while [ ! -f /run/late.ran ]; do sleep 1; done; exit')
+    con.type(': > /run/refuse; while [ ! -f /run/late.ran ]; do sleep 1; done; exit')
     said = after(con, mark, EXIT % 1, 60)
     if not said:
         raise ValueError('init did not say that alpha refused: %r' % con.text(400))
@@ -404,7 +404,7 @@ def refused_late(con, book):
     if not prompt or (still and mark + still.start() < prompt.start()):
         why.append('the next login waited for the hook that does not end')
     enter(con)
-    con.command('touch /run/go', 423)
+    con.command(': > /run/go', 423)
     if not after(con, mark, rb'late: over', 30):
         why.append('the hook that waited never ended')
     if replaced(con, 424) != ['local', 'shipped']:

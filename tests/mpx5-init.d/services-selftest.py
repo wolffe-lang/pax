@@ -37,6 +37,7 @@ rows, services = load('rows'), load('services')
 services.R = rows
 services.QUIET = services.HOLD = services.AGAIN = 0
 ALPHA = 9
+BUILTIN = 'echo exit if then else fi for do done while read kill'.split()
 
 
 def stat(pid, name, ppid, pgid, sid, start):
@@ -122,6 +123,8 @@ class Machine:
         return m
 
     def type(self, line):
+        if self.at == 'shell':
+            self.known(line)
         if self.at == 'name':
             self.out(line + '\n' + ('Password: ' if line else 'pax login: '))
             self.at = 'password' if line else 'name'
@@ -129,7 +132,7 @@ class Machine:
             assert line == rows.PASSWORDS['root']
             self.out('\n$ ')
             self.at = 'shell'
-        elif line == 'touch /run/refuse; while [ ! -f /run/late.ran ]; do sleep 1; done; exit':
+        elif line == ': > /run/refuse; while [ ! -f /run/late.ran ]; do sleep 1; done; exit':
             self.replaced = ['local', 'shipped']
             self.out(line + "\ninit: /bin/alpha ended with status 1 at its start; the boot's hooks run\n")
             if self.shape in ('waits', 'trunk'):
@@ -163,7 +166,12 @@ class Machine:
         else:
             raise AssertionError('typed %r' % line)
 
+    def known(self, line):
+        for w in re.findall(r'(?:^|[;&|] *|do |then )([a-z][a-z-]*)(?= |$)', line):
+            assert w in BUILTIN or w in services.NEEDS, 'these boots have no %s' % w
+
     def command(self, line, n, timeout=120):
+        self.known(line)
         if line == 'cat /proc/cmdline':
             return self.cmdline_text + '\n'
         if line.startswith('for d in /proc/'):
@@ -174,7 +182,7 @@ class Machine:
             return 'hook\n'
         if line.startswith('if [ -f /var/log/replaced.calls ]'):
             return ''.join(r + '\n' for r in self.replaced)
-        if line == 'touch /run/go':
+        if line == ': > /run/go':
             self.out('late: over\n')
             return ''
         if line == 'cat /run/waits':
