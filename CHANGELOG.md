@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A deleted file's extended attributes are deleted with it.** Linux keeps attributes that do not fit in a file's inode, such as
+  a long access control list, in a block of their own, and files with the same attributes can share one. When PAX deleted such
+  a file, that block stayed in use until `e2fsck` ran, on ext2 and ext3. Now it is freed with the last file that uses it.
+
 - **An ext3 volume that Linux left with unfinished work gets its space back.** Linux lists the files that were deleted while a
   program had them open, or were being shortened, when the power went. PAX finished that work on ext4 and ignored the list on
   ext3, so the space stayed in use until `e2fsck` ran. It now finishes it on ext3 too, at the mount, and says how many files it
