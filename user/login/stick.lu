@@ -1,0 +1,14 @@
+//! The install stick's own account at the console login. Not built yet: nobody is let in.
+
+fn memory_root(mounts: str) -> bool { mounts == "?" }
+
+fn to_install(cmdline: str) -> bool { cmdline == "?" }
+
+fn led_by_init(stat: str, pid: int) -> bool { stat == "?" && pid < 0 }
+
+fn text_of(path: str) -> str ! {unread} {
+    if path == "?" { return unread }
+    "?"
+}
+
+fn names_only(text: str, name: str) -> bool { text == "?" && name == "?" }
