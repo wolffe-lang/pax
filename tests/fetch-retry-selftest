@@ -90,6 +90,8 @@
 #   U13 --url, a 410: a refusal as before, exit 4, not retried.
 #   R12 a git fetch's unlisted status (`HTTP 618 curl 22`): tried again
 #       (server), fetched, the commit the pin.
+# U14 disktools fetches the pinned package from a dated snapshot when the
+# archive returns 404 and Launchpad fails; a bad snapshot is still refused.
 # Exit 0 when every row held; each failing row is named.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -528,5 +530,40 @@ want="$(echo $sites | wc -w | tr -d ' ') $(echo $dsites | wc -w | tr -d ' ')"
 if [ "$hdr" = "$want" ]; then
     ok "R11: tools/fetch-retry's header counts ${want% *} source fetches and ${want#* } downloads, as this selftest lists them"
 else bad "R11: tools/fetch-retry's header says '$hdr', the lists hold '$want' (source fetches, downloads)"; fi
+# Exercise disktools itself with a synthetic pin and the real fetch helper.
+mkdir -p "$w/diskrepo/tools" "$w/diskrepo/user" "$w/diskbin"
+cp "$root/tools/disktools" "$root/tools/lib.sh" "$helper" "$w/diskrepo/tools/"
+printf 'DISKTOOLS_DEBS="fdisk"\nfdisk_FILE=fdisk.deb\nfdisk_POOL=main/u/util-linux\nfdisk_SHA256=%s\n' "$asha" > "$w/diskrepo/user/disktools.pin"
+cat > "$w/diskbin/curl" <<'EOF'
+#!/bin/sh
+out= url=
+while [ "$#" -gt 0 ]; do
+    case $1 in -o) out=$2; shift ;; http*) url=$1 ;; esac
+    shift
+done
+printf '%s\n' "$url" >> "$DISK_LOG"
+case $url in
+    https://snapshot.ubuntu.com/ubuntu/20261023T000000Z/pool/main/u/util-linux/fdisk.deb)
+        if [ "${DISK_BAD:-0}" = 1 ]; then printf bad > "$out"; else cp "$DISK_BODY" "$out"; fi ;;
+    http://archive.ubuntu.com/*) echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22 ;;
+    *) echo 'curl: (22) The requested URL returned error: 502' >&2; exit 22 ;;
+esac
+EOF
+chmod +x "$w/diskbin/curl"
+for corrupt in 0 1; do
+    rm -rf "$w/diskcache"; : > "$w/disk.log"; rc=0
+    PATH="$w/diskbin:$w/bin:$PATH" DISK_LOG="$w/disk.log" DISK_BODY="$w/archive.tar.gz" DISK_BAD=$corrupt \
+        FAKE_STATE="$w/state" PAX_CACHE="$w/diskcache" PAX_ENGINE=/usr/bin/true \
+        bash "$w/diskrepo/tools/disktools" --version > "$w/disk.out" 2> "$w/disk.err" || rc=$?
+    if [ "$corrupt" = 0 ]; then
+        if [ "$rc" = 0 ] && [ "$(wc -l < "$w/disk.log" | tr -d ' ')" = 1 ] && grep -q '^https://snapshot.ubuntu.com/ubuntu/20261023T000000Z/' "$w/disk.log"; then
+            ok 'U14: disktools fetches from the snapshot without the archive or Launchpad'
+        else bad "U14: snapshot fetch rc $rc, requests $(cat "$w/disk.log")"; fi
+    else
+        if [ "$rc" != 0 ] && grep -q 'refused: its sha256' "$w/disk.err"; then
+            ok 'U15: disktools refuses a snapshot with the wrong digest'
+        else bad "U15: corrupt snapshot rc $rc"; fi
+    fi
+done
 [ "$fail" = 0 ] && echo "PASS fetch-retry-selftest"
 exit $fail
