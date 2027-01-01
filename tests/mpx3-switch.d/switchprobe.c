@@ -26,7 +26,7 @@
 #include <unistd.h>
 
 enum { MARK = 0x1d, ROWS_DRAWN = 37 };
-static int one, two, klog;
+static int one, two = -1, klog; /* no second terminal until a session opens it */
 static pid_t second;
 static int leave[2];
 static int away; /* terminal 1 draws and asks for its cursor a moment after it reads an `a` */
