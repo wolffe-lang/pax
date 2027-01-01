@@ -8,6 +8,8 @@ use reader
 // are read-only. These outcomes describe every attached disk.
 const CONFIRM_BACK: int = 3
 
+const ALIKE: str = "another disk has the same model and serial number"
+
 fn confirm_cancel() -> int {
     print("PAX installer / Cancelled")
     print("No disks were written.")
@@ -20,8 +22,8 @@ fn confirm_refuse(reason: str) -> int {
     print("Refused before writing: {why[1..why.len - 1]}. No disks were written.")
     if reason == "contains a mounted filesystem" {
         print("Unmount the disk from another session or boot the install medium again, then review it.")
-    } else if reason == "another non-install disk is present" {
-        print("Disconnect the other non-install disk, then start the installer again.")
+    } else if reason == ALIKE {
+        print("Disconnect one of the two disks, then start the installer again.")
     } else if reason == "install medium" || reason == PROVENANCE_REFUSAL ||
         reason.starts_with("no usable install allow-list (") {
         print("Boot from one verified PAX install medium, then start the installer again.")
