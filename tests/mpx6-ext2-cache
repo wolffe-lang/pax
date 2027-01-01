@@ -49,6 +49,8 @@ esac
 # the walks over the disks' files look at no file in memory, and go on by number after a rest (walks.py: the same way,
 # seconds)
 python3 -I -B "$here/mpx6-ext2-cache.d/walks.py" "$lupin" || { echo "mpx6-ext2-cache: FAIL walks.py"; exit 1; }
+# the table of files in memory grows with memory and gives it back (table.py: the same way, about a minute)
+python3 -I -B "$here/mpx6-ext2-cache.d/table.py" "$lupin" || { echo "mpx6-ext2-cache: FAIL table.py"; exit 1; }
 # pax#957's wait record: its rows' judges on canned takes (waitrec.py: each row passed, each planted fault named,
 # "no record" without the record)
 python3 -I -B "$here/mpx6-ext2-cache.d/waitrec.py" --selftest || { echo "mpx6-ext2-cache: FAIL waitrec.py --selftest"; exit 1; }
