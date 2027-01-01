@@ -38,8 +38,8 @@ if [ "$accel" = auto ]; then
     if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
 fi
 need python3 gcc qemu-system-x86_64
-judge() { # BOOT pax|linux LOG
-    case $1 in links*) python3 -I tests/mpx5-monitor.d/links.py "$@" ;; *) python3 -I tests/mpx5-monitor.d/rows.py "$@" ;; esac
+judge() { # BOOT pax|linux LOG TIER
+    case $1 in links*) python3 -I tests/mpx5-monitor.d/links.py "$@" ;; *) python3 -I tests/mpx5-monitor.d/rows.py "$1" "$2" "$3" ;; esac
 }
 python3 -I tests/mpx5-monitor.d/rows-selftest.py || exit 1
 python3 -I tests/mpx5-monitor.d/links.py --selftest || exit 1
@@ -61,7 +61,7 @@ linux() { # NAME PROCESSORS WORD PROGRAM
         -kernel "$PAX_LINUX_KERNEL" -initrd "$work/linux.cpio" -append "console=ttyS0 quiet loglevel=3 panic=-1 $3" \
         -drive "$slow" -device virtio-blk-pci,drive=slow > "$work/linux-$1.log" 2>&1 < /dev/null
     say "linux $1: qemu exit $?"
-    judge "$1" linux "$work/linux-$1.log" || rc=1
+    judge "$1" linux "$work/linux-$1.log" native || rc=1
 }
 if [ -n "${PAX_LINUX_KERNEL:-}" ]; then
     case " $boots " in *' all '*) linux all 4 '' monitor ;; esac
@@ -106,7 +106,7 @@ for tier in $tiers; do
                 --qemu -drive --qemu "$slow" --qemu -device --qemu virtio-blk-pci,drive=slow "$dir/$boot.iso" > "$log.verdict" 2>&1 \
                 || { cat "$log.verdict"; say "FAIL HALT $tier $leg $boot"; rc=1; }
             say "$tier $leg $boot:"
-            judge "$boot" pax "$log" || rc=1
+            judge "$boot" pax "$log" "$tier" || rc=1
         done
     done
 done

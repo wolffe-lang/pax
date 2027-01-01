@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Judge tests/mpx5-monitor.d/links.c: /proc/PID/cwd, exe and root, on PAX and on Linux, by one table.
 
-    links.py links|links-cost pax|linux LOG
+    links.py links|links-cost pax|linux LOG [release]
     links.py --selftest
 
 A row holds the answers named beside it; both systems must give exactly these. `links-cost` runs under QEMU's
-instruction-counting clock: a readlink of the three may take at most 1.25 times one of /proc/self/fd/0, which PAX
-answered before, and Linux's counts are printed beside it. Exit 0 when no row was red.
+instruction-counting clock. A release kernel may take at most twice Linux's 15,000 instructions for a readlink of each
+(a 6.8 guest: cwd 15,031, exe 15,081, root 14,884). A native one, whose code is not optimized, is held to 1.25 times
+its own readlink of /proc/self/fd/0. Exit 0 when no row was red.
 """
 from pathlib import Path
 import re
@@ -39,9 +40,10 @@ ROWS = {
 # steps the rows stand on: a failure here is the probe's, said by name
 STEPS = ('copy', 'chdir', 'back', 'rename', 'rmdir', 'rename-exe', 'unlink-exe')
 MORE = 1.25
+LINUX = 15000
 
 
-def judge(kind, who, text):
+def judge(kind, who, text, release=False):
     """[(PASS, FAIL or CONTROL, row, detail)]"""
     lines = text.replace('\r', '').splitlines()
     out = [('PASS' if 'links end' in lines else 'FAIL', 'LINK-RAN', 'the probe ran to its end' if 'links end' in lines else 'no end')]
@@ -61,16 +63,17 @@ def judge(kind, who, text):
     old = counts.get('/proc/self/fd/0', (-1, 0))
     for k in ('cwd', 'exe', 'root'):
         n, c = counts.get('/proc/self/' + k, (-1, 0))
-        ok = n > 0 and old[0] > 0 and c <= MORE * old[1]
+        most = 2 * LINUX if release else int(MORE * old[1])
+        ok = n > 0 and old[0] > 0 and c <= most
         said = 'CONTROL' if who == 'linux' else 'PASS' if ok else 'FAIL'
-        out.append((said, 'LINK-COST-' + k, '%d instructions a readlink, %d of /proc/self/fd/0 (length %d)' % (c, old[1], n)))
+        out.append((said, 'LINK-COST-' + k, '%d instructions a readlink, at most %d, %d of /proc/self/fd/0 (length %d)' % (c, most, old[1], n)))
     return out
 
 
 def selftest():
     good = ['link %s: ok' % s for s in STEPS] + ['link %s: %s' % kv for r in ROWS.values() for kv in r.items()] + ['links end']
     text = '\n'.join(good)
-    red = lambda k, t, who='pax': [r for s, r, _ in judge(k, who, t) if s == 'FAIL']
+    red = lambda k, t, who='pax', release=False: [r for s, r, _ in judge(k, who, t, release) if s == 'FAIL']
     assert red('links', text) == [], red('links', text)
     for row, want in ROWS.items():
         for k, v in want.items():
@@ -83,6 +86,9 @@ def selftest():
     assert red('links-cost', cost.replace('9999', '10001')) == ['LINK-COST-cwd']
     assert red('links-cost', cost.replace('exe length 9', 'exe length -1')) == ['LINK-COST-exe']
     assert red('links-cost', cost.replace('9999', '10001'), 'linux') == []
+    slow = cost.replace('8000', '44000').replace('9999', '30001')
+    assert red('links-cost', slow) == [] and red('links-cost', slow, release=True) == ['LINK-COST-cwd', 'LINK-COST-exe', 'LINK-COST-root']
+    assert red('links-cost', cost.replace('fd/0 length 12 lowest 8000', 'fd/0 length 12 lowest 1'), release=True) == []
     print('PASS links-selftest: every answer red when it is another')
 
 
@@ -90,8 +96,8 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--selftest']:
         selftest()
         sys.exit(0)
-    kind, who, path = sys.argv[1:]
-    rows = judge(kind, who, Path(path).read_text(errors='replace'))
+    kind, who, path = sys.argv[1:4]
+    rows = judge(kind, who, Path(path).read_text(errors='replace'), sys.argv[4:] == ['release'])
     for said, row, detail in rows:
         print('%s %s %s: %s' % (said, row, who, detail))
     sys.exit(any(said == 'FAIL' for said, _, _ in rows))
