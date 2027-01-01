@@ -122,6 +122,21 @@ def hurt_why(f, tries, kept):
     return out
 
 
+def cut_why(f):
+    """What is wrong with the cut over a damaged entry: -EUCLEAN, the file as long as it was, and written once it is whole."""
+    return [] if (f.get("r"), f.get("size"), f.get("good")) == (-117, 1400 * BS, 0) else [f"{f} (want r -117, size {1400 * BS}, good 0)"]
+
+
+def facts_of(text):
+    """Each `WX name key=value ...` line of the serial, by its name."""
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"WX (\S+)((?: \w+=\S+)*)$", line)
+        if m:
+            out[m[1]] = {k: (None if v == "na" else int(v, 0)) for k, v in re.findall(r" (\w+)=(\S+)", m[2])}
+    return out
+
+
 class Rows:
     def __init__(self, args):
         self.a = args
@@ -192,10 +207,7 @@ class Rows:
         r = process(argv + [iso], capture_output=True, text=True)
         (self.out / "qemu-halt.txt").write_text(r.stdout + r.stderr)
         text = serial.read_text(errors="replace").replace("\r", "") if serial.exists() else ""
-        for line in text.splitlines():
-            m = re.match(r"WX (\S+)((?: \w+=\S+)*)$", line)
-            if m:
-                self.facts[m[1]] = {k: (None if v == "na" else int(v, 0)) for k, v in re.findall(r" (\w+)=(\S+)", m[2])}
+        self.facts = facts_of(text)
         done = "WX DONE" in text
         panic = re.search(r"PANIC .*", text)
         o, e = self.facts.get("ww-open", {}), self.facts.get("ww-end")
@@ -291,8 +303,7 @@ class Rows:
                  f"{self.facts.get('ww-walk', {}).get('looked')} in all, {self.facts.get('ww-walk', {}).get('most')} at the most"),
                 ("WW-hurt-told", hurt_why(self.facts.get("ww-hurt-told", {}), 29, False), "29 damaged tree entries, the cache told of each: every write refused, and made once the entry is whole"),
                 ("WW-hurt-kept", hurt_why(self.facts.get("ww-hurt-kept", {}), 23, True), "23 damaged entries in tree blocks checked before, the cache not told, each one the write uses: the same"),
-                ("WW-hurt-cut", [] if (lambda f: f.get("r") == 0xffffffffffffffff - 116 and f.get("size") == 1400 * BS and f.get("good") == 0)(self.facts.get("ww-hurt-cut", {}))
-                 else [str(self.facts.get("ww-hurt-cut"))], "a cut over a damaged entry of a leaf checked before: refused, nothing cut")):
+                ("WW-hurt-cut", cut_why(self.facts.get("ww-hurt-cut", {})), "a cut over a damaged entry of a leaf checked before: refused, nothing cut")):
             self.row(row, not why, what + ("" if not why else " -- wrong: " + "; ".join(why)))
         self.judge("WW-trunc", ["ta", "tb", "tc", "td", "tp"], "truncations across an extent, inside one, and to nothing "
                    "(a depth-1 tree's leaf freed); the neighbour written beside it as it was")
@@ -326,6 +337,9 @@ def selftest(out):
     say("walk", walk_why(dict(writes=10, looked=240)) == [] and len(walk_why(dict(writes=10, looked=241))) == 1 and len(walk_why({})) == 1, "the bound on entries looked at")
     say("hurt", hurt_why(hurt, 23, True) == [] and all(len(hurt_why(dict(hurt, **{k: x}), 23, True)) == 1 for k, x in
         (("refused", 22), ("again", 22), ("looked", 345), ("tries", 22), ("good", 5), ("leaf", 0))) and hurt_why(dict(hurt, looked=345), 23, False) == [], "each fault of a damaged tree's row seen")
+    cut = [cut_why(facts_of(f"WX ww-hurt-cut r={r} size={n} good={g}").get("ww-hurt-cut", {})) for r, n, g in
+           ((-117, 5734400, 0), (0, 5693440, 0), (-117, 5693440, 0), (-5, 5734400, 0), (-117, 5734400, -117))]
+    say("cut", cut[0] == [] and all(cut[1:]) and cut_why({}) != [], "the kernel's own line for a refused cut passes, a cut made or another error does not")
     say("mapped", mapped([(20, 24, False), (0, 4, True), (5, 9, False)]) == [(0, 9), (20, 24)], "ranges joined")
     try:
         img = out / "st.img"
