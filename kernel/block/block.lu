@@ -665,6 +665,10 @@ const B_NEW: u64 = 1073741824
 const B_STOP: u64 = 2147483648
 // New data the queue had refused once: queued again, in a request of its own.
 const B_TWICE: u64 = 36028797018963968
+/// kernel/ext2 has checked every entry of this buffer's extent tree block, and nothing but its extent writer has changed
+/// it since (`note_checked`). Lost with every change the cache is told of (`mark`, `jdirty`), when the buffer is read
+/// anew, begun as a new block, or taken for another one, and when its device is forgotten (at a mount and its end).
+const B_CHECKED: u64 = 72057594037927936
 const B_FT_SHIFT: u64 = 32
 const B_FT: u64 = 281470681743360
 /// pax#923: the turns a refused write is kept for its retries before it is given up.
@@ -6286,6 +6290,7 @@ pub fn stray(va: u64) -> (u64, u64, bool) {
                 put_hw(s, H_FLAGS, 0)
                 return (d, blk, false)
             }
+            put_hw(s, H_FLAGS, f & !B_CHECKED)
             return (d, blk, true)
         }
         s += 1
@@ -6328,7 +6333,7 @@ fn mark(d: u64, blk: u64, bsize: u64, c: u64, data: bool) -> u64 {
     }
     // pax#849: changed while its write is with the driver: it stays dirty when that completes
     // pax#849: and changed while a copy of it is in its disk's chain: that copy's write leaves it dirty
-    let kept = as_data(f & !(B_META | B_CLASS | (if data { 0 } else { B_NEW })), data) | (if f & B_IO != 0 { B_AGAIN } else { 0 }) | (if f & B_SN != 0 { B_CHG } else { 0 })
+    let kept = as_data(f & !(B_META | B_CLASS | B_CHECKED | (if data { 0 } else { B_NEW })), data) | (if f & B_IO != 0 { B_AGAIN } else { 0 }) | (if f & B_SN != 0 { B_CHG } else { 0 })
     put_hw(s, H_FLAGS, if c == 0 { kept | B_DIRTY } else { kept | B_DIRTY | B_META | ((c - 1) << B_CLASS_SHIFT) })
     if dw(d, D_FLAGS) & F_STOPPED != 0 && vital(hw(s, H_FLAGS)) {
         halt(s)
@@ -6735,7 +6740,7 @@ pub fn jdirty(d: u64, blk: u64, bsize: u64) -> u64 {
         drain(disk_of_slot(s))
     }
     dequeue(s)
-    let f = hw(s, H_FLAGS) & !B_DATA
+    let f = hw(s, H_FLAGS) & !(B_DATA | B_CHECKED)
     if f & B_DIRTY == 0 {
         put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) + 1)
     } else {
@@ -6743,6 +6748,22 @@ pub fn jdirty(d: u64, blk: u64, bsize: u64) -> u64 {
     }
     put_hw(s, H_FLAGS, f | B_DIRTY | B_JRUN | B_JMETA | (if f & B_SN != 0 { B_CHG } else { 0 }))
     if f & B_JRUN == 0 { 1 } else { 0 }
+}
+
+/// Whether block `blk` of disk `d` is in the cache as `note_checked` left it (B_CHECKED).
+pub fn checked(d: u64, blk: u64, bsize: u64) -> bool {
+    let s = find(key(d, bsize, blk))
+    s != NB && hw(s, H_FLAGS) & (B_VALID | B_CHECKED) == (B_VALID | B_CHECKED)
+}
+
+/// Block `blk` of disk `d`, in the cache, is a tree block each entry of which its volume has just checked (`on`), or
+/// whose next use must check it whole again.
+pub fn note_checked(d: u64, blk: u64, bsize: u64, on: bool) {
+    let s = find(key(d, bsize, blk))
+    if s != NB {
+        let f = hw(s, H_FLAGS)
+        put_hw(s, H_FLAGS, if on && f & B_VALID != 0 { f | B_CHECKED } else { f & !B_CHECKED })
+    }
 }
 
 /// Block `blk` of disk `d`, freed in the running transaction, leaves it:
@@ -6761,7 +6782,7 @@ pub fn jforget(d: u64, blk: u64, bsize: u64) -> bool {
     if f & B_DIRTY != 0 {
         put_st(S_COUNT + K_DIRTY, st(S_COUNT + K_DIRTY) - 1)
     }
-    put_hw(s, H_FLAGS, f & !(B_DIRTY | B_JRUN | B_JMETA | B_FAILED | B_FT | B_SPLIT | B_TRIED)) // pax#923: nor its refusal's marks
+    put_hw(s, H_FLAGS, f & !(B_DIRTY | B_JRUN | B_JMETA | B_FAILED | B_FT | B_SPLIT | B_TRIED | B_CHECKED)) // pax#923: nor its refusal's marks
     true
 }
 
@@ -6983,6 +7004,8 @@ pub fn forget(d: u64) {
             io_evict(s, EV_FORGET) // px261
             unhash(s)
             put_hw(s, H_FLAGS, 0)
+        } else if key_dev(hw(s, H_KEY)) == d + 1 {
+            put_hw(s, H_FLAGS, hw(s, H_FLAGS) & !B_CHECKED)
         }
         s += 1
     }
