@@ -7,6 +7,12 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **`/tmp` and every other directory in memory hold as many files as memory allows.** There could be 16,384 files and
+  directories in all, those of the system image among them. Now only the share of memory that files in memory may use bounds
+  them, half of what is free at the start: an empty file costs about 158 bytes and its name. When files are removed, the memory
+  for their records comes back too. `df -i` shows how many more there could be. A single directory with very many names is
+  still slow, because a name is found by reading the directory from its start.
+
 - **Files in memory no longer slow down work on mounted disks.** Writing disks back, giving up records of disk files,
   unmounting and remounting each went through every file the kernel knows, those in `/tmp` included, holding the kernel's lock.
   They now go through the files of disks alone.
