@@ -1,12 +1,75 @@
-//! Whether this is an install stick. Not built yet: nothing is.
+//! Whether this is an install stick that was started to install, and not an installed system, an upgrade or a copy of a
+//! stick on a disk. What cannot be read counts as not so.
 
-fn memory_root(mounts: str) -> bool { mounts == "?" }
+/// The file that names the stick's account. The installer never copies what is under /usr/share/pax-install. login and the
+/// boot's services ask the same file.
+const STICK_FILE: str = "/usr/share/pax-install/stick/user"
 
-fn to_install(cmdline: str) -> bool { cmdline == "?" }
+// The next three functions are user/login/stick.lu's, letter for letter: login lets the stick's account in by the same
+// tests. tests/mpx6-install holds the two to each other.
+/// Whether `/` is in memory, by /proc/self/mounts, and no installed system is mounted where an upgrade mounts it. Its
+/// files would belong to the stick's account there, by the number.
+fn memory_root(mounts: str) -> bool {
+    var found = false
+    for line in mounts.lines() {
+        let f = line.split(" ")
+        if f.len < 4 { return false }
+        if f[1] == "/" {
+            if f[0] != "rootfs" || f[2] != "rootfs" { return false }
+            found = true
+        }
+        if f[1] == "/mnt/target" || f[1].starts_with("/mnt/target/") { return false }
+    }
+    found
+}
 
-fn device_text(n: int) -> str { "{n}" }
+/// Whether the kernel was started for something else than an upgrade. No words at all say nothing.
+fn to_install(cmdline: str) -> bool {
+    let words = cmdline.words()
+    for w in words { if w.starts_with("pax.upgrade") { return false } }
+    words.len > 0
+}
 
+/// Root's, and nobody else may write it.
+fn only_roots(path: str, kind: int) -> bool {
+    let st = fs_lstat(path) else |_| { return false }
+    st[0] == kind && st[6] == 0 && st[4] & 0o022 == 0
+}
+
+/// A device number as /sys/block has it.
+fn device_text(n: int) -> str {
+    let major = n >> 8 & 4095 | n >> 32 & 4294963200
+    let minor = n & 255 | n >> 12 & 4294967040
+    "{major}:{minor}"
+}
+
+/// Whether `root`, the device number of `/`, is that of a disk or of a partition under `base` (/sys/block).
 fn on_a_disk(root: str, base: str) -> bool ! {unread} {
-    if root == base { return unread }
-    root == "0:1"
+    let disks = fs_read_dir(base) else |_| { return unread }
+    for disk in disks {
+        let own = fs_read_text("{base}/{disk}/dev") else |_| { return unread }
+        if own.trim() == root { return true }
+        let parts = fs_read_dir("{base}/{disk}") else |_| { return unread }
+        for part in parts {
+            if !fs_exists("{base}/{disk}/{part}/partition") { continue }
+            let number = fs_read_text("{base}/{disk}/{part}/dev") else |_| { return unread }
+            if number.trim() == root { return true }
+        }
+    }
+    false
+}
+
+fn install_stick() -> bool {
+    if !memory_root(fs_read_text("/proc/self/mounts") else |_| "") { return false }
+    if !to_install(fs_read_text("/proc/cmdline") else |_| "") { return false }
+    let root = fs_lstat("/") else |_| { return false }
+    let disk = on_a_disk(device_text(root[9]), "/sys/block") else |_| { return false }
+    if disk { return false }
+    for dir in ["/usr", "/usr/share", "/usr/share/pax-install", "/usr/share/pax-install/stick"] {
+        if !only_roots(dir, 1) { return false }
+    }
+    if !only_roots(STICK_FILE, 0) { return false }
+    // The installer keeps the tree it copies from in /tmp. Anybody may write there, so nobody may take away another's.
+    let tmp = fs_lstat("/tmp") else |_| { return false }
+    tmp[0] == 1 && tmp[6] == 0 && tmp[4] & 0o7777 == 0o1777
 }

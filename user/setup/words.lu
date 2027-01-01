@@ -1,10 +1,109 @@
-//! What pax-setup takes. Not built yet: nothing.
+//! What pax-setup takes: three forms, each word at its place, and nothing else. A caller can name neither a file nor a
+//! program with them.
 
-struct Words { form: str }
-
-fn words_of(args: List[str]) -> Words ! {wrong} {
-    if args.len < 0 { return Words { form: "" } }
-    return wrong
+struct Words {
+    /// `--choices`, `--review` or `--install`.
+    form: str,
+    disk: str,
+    user: str,
+    games: str,
+    id: str,
+    report: str,
 }
 
-fn engine_words(w: Words, seed: str, progress: str) -> List[str] { [w.form, seed, progress] }
+fn within(text: str, most: int, allowed: str) -> bool {
+    if text.len == 0 || text.len > most { return false }
+    for i in 0..text.len {
+        let c = text.get(i..i + 1) else |_| { return false }
+        if !allowed.contains(c) { return false }
+    }
+    true
+}
+
+const DIGITS: str = "0123456789"
+
+const LOWER: str = "abcdefghijklmnopqrstuvwxyz"
+
+const UPPER: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+/// A disk as the kernel names it; no `/`, so no `/dev/` in front, and no `-` at the start, where words have it.
+fn disk_word(text: str) -> bool {
+    within(text, 128, LOWER + UPPER + DIGITS + "_-.") &&
+        text != "." &&
+        text != ".." &&
+        !text.starts_with("-")
+}
+
+/// An account's name by the installer's own rule.
+fn user_word(text: str) -> bool {
+    within(text, 32, LOWER + DIGITS + "_-") &&
+        !(DIGITS + "-").contains(text[0..1]) &&
+        text != "root"
+}
+
+fn id_word(text: str) -> bool { text.len == 64 && within(text, 64, DIGITS + "abcdef") }
+
+/// `install-DIGITS-DIGITS`: the name of this install's two files in the directory that pax-setup keeps.
+fn report_word(text: str) -> bool {
+    let parts = text.split("-")
+    parts.len == 3 &&
+        parts[0] == "install" &&
+        within(parts[1], 20, DIGITS) &&
+        within(parts[2], 20, DIGITS)
+}
+
+fn words_of(args: List[str]) -> Words ! {wrong} {
+    if args.len == 0 { return wrong }
+    let form = args[0]
+    if form == "--choices" {
+        if args.len != 1 { return wrong }
+        return Words { form: form, disk: "", user: "", games: "", id: "", report: "" }
+    }
+    if form != "--review" && form != "--install" { return wrong }
+    if args.len != (if form == "--review" then 7 else 13) { return wrong }
+    if args[1] != "--target" || args[3] != "--user" || args[5] != "--games" { return wrong }
+    if !disk_word(args[2]) || !user_word(args[4]) || args[6] != "yes" && args[6] != "no" {
+        return wrong
+    }
+    if form == "--review" {
+        return Words {
+            form: form,
+            disk: args[2],
+            user: args[4],
+            games: args[6],
+            id: "",
+            report: "",
+        }
+    }
+    if args[7] != "--reviewed" || args[9] != "--person-agreed" || args[11] != "--report" {
+        return wrong
+    }
+    if !id_word(args[8]) || args[10] != args[8] || !report_word(args[12]) { return wrong }
+    Words {
+        form: form,
+        disk: args[2],
+        user: args[4],
+        games: args[6],
+        id: args[8],
+        report: args[12],
+    }
+}
+
+/// The installer's words for it. Everything else the installer knows stays at its own default.
+fn engine_words(w: Words, seed: str, progress: str) -> List[str] {
+    var out = ["/bin/pax-install", w.form]
+    if w.form == "--choices" { return out }
+    for word in ["--target", w.disk, "--user", w.user, "--games", w.games] { (mut out).push(word) }
+    if w.form == "--review" { return out }
+    for word in [
+        "--reviewed",
+        w.id,
+        "--person-agreed",
+        w.id,
+        "--seed",
+        seed,
+        "--progress",
+        progress,
+    ] { (mut out).push(word) }
+    out
+}

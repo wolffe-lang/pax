@@ -155,3 +155,31 @@ One JSON object on each line, in the form of the list above:
 
 A file whose last line is not `complete` or `failed` belongs to an install that
 runs, or that was cut. The last line may be half written.
+
+## From an install stick's own account
+
+The desktop of an install stick is meant to run as an ordinary account, and the
+disks are root's. `pax-setup` stands between the two: one rule of `sudo`'s, which
+only the stick has, lets that account run this program and nothing else. No image
+has it yet.
+
+```
+pax-setup --choices
+pax-setup --review  --target DISK --user NAME --games yes|no
+pax-setup --install --target DISK --user NAME --games yes|no --reviewed ID --person-agreed ID --report REPORT
+```
+
+Every word stands at its place, and there is no other: none names a file, a
+program or a file system. `REPORT` is `install-DIGITS-DIGITS`. The program then
+becomes `/bin/pax-install`, which checks everything again that it checks for root.
+
+- It runs only on a stick that was started to install: `/` is in memory, the
+  kernel was not started with `pax.upgrade`, nothing is mounted at `/mnt/target`,
+  and `/usr/share/pax-install/stick/user` is there and root's alone.
+- An install has to lead a session of its own without a terminal, so that it
+  goes on when the window or the login session ends. What the installer says is
+  in `/run/pax-setup/REPORT.out`, its progress in `/run/pax-setup/REPORT.progress`.
+  Everybody may read both.
+- One install at a time. After one that was killed, the next waits until every
+  program that it had started has ended too.
+- It ends with 2 for wrong words, and with 1, in one line, for every other refusal.
