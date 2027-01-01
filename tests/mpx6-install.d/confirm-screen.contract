@@ -10,9 +10,17 @@ no-table disk. The named refusal says that blank disks are not supported
 yet. The second fixture puts data in the middle of the disk; neither
 fixture enters layout or changes any attached image.
 
-I-confirm-SECOND: select the allow-listed GPT disk with an off-list
-non-install disk also attached. The named refusal says that another
-non-install disk is present. No layout and all three images unchanged.
+I-confirm-ALIKE: two disks with the same model and serial number, one of
+them on the allow-list and so both, and a third disk. Neither of the two can
+be selected, though what is on them differs: the list and the typed line know
+a disk by those two alone. No layout and all four images unchanged.
+
+I-confirm-PICK-TWO, I-confirm-PICK-FIVE and I-confirm-PICK-APART: any disk
+that may be used can be picked, however many others there are: the first of
+two, the last of five, and the third beside two that look alike. The layout
+page names the picked disk. Quit there: all images unchanged. This flow
+writes no disk yet; what is written after a pick is held by review-guest.py's
+I-many rows.
 
 Before implementation, run each case on serial without sending any keys.
 Require legacy usage, no new disk or layout panel, a verified guest halt,
@@ -21,9 +29,13 @@ all attached images unchanged, and exactly the selected row red:
   FAIL I-confirm-KEYS: first confirmed-install disk panel not reached
   FAIL I-confirm-NO-TABLE: first confirmed-install disk panel not reached
   FAIL I-confirm-NO-TABLE-DIRTY: first confirmed-install disk panel not reached
-  FAIL I-confirm-SECOND: first confirmed-install disk panel not reached
+  FAIL I-confirm-ALIKE: first confirmed-install disk panel not reached
 
 Plant the relevant eligibility mistake or bare-Enter selection on its own
 branch. Require the wrong input actually reaches layout, quit from layout,
 verify unchanged whole images and a real halt, and require only the selected
 row's predicted failure, never a setup failure.
+
+A picking row is shown red with --mode refused: it types as far as the pick
+and demands that the installer itself refused there and halted. Its plant
+brings back a refusal because of other disks.

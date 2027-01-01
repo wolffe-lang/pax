@@ -27,6 +27,12 @@ I-person-unsaid   without that word the same install is refused, as is one with
 I-person-listed   a list that names another disk still binds.
 I-person-damaged  so does a list with a line that cannot be read.
 I-person-serial   a disk that reports no serial number, and two such disks.
+I-many-five       with five disks beside the stick each can be picked; the last is
+                  installed on, and the other four keep every byte.
+I-many-moved      the same five in another order after the review: nothing is
+                  written, and the reviewed disk's new name is said.
+I-many-alike      beside two disks that look alike a third is installed on, and
+                  neither of the two is written.
 I-review-refused  a disk that cannot be used, and a choice no plan can be made
                   from, are each also said to the person in one line.
 """
@@ -545,6 +551,74 @@ def person_serial():
     return 'one is installed after the person agreed; of two that look alike neither is written'
 
 
+def five(there):
+    """Five disks that differ, in the order they are attached; PAX takes four virtio disks, so the last is an NVMe one."""
+    images = []
+    for n in range(5):
+        path = work / f'{there}-{n}.img'
+        shutil.copyfile(pristine, path)
+        with path.open('r+b') as f:
+            f.seek(200 * MIB)
+            f.write(f'disk {n}\n'.encode())
+        images.append(path)
+    return images
+
+
+def many_five():
+    names_ = ['vda', 'vdb', 'vdc', 'vdd', 'nvme0n1']
+    images = five('five')
+    drives = [(image, f'MANY-{n}') for n, image in enumerate(images[:4])]
+    nvme = ('--nvme', f'{images[4]};serial=MANY-4')
+    there, (stick2, *_rest) = stick_for('five-review', CHOICES + ''.join(REVIEW.format(disk=d) for d in names_), SHIPPED)
+    before = [D['sha'](p) for p in images]
+    text = boot(there, stick2, drives, nvme)
+    assert [D['sha'](p) for p in images] == before, 'a review wrote to a disk'
+    can = {r['disk']: r['can'] for r in records(text) if r['record'] == 'disk' and 'can' in r}
+    assert can == {**dict.fromkeys(names_, True), 'sda': False}, can
+    ids = [r['id'] for r in records(text) if r['record'] == 'review']
+    assert len(set(ids)) == 5, f'{len(set(ids))} reviews: {said(text)}'
+    reviewed['five'] = ids
+    there, (stick2, *_rest) = stick_for('five-install', AGREED.format(disk=names_[4], id=ids[4]), SHIPPED)
+    text = boot(there, stick2, drives, nvme)
+    after = [D['sha'](p) for p in images]
+    assert after[:4] == before[:4], f'another disk was written: {[n for n, a, b in zip(names_, before, after) if a != b]}'
+    assert any(line.startswith(DONE) for line in text.split('\n')), f'the install did not finish: {said(text)}'
+    assert after[4] != before[4], 'the picked disk was not written'
+    return 'each of five can be picked; the fifth is installed on, the other four are the same byte for byte'
+
+
+def many_moved():
+    assert 'five' in reviewed, 'the five disks were not reviewed'
+    images = five('five-moved')
+    # The third disk has the first one's name now, and the first one the second's.
+    order = [2, 0, 1, 3]
+    drives = [(images[n], f'MANY-{n}') for n in order]
+    there, (stick2, *_rest) = stick_for('five-moved', AGREED.format(disk='vda', id=reviewed['five'][0]), SHIPPED)
+    before = [D['sha'](p) for p in images]
+    text = boot(there, stick2, drives, ('--nvme', f'{images[4]};serial=MANY-4'))
+    assert [D['sha'](p) for p in images] == before, 'a disk was written'
+    assert any('is now /dev/vdb' in line for line in said(text)), said(text)
+    return said(text)[0]
+
+
+def many_alike():
+    first, second, third = (work / f'alike-{n}.img' for n in 'abc')
+    for path in (first, second, third):
+        shutil.copyfile(pristine, path)
+    drives = [(first, 'MANY-SAME'), (second, 'MANY-SAME'), (third, 'MANY-OTHER')]
+    there, (stick2, *_rest) = stick_for('alike-review', REVIEW.format(disk='vda') + REVIEW.format(disk='vdc'), SHIPPED)
+    ids = [r['id'] for r in records(boot(there, stick2, drives)) if r['record'] == 'review']
+    assert len(ids) == 2, ids
+    there, (stick2, *_rest) = stick_for('alike-install', ''.join(
+        AGREED.format(disk=d, id=i) for d, i in (('vda', ids[0]), ('vdb', ids[0]), ('vdc', ids[1]))), SHIPPED)
+    before = D['sha'](first), D['sha'](second)
+    text = boot(there, stick2, drives)
+    assert (D['sha'](first), D['sha'](second)) == before, 'one of the two was written'
+    assert sum('cannot be told apart' in line for line in said(text)) == 2, said(text)
+    assert any(line.startswith(DONE) for line in text.split('\n')), f'the third was not installed on: {said(text)}'
+    return 'neither of two that look alike is written; the third is installed on'
+
+
 row('I-review-choices', choices)
 row('I-review-list', listed)
 row('I-review-starts', starts)
@@ -563,6 +637,9 @@ row('I-person-unsaid', person_unsaid)
 row('I-person-listed', person_listed)
 row('I-person-damaged', person_damaged)
 row('I-person-serial', person_serial)
+row('I-many-five', many_five)
+row('I-many-moved', many_moved)
+row('I-many-alike', many_alike)
 row('I-review-refused-disk', refused_disk)
 row('I-review-refused-plan', refused_plan)
 sys.exit(1 if failures else 0)
