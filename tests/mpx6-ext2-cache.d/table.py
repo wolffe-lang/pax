@@ -10,7 +10,8 @@ memory, one address space, and a count of every frame taken and given.
                   stops a program long before 16,384 files, so a source that bounds their number by MAX_INODES is run with
                   that constant at 512; the true numbers are for a guest
   TABLE-COUNT     6,000 files cost at most 165 bytes each, all of it counted in what the tree holds
-  TABLE-BACK      1,000 files made and removed: at most one page of records is still held, and after a second round no more
+  TABLE-BACK      1,000 files made and removed: at most one page of records is still held, and after a second round no more; the
+                  second round's numbers go no higher than the first's
   TABLE-READERS   a page goes back only after the readers without the kernel lock are gone
   TABLE-EDGE      a file made and removed 100 times where a page is just full: at most one page is taken for it
   TABLE-HOLE      40 files in the middle removed and 40 made: the numbers go no higher, and no other record changes
@@ -181,6 +182,7 @@ CASES = (
     inode_free(one)
     let before = word(HELD_NOW)
     var after: u64 = 0
+    var top: u64 = 0
     var turn: u64 = 0
     while turn < 2 {
         var made: List[u64] = []
@@ -201,6 +203,8 @@ CASES = (
         }
         if word(HELD_NOW) > before + 1 { return 1 }
         if turn == 1 && word(HELD_NOW) != after { return 2 }
+        if turn == 1 && word(S_NEXT) != top { return 4 }
+        top = word(S_NEXT)
         after = word(HELD_NOW)
         turn += 1
     }
