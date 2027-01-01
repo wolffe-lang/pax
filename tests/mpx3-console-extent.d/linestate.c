@@ -208,8 +208,6 @@ static void frames(void) {
 }
 
 static void refuse(void) {
-    static struct { void *at; size_t n; } took[4096];
-    int n = 0;
     const size_t back = 128 * 4096; /* set aside first: how the rest divides depends on the machine */
     void *spare = mmap(0, back, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     NEED(spare != MAP_FAILED, "no spare piece");
@@ -218,13 +216,7 @@ static void refuse(void) {
     raw(two);
     NEED(say(two, "\033[7;8H\033[6n"), "query");
     for (size_t want = 8192; want; want /= 8) /* promised, not touched: the kernel counts both */
-        for (;;) {
-            NEED(n < 4096, "too many pieces");
-            void *p = mmap(0, want * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-            if (p == MAP_FAILED) break;
-            took[n].at = p;
-            took[n++].n = want * 4096;
-        }
+        while (mmap(0, want * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) != MAP_FAILED) {}
     int three = open("/dev/tty3", FREE_FLAGS), error = errno;
     NEED(three < 0 && error == ENOMEM, "tty3 gave %d, errno %d", three, error);
     NEED(holds(two, "\033[7;8R"), "tty2's answer is gone");
