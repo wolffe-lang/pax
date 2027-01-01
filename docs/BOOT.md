@@ -1178,8 +1178,12 @@ runs is left out whole, never copied and never in the target's manifest
 kernel's DHCP lease), `/etc/resolv.conf` (written from that lease),
 `/var/log/sudo.log`, and, because root's home is `/`, root's `/Trash` (what
 `trash` put aside) and every top-level name that starts with a dot (the
-shell's history, lope's store). The installed
-system writes its own; the rest of `/var/lib` is copied. A later installation from that target
+shell's history, lope's store), and what is in `/run`, whose directory is
+kept. The installed
+system writes its own; the rest of `/var/lib` is copied. Left out as well is
+`/etc/sudoers.d/pax-setup` (`stick_only` there), a rule that only an install
+stick has; an upgrade removes it where an installed system's manifest lists it.
+A later installation from that target
 needs a supplied payload again. `--source DIR`, `--payload DIR` and
 `--tool-dir DIR` support rescue layouts; a nonstandard payload directory
 must be outside the source tree. Existing `~/Games` at the chosen home is

@@ -39,6 +39,12 @@ def listed(path):
     return path != '/' and not any(path == t or path.startswith(t + '/') for t in SKIP)
 
 
+def walked(path):
+    """Whether the installer's walk of a stick takes the path (snapshot.lu's stick_only, and /run in its runtime_state).
+    Not part of `listed`: an upgrade may still remove the rule where an installed system has it."""
+    return path != '/etc/sudoers.d/pax-setup' and not path.startswith('/run/')
+
+
 def read_cpio(blob):
     rows = {}
     offset = 0
@@ -86,7 +92,7 @@ def manifest(archive, kernel, source):
     files = rows['/etc/pax-files.sha256'][3] if '/etc/pax-files.sha256' in rows else b''
     out = ['pax-install manifest v1', f'commit {commit}', f'kernel {sha(kernel)}', f'release {sha(release)}',
            f'files {sha(files) if files else "-"}', f'source {source}']
-    paths = sorted((p for p in rows if listed(p)), key=lambda p: p.encode().split(b'/'))
+    paths = sorted((p for p in rows if listed(p) and walked(p)), key=lambda p: p.encode().split(b'/'))
     # pax#707: every generated path has its row, as manifest.lu's image_manifest writes it, whether or not the
     # archive carries the file (an image's own archive has no /etc/fstab).
     paths += [g for g in GENERATED if g not in rows]
