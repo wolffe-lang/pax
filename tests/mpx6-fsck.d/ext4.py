@@ -14,6 +14,16 @@ damage row first asks e2fsck -fn whether the copy is damaged at all.
   F-ext4-damage-*    e2fsck -fn exit 4, fsck.ext2 -fn exit 4 with a finding that names
                      the inode and its extent tree; both leave the copy unchanged; no hang
   F-ext4-repair-*    damage no tree holds, fsck.ext2 -fy's bytes against e2fsck -fy's
+  F-ext4-repair-leaked-*  files that lost their last name and kept their blocks (links 0, no deletion time, on no list),
+                     with a tree of depth 0, 1 and 2: every block and inode free again, bytes as e2fsck's but for the
+                     deletion times (e2fsck writes the clock's, this checker the test's)
+  F-ext4-report-leaked  fsck.ext2 -fn says how many such files there are and how much they hold, and nothing of /lost+found
+  F-ext4-repair-dtime-in-use  a file with a name and a deletion time is a file: the time goes, bytes as e2fsck's
+  F-ext4-list-*      a volume whose orphan list is not empty (s_last_orphan, super.rst): a deleted file on it, two, a head
+                     no inode can have, a directory with a name, a list that turns back, one that breaks off before a living file: the list is
+                     empty after, e2fsck -fn finds nothing, the free counts are those e2fsck -fy leaves, and no living
+                     file has changed. A file that waits to be cut to its size: refused, nothing written, the mount that
+                     finishes it named
   F-ext4-refused-*   a repair that would change an extent tree: refused by name, nothing written
 """
 import hashlib
@@ -306,7 +316,7 @@ damage("flag-without-feature", lambda im: (im.put(im.ino(FINO) + 32, im.u(im.ino
 
 
 # --- repairs of damage no tree holds: fsck.ext2 -fy's bytes against e2fsck -fy's
-def repair(name, fn):
+def repair(name, fn, times=()):
     oracle_img, wolf_img = WORK / f"repair-{name}.oracle.img", WORK / f"repair-{name}.wolf.img"
     shutil.copyfile(base, oracle_img)
     im = Image(oracle_img)
@@ -317,8 +327,10 @@ def repair(name, fn):
     wp = checker(wolf_img, "-fy")
     vp = run(["e2fsck", "-fn", wolf_img])
     (WORK / f"repair-{name}.log").write_bytes(wp.stdout)
+    (WORK / f"repair-{name}.e2fsck.log").write_bytes(ep.stdout)
     eb, wb = oracle_img.read_bytes(), wolf_img.read_bytes()
-    diffs = [i for i in range(len(eb)) if eb[i] != wb[i] and not (1072 <= i < 1078 or 1088 <= i < 1092)]
+    spared = {im.ino(n) + 20 + k for n in times for k in range(4)}
+    diffs = [i for i in range(len(eb)) if eb[i] != wb[i] and not (1072 <= i < 1078 or 1088 <= i < 1092) and i not in spared]
     ok = ep.returncode == wp.returncode and vp.returncode == 0 and not diffs and "unsupported" not in wp.stdout.decode(errors="replace")
     row(f"repair-{name}", ok, f"e2fsck -fy exit {ep.returncode}, fsck.ext2 -fy exit {wp.returncode}, then e2fsck -fn {vp.returncode}; {len(diffs)} bytes differ outside the time fields")
 
@@ -346,6 +358,93 @@ def drop_entry(im, name):
         o += rec or 4096
     raise ValueError("no entry " + name + " in the root's first block")
 
+
+def leak(im, *names):
+    for n in names:
+        drop_entry(im, n)
+        im.put(im.ino(INO[n]) + 26, 0, 2)
+
+
+def listed(im, *inos):
+    """s_last_orphan and each inode's i_dtime, which names the next (inodes.rst)."""
+    im.put(im.sb + 232, inos[0])
+    for i, ino in enumerate(inos):
+        im.put(im.ino(ino) + 20, inos[i + 1] if i + 1 < len(inos) else 0)
+
+
+for n in ("a", "six", "many"):
+    repair(f"leaked-{n}", lambda im, n=n: leak(im, n), (INO[n],))
+repair("leaked-three", lambda im: leak(im, "a", "six", "many"), (A, SIX, MANY))
+repair("dtime-in-use", lambda im: im.put(im.ino(SIX) + 20, 14))
+
+told = WORK / "report-leaked.img"
+shutil.copyfile(base, told)
+im = Image(told)
+leak(im, "six", "many")
+kib = sum(im.u(im.ino(n) + 28) for n in (SIX, MANY)) // 2
+im.save(told)
+before = digest(told)
+c = checker(told, "-fn")
+out = c.stdout.decode(errors="replace")
+(WORK / "report-leaked.log").write_text(out)
+said = f"2 deleted files still hold {kib} KiB"
+row("report-leaked", c.returncode == 4 and said in out and "lost+found" not in out and digest(told) == before,
+    f"fsck.ext2 -fn exit {c.returncode}, {'says' if said in out else 'does not say'} '{said}'{', and names /lost+found' if 'lost+found' in out else ''}")
+
+
+def counts(path):
+    text = run(["dumpe2fs", "-h", path]).stdout.decode(errors="replace")
+    return tuple(int(re.search(rf"^Free {w}:\s+(\d+)", text, re.M)[1]) for w in ("blocks", "inodes"))
+
+
+def content(path, name):
+    return hashlib.sha256(run(["debugfs", "-R", f"cat {name}", path]).stdout).hexdigest()
+
+
+def list_row(name, fn, living, words):
+    """`living`: the files that must read as before; `words`: what the checker must say."""
+    oracle_img, wolf_img = WORK / f"list-{name}.oracle.img", WORK / f"list-{name}.wolf.img"
+    im = Image(base)
+    fn(im)
+    im.save(oracle_img)
+    shutil.copyfile(oracle_img, wolf_img)
+    ep, before = run(["e2fsck", "-fy", oracle_img]), digest(wolf_img)
+    np = checker(wolf_img, "-fn")
+    untouched = digest(wolf_img) == before
+    wp = checker(wolf_img, "-fy")
+    vp = run(["e2fsck", "-fn", wolf_img])
+    out = wp.stdout.decode(errors="replace")
+    (WORK / f"list-{name}.log").write_text(np.stdout.decode(errors="replace") + "----\n" + out)
+    (WORK / f"list-{name}.e2fsck.log").write_bytes(ep.stdout)
+    head = Image(wolf_img).u(1024 + 232)
+    changed = [n for n in living if content(wolf_img, n) != content(base, n)]
+    ok = untouched and np.returncode == 4 and wp.returncode == 1 and vp.returncode == 0 and head == 0 and counts(wolf_img) == counts(oracle_img) \
+        and not changed and all(w in out for w in words)
+    row(f"list-{name}", ok, f"e2fsck -fy exit {ep.returncode}; fsck.ext2 -fn exit {np.returncode}{'' if untouched else ' AND IT WROTE'}, -fy exit {wp.returncode}, "
+        f"then e2fsck -fn {vp.returncode}; the list's head {head}; free {counts(wolf_img)}, e2fsck's {counts(oracle_img)}" + (f"; changed: {changed}" if changed else ""))
+
+
+REST = ("a", "pre", "d/b")
+list_row("deleted", lambda im: (leak(im, "six"), listed(im, SIX)), REST + ("many",), (f"Orphaned inode {SIX}",))
+list_row("two", lambda im: (leak(im, "six", "many"), listed(im, SIX, MANY)), REST, (f"Orphaned inode {SIX}", f"Orphaned inode {MANY}"))
+list_row("bad-head", lambda im: im.put(im.sb + 232, 0xFFFFFFF0), REST + ("six", "many"), ("Orphan list names inode 4294967280",))
+list_row("directory", lambda im: im.put(im.sb + 232, INO["d"]), REST + ("six", "many"), (f"Orphan list names inode {INO['d']}, which has a name",))
+list_row("turns-back", lambda im: (leak(im, "six", "many"), listed(im, SIX, MANY), im.put(im.ino(MANY) + 20, SIX)), REST, ("Orphan list turns back",))
+# six is deleted and names an inode that cannot be; many, further down the list once, has a name and still its word
+list_row("breaks-off", lambda im: (leak(im, "six"), listed(im, SIX), im.put(im.ino(SIX) + 20, 0xFFFFFFF0), im.put(im.ino(MANY) + 20, A)),
+         REST + ("many",), (f"Orphaned inode {SIX}", f"Inode {MANY} is in use"))
+
+waits = WORK / "list-waits.img"
+im = Image(base)
+im.put(im.ino(SIX) + 4, 4096)
+listed(im, SIX)
+im.save(waits)
+before = digest(waits)
+c = checker(waits, "-fy")
+out = c.stdout.decode(errors="replace")
+(WORK / "list-waits.log").write_text(out)
+row("list-waits", c.returncode == 4 and digest(waits) == before and f"inode {SIX} waits to be cut to its size" in out and "pax-rescue mount" in out,
+    f"fsck.ext2 -fy exit {c.returncode}, {'nothing written' if digest(waits) == before else 'the copy changed'}: {out.strip().splitlines()[-1][:200] if out.strip() else 'no word'}")
 
 lf = WORK / "repair-lost-found.img"
 shutil.copyfile(base, lf)

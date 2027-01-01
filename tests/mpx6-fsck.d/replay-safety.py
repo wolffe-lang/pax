@@ -27,7 +27,8 @@ length included, byte for byte as it was. Its -fn leaves the image as it was and
   layout-inode8      a logged inode table block moving inode 8's first block by one (#608; also --ext4)
   layout-previous    layout-grow's copy in an older transaction, a valid copy of the same block after it
   layout-later-group a logged descriptor block moving the last group's inode table (a four-group volume)
-  late-orphan        a logged superblock naming an orphan inode: the replayed volume's orphan check refuses
+  late-orphan        a logged superblock whose orphan list names a file with a name, one that waits to be cut to its
+                     size: the replayed volume's list is refused
   late-pass          a logged inode table block giving the root a fragment address: pass 1 refuses
   over-budget        a descriptor declaring more tags than the log has blocks left before it wraps onto its
                      own start: more than the journal holds, the only bound on a replay's plan
@@ -337,8 +338,12 @@ class Rows:
             self.refusal(name, self.logged(name, base, txs), LAYOUT)
         for name, txs in layout:
             self.row(name, lambda name=name, txs=txs: layout_row(name, txs))
+        # Inode 12, free on this empty volume, becomes a file of 5,000 bytes with one link (inodes.rst: i_mode,
+        # i_size_lo, i_links_count), and heads the list.
+        file12 = le(0x81a4, 2) + le(0, 2) + le(5000) + le(0) * 4 + le(0, 2) + le(1, 2)
         self.row('late-orphan', lambda: self.refusal(
-            'late-orphan', self.logged('late-orphan', base, [['patch 0 1256 0b000000']]), b'orphan chain'))
+            'late-orphan', self.logged('late-orphan', base, [[f'patch {itable} {11 * isize} {file12}', f'patch 0 1256 {le(12)}']]),
+            b'waits to be cut to its size'))
         # The root's i_faddr: pass 1 refuses it; inode 8's bytes in the same block are unchanged.
         self.row('late-pass', lambda: self.refusal(
             'late-pass', self.logged('late-pass', base, [[f'patch {itable} {isize + 112} 01000000']]),

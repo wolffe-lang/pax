@@ -542,7 +542,7 @@ section below says what a journalled root does) a power cut (QEMU
 closed without `exit` or `reboot`) leaves `/` not clean; the next boot
 mounts it read-write, says `not cleanly unmounted` once, and leaves it
 not clean through its own clean end, as Linux's ext2 does (R-px67-5).
-Repair it offline with `fsck.ext2 -y /dev/vda2` from the rescue archive described below, or with the host's `e2fsck -fy`. Never repair the mounted root.
+Repair it offline with `fsck.ext2 -y /dev/vda2` from the rescue archive described below, or with the host's `e2fsck -fy`. Never repair the mounted root, and [never repair with an older `fsck.ext2`](#do-not-repair-with-an-older-fsckext2).
 
 ## The journal (px68)
 
@@ -1536,12 +1536,16 @@ needs (`cat chmod cp env head ln ls mkdir mv rm rmdir sha256sum sleep stat sync 
 version, the disk in PAX's install layout and its root partition, what is mounted, and the way to repair:
 
 ```text
-fsck.ext2 -f /dev/vda2           # report; -fy repairs
+fsck.ext2 -f /dev/vda2           # report; -fy repairs, and gives back what deleted files still hold
 pax-rescue mount                 # the root read-write at /mnt/target
 pxg rescue --root /mnt/target    # finish or undo a package transaction
 pax-rescue umount
 exit                             # halts the machine
 ```
+
+Repair only when the banner has the line that begins `Space that deleted files still hold:`. An archive without it holds an
+older checker, whose repair can lose a file that is in use ("Do not repair with an older fsck.ext2", below). An upgraded
+machine keeps its old archive until the new kernel is confirmed and `pax-boot sync` has run.
 
 `pax-rescue mount DEVICE` names the root when no disk, or more than one, is in the install layout. The rows:
 PBR1-PBR6 among pax-boot's (the entry, its upgrades, the reserve, cuts before the paxfat calls, rollback and
@@ -1804,6 +1808,17 @@ an advisory lock. A mounted PAX root is refused. A regular image file must
 also be offline; an advisory lock does not exclude an unrelated program
 that ignores it. There is no force-mounted option.
 
+### Do not repair with an older fsck.ext2
+
+Before the version that prints `deleted files still hold`, `fsck.ext2 -y` took a file with a name and a stray deletion time
+for a deleted one. `-y` removed it. `-p` left the name but marked its blocks free, so the next file written could take them.
+Do not run `-y`, `-fy` or `-p` with such a checker. `-n` writes nothing and is safe with any version.
+
+- In rescue, the checker is new enough when the banner has a line that begins `Space that deleted files still hold:`.
+- Without that line, leave the volume as it is, or repair it with `e2fsck -fy` from Linux.
+
+### What the checker reads and refuses
+
 The checker reads 1, 2 and 4 KiB legacy block maps, including indirect
 blocks. Supported ext3 journals are v1/v2 headers with 32-bit tags and
 optional revocations, without checksums. Committed transactions are
@@ -1813,6 +1828,34 @@ the log is emptied, then `needs_recovery` is cleared. Other repairs are
 staged until every pass finishes, the superblock made dirty first, and
 `clean` written only after metadata is flushed. This is not a transaction
 for an arbitrary power cut during repair; keep a copy of important images.
+
+A file that was deleted and kept its blocks (links 0, no deletion time) is a finding of its own, `Deleted inode N has
+zero dtime`; the line after pass 1 says how many there are and how much they hold, and `-fy` gives that space back.
+Older PAX kernels left such files when the machine stopped while a program still had them open. They do no harm, but
+their space stays in use until a check gives it back. To do that, start the rescue entry, look at the banner as above,
+leave the root unmounted, and run:
+
+```text
+fsck.ext2 -fn /dev/vda2     # counts them and writes nothing
+fsck.ext2 -fy /dev/vda2     # gives the space back
+```
+
+Each command reads every inode table, so its time grows with the volume. Measured on PAX in a virtual machine, on volumes
+with few files:
+
+| Volume | Inodes | `-fn` | `-fy` | Memory |
+|---|---|---|---|---|
+| 100 GiB | 6.6 million | 23 s | 22 s | 12 MiB |
+| 500 GB | 30.5 million | 1 min 50 s | 1 min 48 s | 24 MiB |
+| 1 TB | 61 million | 3 min 31 s | 3 min 29 s | 39 MiB |
+
+The 1 TB times were the same with the disk held to 150 MiB/s and to 500 MiB/s. A full volume takes longer: the tables of
+every group that holds files are read a second time, so allow at least twice the time. Its memory grows by 3 bytes for each
+inode in such a group, about 215 MiB for a 1 TB volume with files in every group, and by the lists of its directories'
+blocks. These two figures are calculated, not measured. Each pass prints a line when it begins; the first is the longest.
+
+A volume whose orphan list is not empty is repaired too: what is deleted on it is freed, and a damaged list is emptied. A
+file on it that waits to be cut to its size is refused by name; mounting the volume once finishes it.
 
 Bounds and refusals are explicit. Every block count ext2 and ext3 can name
 (up to 2^32 - 1) is checked: ownership is one bit a block, and an inode's
@@ -1833,8 +1876,8 @@ Set `PAX_FSCK_LOCAL_BIG=1` to include the 16 TiB image at formatter density,
 the two 1 TB roots and repair boots under KVM. Use a filesystem that
 supports sparse files and leave room for the original and repaired images.
 External journals, journal checksum/64-bit features,
-external attribute blocks, indexed-directory validation, a nonempty
-orphan chain, cyclic/shared indirect blocks, and ambiguous malformed
+external attribute blocks, indexed-directory validation, an orphan list with
+a file to be cut to its size, cyclic/shared indirect blocks, and ambiguous malformed
 directory records are not repaired. A refusal is not a clean verdict.
 Lost writes absent from both the filesystem and journal cannot be restored.
 

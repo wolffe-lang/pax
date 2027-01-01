@@ -225,6 +225,8 @@ def prs1():
         why = f'the banner began {lines[:4]}'
     elif not any(x.startswith('Check the root first: fsck.ext2 -f /dev/vda2 ') for x in lines):
         why = 'the banner does not name fsck.ext2 -f /dev/vda2'
+    elif 'Space that deleted files still hold: fsck.ext2 -fn /dev/vda2 counts it, fsck.ext2 -fy /dev/vda2 gives it back.' not in lines:
+        why = 'the banner does not say how to get back what deleted files hold'
     elif not any('pax-rescue mount, pxg rescue --root /mnt/target, pax-rescue umount' in x for x in lines):
         why = 'the banner does not name pax-rescue mount, pxg rescue --root /mnt/target, pax-rescue umount'
     elif lines[-1] != 'exit halts the machine.' or not any(x.startswith('Tools: ') for x in lines):

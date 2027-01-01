@@ -38,6 +38,18 @@ mkdir -p "$work"
 work=$(cd "$work" && pwd)
 D=$PAX_ROOT/tests/mpx6-fsck.d
 export SOURCE_DATE_EPOCH=1700000000
+oracles() { # e2fsprogs' programs on PATH: those given, else tools/e2fs's for paths under $work
+    if [ -n "${PAX_FSCK_ORACLE_BIN:-}" ]; then
+        export PATH="$PAX_FSCK_ORACLE_BIN:$PATH"
+    else
+        mkdir -p "$work/oracles"
+        for program in mke2fs e2fsck debugfs dumpe2fs; do
+            printf '#!/usr/bin/env bash\nexec %q %q %q "$@"\n' "$PAX_ROOT/tools/e2fs" "$work" "$program" > "$work/oracles/$program"
+            chmod +x "$work/oracles/$program"
+        done
+        export PATH="$work/oracles:$PATH"
+    fi
+}
 python3 -I "$D/monitor-test.py" "$work/monitor-tests"
 if [ "$only" = build ] || [ "$only" = all ]; then
     "$PAX_ROOT/tools/mkfsck" "$work/bin"
@@ -61,16 +73,7 @@ if [ "$only" = build ] || [ "$only" = all ]; then
 fi
 if [ "$only" = linux ] || [ "$only" = capacity ] || [ "$only" = all ]; then
     need python3
-    if [ -n "${PAX_FSCK_ORACLE_BIN:-}" ]; then
-        export PATH="$PAX_FSCK_ORACLE_BIN:$PATH"
-    else
-        mkdir -p "$work/oracles"
-        for program in mke2fs e2fsck debugfs dumpe2fs; do
-            printf '#!/usr/bin/env bash\nexec %q %q %q "$@"\n' "$PAX_ROOT/tools/e2fs" "$work" "$program" > "$work/oracles/$program"
-            chmod +x "$work/oracles/$program"
-        done
-        export PATH="$work/oracles:$PATH"
-    fi
+    oracles
     e2fsck -V > "$work/oracle-version.log" 2>&1
     rows=0
     if [ "$only" = capacity ]; then
@@ -121,6 +124,9 @@ if [ "$only" = pax-corpus ] || [ "$only" = all ]; then
     [ -f "$kernel" ] || kernel=$work/release/kernel/kmain_console.elf
     python3 -I "$D/pax-replay-safety.py" "$PAX_ROOT" "$kernel" "$work/bin/fsck.ext2" "$work/replay-safety" \
         || pax_rows=1
+    # deleted files that kept their blocks, counted and given back, here and in PAX as its rescue does it
+    oracles
+    python3 -I -B "$D/leaks.py" "$PAX_ROOT" "$kernel" "$work/bin/fsck.ext2" "$work/leaks" || pax_rows=1
 fi
 if [ "$only" = rescue ] || [ "$only" = all ]; then
     # #758's JP-rescue-late, last: JP-rescue once more on the first tier and firmware, its engine's stdout always
@@ -139,5 +145,5 @@ if [ "$only" = rescue ] || [ "$only" = all ]; then
     PATH="$late:$PATH" PAX_ENGINE=${real##*/} PAX_ENGINE_REAL=$real \
         python3 -I "$D/jp-rescue.py" "$PAX_ROOT" "$work/${tiers%% *}" "${firmware%%,*}" JP-rescue-late
 fi
-[ "$pax_rows" = 0 ] || die "PAX-journal-self-ind is red (its FAIL line above)"
+[ "$pax_rows" = 0 ] || die "PAX-journal-self-ind or a F-leaks row is red (its FAIL line above)"
 say "mpx6-fsck $only: complete (unsupported corpus rows remain explicitly unsupported)"
