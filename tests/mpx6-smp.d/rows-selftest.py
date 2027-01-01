@@ -4448,6 +4448,16 @@ case('one: a private futex keyed by its page frame', one_text(1, refuse=refuse_l
      ['--kind', 'one', '--smp', '1'], {'SMP-ONE', 'SMP-REFUSE', 'FUTEX-COUNT'}, set(FKR['ROWS']),
      why=r'^FAIL WAKE-ALIAS smp=1 one: a private wake through a second mapping of the word found 1, want 0')
 
+# memory calls on one processor, through the real CLI: green, red while each takes the kernel lock again, red by one answer
+MCR = runpy.run_path(str(HERE / 'memcall-runtime.py'))
+for label, body, failrows, why in (
+        ('no second take', MCR['fixture'](), set(), None),
+        ('a second take each', MCR['fixture'](3000), {'MEM-NO-RETAKE'},
+         r'^FAIL MEM-NO-RETAKE smp=1 one: 3000 second takes of the kernel lock for 3000 memory calls, at most 60 wanted'),
+        ('the break as it was', MCR['fixture'](edit={'brk-up': 0}), {'MEM-SAME'}, r'^FAIL MEM-SAME smp=1 one: brk-up: 0, 8192 wanted')):
+    case('one: memory calls: ' + label, one_text(1, refuse=refuse_lines() + body), ['--kind', 'one', '--smp', '1'],
+         {'SMP-ONE', 'SMP-REFUSE'} | (set(MCR['ROWS']) - failrows), failrows, why=why)
+
 # pax#734: the exitoff kind through the real CLI (tests/mpx6-smp.d/exitoff-runtime.py's rounds; hz 3e9 from head()):
 # MM-EXIT-OFFLOCK red at trunk's shape (the exit spins under the kernel lock for the hold), MEM-EXIT-CTID's exactly-once
 XOLIB = runpy.run_path(str(HERE / 'exitoff-runtime.py'))
