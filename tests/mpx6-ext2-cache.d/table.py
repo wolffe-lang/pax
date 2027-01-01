@@ -31,9 +31,10 @@ spec = importlib.util.spec_from_file_location('give_back', HERE / 'give-back.py'
 give_back = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(give_back)
 
-REAL = ('known', 'iaddr', 'ig', 'ip', 'ip_now', 'inode_new', 'pack', 'inode_free', 'put_side', 'side', 'side_addr')
+REAL = ('known', 'iaddr', 'ig', 'ip', 'ip_now', 'inode_new', 'pack', 'inode_free', 'put_side', 'side')
 # what they call in a tree whose table grows, when the source has it: a page of records taken and given back, and the sets
-HELP = ('lowest', 'vmark', 'set_word', 'set_add', 'set_del', 'set_next', 'page_va', 'page_take', 'page_give', 'place_taken', 'place_free')
+HELP = ('side_addr', 'vmark', 'low_bit', 'set_word', 'set_add', 'set_del', 'set_next', 'page_va', 'table_page', 'sets_reach', 'page_take',
+        'page_give', 'place_take', 'place_free', 'inode_for')
 FAKES = '''
 // words 0..: the state's; 64..: this program's own; MAP..: the frame + 1 under each page of the table's addresses; then the
 // frames
@@ -45,7 +46,7 @@ const WRONG: u64 = 68
 const TOP: u64 = 69 // frames ever used
 const FREE: u64 = 70 // a frame given back + 1, its first word the next
 const MAP: u64 = 256
-const PAGES: u64 = 1792
+const PAGES: u64 = 1024 // of the table; those of its sets follow, 512
 const FRAMES: u64 = 2048
 const hh_: u64 = 0
 fn word(k: u64) -> u64 { m[(k / 256) as int][(k % 256) as int] }
@@ -57,11 +58,20 @@ fn put_st_now(w: u64, v: u64) { store(w, v) }
 fn hh() -> u64 { 0 }
 fn now() -> u64 { 7 }
 fn wrong(k: u64) { if word(WRONG) == 0 { store(WRONG, k) } }
+/// Which word of MAP an address of the table or of its sets goes by.
+fn slot(a: u64) -> u64 {
+    let p = if a >= SETS_TOP { PAGES + (a - SETS_TOP) / PAGE } else { (a - TABLE_VA) / PAGE }
+    if p >= PAGES + 512 || (a < SETS_TOP && p >= PAGES) {
+        wrong(20)
+        return PAGES + 511
+    }
+    p
+}
 /// The word at address `a`: of a frame, or through the table's own addresses.
 fn at(a: u64) -> u64 {
     if a >= TABLE_VA {
-        let p = (a - TABLE_VA) / PAGE
-        if p >= PAGES || word(MAP + p) == 0 {
+        let p = slot(a)
+        if word(MAP + p) == 0 {
             wrong(20)
             return 63
         }
@@ -103,19 +113,21 @@ fn give(pa: u64) {
 }
 /// The table's address `va` leads to the frame at `pa`; and no more, answering the frame.
 fn table_map(va: u64, pa: u64) -> bool {
-    let p = (va - TABLE_VA) / PAGE
-    if p >= PAGES || word(MAP + p) != 0 { wrong(22) }
+    let p = slot(va)
+    if word(MAP + p) != 0 { wrong(22) }
     store(MAP + p, pa / PAGE)
     true
 }
 fn table_unmap(va: u64) -> u64 {
-    let p = (va - TABLE_VA) / PAGE
+    let p = slot(va)
     if word(FREED) != 0 { wrong(23) }
     let f = word(MAP + p)
     if f == 0 { wrong(24) }
     store(MAP + p, 0)
     f * PAGE
 }
+fn table_there(va: u64) -> bool { word(MAP + slot(va)) != 0 }
+fn zero(_a: u64, _n: u64) { wrong(29) }
 fn sched_readers_gone() { store(FREED, 0) }
 fn vf(w: u64) -> u64 { if st(S_VOLF) == 0 { 0 } else { wrong(25); 0 } }
 fn put_vf(_w: u64, _v: u64) { wrong(26) }
@@ -133,7 +145,8 @@ fn whose(i: u64) -> u64 {
 }
 fn well(r: int) -> int { if r != 0 { r } else { word(WRONG) as int } }
 '''
-SETUP = '''    store(S_TABLE, grab())
+SETUP = '''    store(S_CAP, 1000000)
+    store(FIRST, grab()) // the word today's table has its root frame in; page 0 is no frame
     let root = file(1)
     if root != 0 { return 99 }
 '''
@@ -282,9 +295,12 @@ def program(source, frames, body, lowered=False):
         return None, f'kernel/tree/tree.lu does not define fn {REAL[real.index(None)]}'
     real += [h for h in (give_back.function(source, n) for n in HELP) if h]
     text = FAKES + '\n'.join(real).replace('panic.fail(', 'panic_fail(').replace('sched.readers_gone(', 'sched_readers_gone(')
+    text = text.replace('frames.alloc_for(sched.self_root()) else 0', '0')  # only for a volume's record past the tree's share: not asked here
     code = text + SETUP + body
     if 'const TABLE_VA:' not in source:
-        text = 'const TABLE_VA: u64 = 0xffffc80000000000\n' + text  # today's table has no addresses of its own
+        text = 'const TABLE_VA: u64 = 0xffffc80000000000\nconst SETS_TOP: u64 = 0xffffc88000000000\n' + text  # today's table has no addresses of its own
+    first = re.search(r'^const S_TABLE: u64 = (\d+)', source, re.M)
+    text = f'const FIRST: u64 = {first[1] if first else 71}\n' + text
     consts = ''
     for n in sorted(set(re.findall(r'(?<!\w)[A-Z][A-Z0-9_]+\b', re.sub(r'//.*|"[^"]*"', '', code)))):
         if n == 'WORDS' or re.search(rf'^const {n}: ', text, re.M):
