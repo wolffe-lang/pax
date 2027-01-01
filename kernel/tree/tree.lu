@@ -791,6 +791,13 @@ fn page_give(p: u64) {
     put_st(S_RECP, st(S_RECP) - 1)
 }
 
+/// Whether number `i` has a file or directory now. Any number may be asked: one whose page went back with it too.
+pub fn lives(i: u64) -> bool {
+    let p = i / NUM
+    if i >= st_now(S_NEXT) || (rd(set_word(SET_GONE, 0, p / 64)) >> (p % 64)) & 1 != 0 { return false }
+    i % NUM < PER && (rd(page_va(p) + PH_FREE * 8) >> (i % NUM)) & 1 == 0
+}
+
 /// The lowest free number, taken, or NONE: files gather in the low pages, and the high ones empty.
 fn place_take(over: bool) -> u64 {
     if st(S_ROOM) == 0 {
