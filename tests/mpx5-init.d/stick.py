@@ -13,6 +13,7 @@ boot, with one thing other; "asked" means that login asked for a password as it 
   stick.target      something is mounted at /mnt/target: asked; taken away again: in
   stick.upgrade     the kernel's command line has pax.upgrade: asked
   stick.password    root has a password: asked
+  stick.own         setup has a password of its own, or a locked one, and root has none: asked
   stick.shadow      /etc/shadow is there and cannot be read: asked
   stick.group       /etc/group is there and cannot be read: asked
   stick.disk        the same tree as the root of a disk: asked
@@ -144,6 +145,14 @@ def memory(r, work):
                 ["printf '%s' > /etc/passwd" % (PASSWD % (1000, 1000)).replace('\n', '\\n')])
         row = 'stick.target'
         changed(r, con, row, 'a volume at /mnt/target', ['mount -t tmpfs tmpfs /mnt/target'], ['umount /mnt/target'])
+        # Root has no line, so root still gets in without a password, and only the account's own line is other.
+        row = 'stick.own'
+        field = (work / 'shadow').read_text().split('\n')[0].split(':')[1]
+        if not field.startswith('$'):
+            raise RuntimeError('the suite made no password to take')
+        for words, own in (('a password of its own', field), ('a locked password', '!')):
+            changed(r, con, row, words, ["printf '%%s\\n' 'setup:%s:20000:0:99999:7:::' > /etc/shadow" % own, 'chmod 600 /etc/shadow'],
+                    ['rm /etc/shadow'])
         # Whether an account that can reach root has a password is not known then.
         row = 'stick.shadow'
         changed(r, con, row, 'a directory for /etc/shadow', ['mkdir /etc/shadow'], ['rm -r /etc/shadow'])

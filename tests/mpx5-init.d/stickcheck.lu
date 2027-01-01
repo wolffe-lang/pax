@@ -85,7 +85,24 @@ fn main() -> int {
     bad += check("stick-name-two", names_only("setup\nbob\n", "setup"), false)
     bad += check("stick-name-blank", names_only("setup \n", "setup"), false)
     bad += check("stick-name-root", names_only("root\n", "root"), false)
-    if bad != 0 { print("FAIL stickcheck: {bad} of 30"); return 1 }
-    print("PASS stickcheck: 30")
+    // A line in /etc/shadow, whatever it says: the account is no longer one without a password of its own.
+    let others = "lobo:!:20000:0:99999:7:::\nsetup2:!:20000:0:99999:7:::\n"
+    bad += check("stick-own-none", has_line("", "setup"), false)
+    bad += check("stick-own-others", has_line(others, "setup"), false)
+    bad += check(
+        "stick-own-hash",
+        has_line(others + "setup:$7$x$y:20000:0:99999:7:::\n", "setup"),
+        true,
+    )
+    bad += check(
+        "stick-own-locked",
+        has_line("setup:!:20000:0:99999:7:::\n" + others, "setup"),
+        true,
+    )
+    bad += check("stick-own-empty", has_line("setup::20000:0:99999:7:::\n", "setup"), true)
+    bad += check("stick-own-cut", has_line("setup:$7$", "setup"), true)
+    bad += check("stick-own-bare", has_line(others + "setup", "setup"), true)
+    if bad != 0 { print("FAIL stickcheck: {bad} of 37"); return 1 }
+    print("PASS stickcheck: 37")
     0
 }

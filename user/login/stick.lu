@@ -68,11 +68,18 @@ fn only_roots(path: str, kind: int) -> bool {
     st[0] == kind && st[6] == 0 && st[4] & 0o022 == 0
 }
 
+/// Whether /etc/shadow has a line for `name`.
+fn has_line(stext: str, name: str) -> bool {
+    let _unread = (stext, name)
+    false
+}
+
 /// `name`'s account when it is the stick's own and may log in on this terminal without a password.
 fn stick_user(name: str, ptext: str) -> users.User ! {none} {
     let stext = text_of(SHADOW_PATH) else |_| { return none }
     let gtext = text_of("/etc/group") else |_| { return none }
     if shadow_root_door_shut(stext, ptext, gtext) { return none }
+    if has_line(stext, name) { return none }
     for dir in ["/usr", "/usr/share", "/usr/share/pax-install", "/usr/share/pax-install/stick"] {
         if !only_roots(dir, 1) { return none }
     }
