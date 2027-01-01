@@ -7,6 +7,18 @@ QEMU below this process, about five times a second, each thread's /proc/PID/task
 in line, ready to run, in nanoseconds. Beside them stands the time a hypervisor below the host kept from it (`steal` in
 /proc/stat, all processors, in ticks of 1/100 s).
 
+FACTOR: a scene that came out wrong is not judged when the guest waited more than FACTOR times as long as it ran (`too_slow`). It
+rests on one host of 8 processors, two takes at each load (programs that only count, beside a guest of 4 processors or fewer):
+
+  waited for each second run     FLUSH-HOLD-klockhold, WAITREC-OTHER-HOLDER     WAITREC-SLOW-READ
+  0 to 0.9 (no others, or 1 a processor)   as wanted                            as wanted
+  1.2 to 2.9 (2 a processor)               as wanted (up to 2.1)                as wanted (up to 2.9)
+  3.5 to 6.5 (4 a processor)               both wrong, both takes (from 4.2)    as wanted (from 3.5)
+  7.4 to 13.4 (8 a processor)              both wrong, both takes (from 8.5)    wrong once, at 13.4
+
+Nothing was measured between 2.1 and 4.2 for the first two, so 3 is a place in a gap and not a measured edge. Every take prints what it
+waited (rows.py's HOST line), also when it passes, so that the number can be moved by what other hosts show.
+
   python3 -I -B tests/mpx6-ext2-cache.d/hostshare.py --selftest   on a /proc made up here
 """
 import os
@@ -16,6 +28,12 @@ import threading
 from pathlib import Path
 
 EVERY = 0.2
+FACTOR = 3
+
+
+def too_slow(ran, waited):
+    """Whether a guest that ran and waited so long (ms; None: not known) was kept off the host's processors too long for its scene."""
+    return ran is not None and waited is not None and waited > FACTOR * ran
 
 
 def numbers(p):
@@ -101,6 +119,7 @@ class Share:
         if self.ran is None:
             return "the guest's share of the host is not known here"
         return (f"the guest's threads ran {self.ran} ms and waited {self.waited} ms for a processor of the host"
+                + (f", {self.waited / self.ran:.1f} times as long" if self.ran else "")
                 + ("" if self.steal is None else f"; {self.steal} ms kept from the host itself"))
 
 
@@ -129,11 +148,15 @@ def selftest():
             (p / "stat").write_text("cpu  1 2 3 4 5 6 7 12 9 10\n")
             s.look()
         assert (s.ran, s.waited, s.steal) == (13, 7, 40), (s.ran, s.waited, s.steal)
-        assert s.words() == "the guest's threads ran 13 ms and waited 7 ms for a processor of the host; 40 ms kept from the host itself"
+        assert s.words() == "the guest's threads ran 13 ms and waited 7 ms for a processor of the host, 0.5 times as long; 40 ms kept from the host itself"
     with tempfile.TemporaryDirectory() as d, Share(d, 10) as s:
         pass
-    assert s.ran is None and "not known" in s.words()
-    print("PASS HOSTSHARE selftest: our guest alone, threads added up, a host without the counts")
+    assert s.ran is None and "not known" in s.words() and not too_slow(s.ran, s.waited)
+    # the takes the factor rests on, and both sides of it
+    assert not any(too_slow(r, w) for r, w in ((27137, 155), (21311, 7245), (103288, 78369), (10716, 21248), (59055, 125449), (8972, 25607)))
+    assert all(too_slow(r, w) for r, w in ((5871, 28448), (4616, 30219), (32914, 138514), (21555, 135097), (4247, 42635), (6403, 85768)))
+    assert [too_slow(1000, w) for w in (2999, 3000, 3001)] == [False, False, True] and too_slow(0, 1)
+    print("PASS HOSTSHARE selftest: our guest alone, threads added up, a host without the counts; the factor on its takes and at its edge")
 
 
 if __name__ == "__main__":
