@@ -43,6 +43,8 @@ EXEMPT = {
     ('sched', 'free_stack'): 'a kernel-half unmap (a kernel stack)',
     ('sched', 'make_area'): 'a kernel-half unmap (the process area)',
     ('sched', 'make_stack'): 'a kernel-half unmap (a kernel stack)',
+    ('tree', 'table_unmap'): 'a kernel-half unmap (a page of the table of files)',
+    ('tree', 'table_there'): 'a kernel-half look (a page of the table\'s sets)',
     ('sched', 'tables'): 'a kernel-half unmap',
     ('sched', 'reap_olds_as'): 'a parked space: no word guards it, freed under the kernel lock once no CR3 holds it',
     # spaces still being built, which no other thread can reach until the exec or the spawn hands them over
