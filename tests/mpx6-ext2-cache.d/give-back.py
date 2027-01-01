@@ -81,7 +81,8 @@ fn on_volume(i: u64) -> bool {
 }
 /// Record `i` stands for a disk's file, the first of chain `c`.
 fn on_disk(i: u64, c: u64) {
-    ip(i, SIDE, (side(i) & 0xffffffffffff) | (1 << SD_VOL_SHIFT) | (word(HEADS + c) << SD_NEXT_SHIFT))
+    ip(i, SIDE, side(i) | (1 << SD_VOL_SHIFT))
+    ip(i, I_CHAIN, word(HEADS + c))
     store(HEADS + c, i + 1)
 }
 /// `n` files in memory, from record `i` on.
