@@ -32,6 +32,8 @@
 //!   is the path the rule names**, whatever name of that file was given;
 //!   under a rule of `ALL`, the command as it was found. argv[0] is the
 //!   path that runs, and so are `SUDO_COMMAND` and the log's `COMMAND=`.
+//! - The command gets descriptors 0, 1 and 2, never a closed one
+//!   (/dev/null stands in), and nothing above.
 //! - `-i` and `-s`: the target's login shell (or `$SHELL` for `-s`), given
 //!   `-c` and the words with every character but letters, digits, `_`, `-`
 //!   and `$` escaped; `-i` also enters the target's home directory.
@@ -110,6 +112,7 @@ const TS_DIR: str = "/var/run/sudo/ts"
 const TS_DEFAULT_MS: int = 300000
 const TRIES: int = 3
 const FAIL_DELAY_MS: int = 2000
+const EBADF: int = 9
 
 /// One command of one rule: who may, as whom, with which tags.
 struct Entry {
@@ -162,6 +165,10 @@ struct Args {
 }
 
 fn main() -> int {
+    let std_map = own_descriptors() else |_| {
+        eprint("sudo: unable to set up the standard descriptors")
+        return 1
+    }
     let a = parse(env_args())
     if a.error.len > 0 {
         eprint("sudo: {a.error}")
@@ -500,7 +507,7 @@ fn main() -> int {
     }
     var row = ""
     var status = 1
-    os_exec(path, argv, env, List[int]()) else |e| match e {
+    os_exec(path, argv, env, std_map) else |e| match e {
         not_found => {
             row = "No such file or directory"
             status = 127
@@ -524,6 +531,40 @@ fn main() -> int {
     }
     eprint("sudo: unable to execute {path}: {row}")
     status
+}
+
+/// The descriptors sudo works with and hands on: 0, 1 and 2, nothing
+/// above. A closed one of the three is opened on /dev/null, before sudo
+/// opens any file of its own, which would take its number. The answer is
+/// `os_exec`'s map of the ones opened here (they are close-on-exec like
+/// every file wolf opens). Every inherited descriptor above 2 is closed;
+/// `fs_adopt` refuses the numbers that are not inherited.
+fn own_descriptors() -> List[int] ! {io} {
+    var map = List[int]()
+    for n in 0..3 {
+        let st = fs_fstat(n) else List[int]()
+        if st.len == 0 && os_error() == EBADF {
+            let h = fs_open_mode("/dev/null", 3) else |_| {
+                return io
+            }
+            (mut map).push(n)
+            (mut map).push(h)
+        }
+    }
+    let names = fs_read_dir("/proc/self/fd") else |_| {
+        return io
+    }
+    for name in names {
+        let n = name.to_int() else -1
+        if n > 2 {
+            let h = fs_adopt(n) else -1
+            if h >= 0 {
+                fs_close(h) else |_| {
+                }
+            }
+        }
+    }
+    map
 }
 
 /// The command line, as getopt_long reads it for `sudo`: options before
