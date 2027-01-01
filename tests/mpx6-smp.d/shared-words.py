@@ -109,6 +109,8 @@ ATOMIC = {
     'percpu.put_poked': (r'POKED.*' + ST['relaxed'], 'the reschedule in flight'),
     'jdue.get': (r'pax_journal_due' + LD['relaxed'], 'the journal\'s veto'),
     'jdue.set': (r'pax_journal_due' + ST['relaxed'], 'the journal\'s veto'),
+    'user.short_somewhere': (r'pax_mem_short' + LD['relaxed'], 'the memory-refusal word'),
+    'frames.put_look': (r'pax_mem_short' + ST['relaxed'], 'the memory-refusal word'),
     'timer.count': (r'pax_tick_count' + LD['relaxed'], 'the tick count'),
     'timer.set_count': (r'pax_tick_count' + ST['relaxed'], 'the tick count'),
     'paging.entry': (LD['acquire'], 'a page-table entry'),

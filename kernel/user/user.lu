@@ -394,11 +394,11 @@ fn put_state(i: u64, v: u64) {
 }
 
 /// Whether a request found no memory on some processor, or a thread has frames kept for it or a number to ask for them
-/// (kernel/frames' `refused`, `kept` say whether this one). One load, for the ways every system call and every page
-/// fault go.
+/// (kernel/frames' `refused`, `kept` say whether this one). One load, atomic since another processor may store the word,
+/// for the ways every system call and every page fault go.
 fn short_somewhere() -> bool {
     // # Safety: boot/user.S's word; what this processor and this thread wrote there it sees.
-    unsafe { pax_mem_short.read_volatile() != 0 }
+    unsafe { pax_mem_short.atomic_load(Order.relaxed) != 0 }
 }
 
 /// Program `p`'s name.
