@@ -67,10 +67,12 @@ with tempfile.TemporaryDirectory(dir=work, prefix='snapshot-') as tmp:
     assert (w/'copy/etc/burrowd/burrowd_config').exists() and (w/'copy/var/log').is_dir()
     assert not any((w/'copy'/r.lstrip('/')).exists() for r in RUNTIME)
     print('PASS I-runtime-state: /var/run kept and empty (/var/run/sudo/ts and burrowd.pid left out); burrowd\'s host key, its .pub and its log left out, its configuration copied; logd\'s kern.log and rotations, wtmp, btmp and the rotated logs left out (px133)')
-    for mode in ['bytes','tree','runtime-dir']:
+    for mode in ['bytes','tree']:
         out=subprocess.run([program,src,w/('changed-'+mode),w/('attrs-'+mode),mode],capture_output=True,text=True)
         assert out.returncode==1 and 'source_changed' in out.stderr,(out.stdout,out.stderr)
-    print('PASS I-source-mutation: changed bytes, tree entries and excluded runtime-directory metadata refused')
+    print('PASS I-source-mutation: changed bytes and tree entries refused')
+    out=subprocess.run([program,src,w/'changed-runtime-dir',w/'attrs-runtime-dir','runtime-dir'],capture_output=True,text=True)
+    made=(out.returncode,out.stderr.strip()[-120:])
     (src/'z-last').write_text('last source file')
     out=subprocess.run([program,src,w/'interrupted',w/'attrs-interrupted','interrupt'],capture_output=True,text=True)
     assert out.returncode==1 and 'stage: io' in out.stderr,(out.stdout,out.stderr)
@@ -96,6 +98,7 @@ with tempfile.TemporaryDirectory(dir=work, prefix='snapshot-') as tmp:
                      ('/Trash/files/old-notes','trashed at the stick\n'),('/Trash/info/old-notes.trashinfo','[Trash Info]\nPath=/old-notes\n'),
                      ('/var/lib/pkg/db','package state\n'),('/var/libx/keep','kept\n'),('/etc/resolv.conf.d/keep','kept\n'),
                      ('/run/user/1000/notes','a user\'s own\n'),('/run/report/install-1.progress','{}\n'),('/runner/keep','kept\n'),
+                     ('/etc/burrowd/burrowd_config','kept\n'),('/var/run/old.pid','1\n'),
                      ('/etc/sudoers.d/pax-setup','the install stick\'s rule\n'),('/etc/sudoers.d/pax-setup.local','kept\n'),
                      ('/etc/sudoers.d/wheel','kept\n'),
                      ('/home/pax/.sh_history','a home below the top\n'),('/var/log/kept','another log\n'),('/bin/tool','tool\n')]:
@@ -143,6 +146,25 @@ with tempfile.TemporaryDirectory(dir=work, prefix='snapshot-') as tmp:
     out,attrs,copy=take('run-busy','run-busy')
     ok=out.returncode==0 and not any(p.startswith('/run/') for p in attrs)
     row('I-runtime-run-busy',ok,'a directory made in /run and a file changed below it between the two walks: the copy completes'+('' if ok else ' (exit '+str(out.returncode)+': '+out.stderr.strip()[-200:]+')'))
+    # What is left out may appear while the source is copied: a first refused login makes btmp, root's first command its
+    # shell's history, a program of a user a file in /tmp. The directory it appears in has another size and other times
+    # then, and that is no change of what is installed.
+    row('I-runtime-new-tmp',made[0]==0,'a file made in /tmp between the two walks: the copy completes'+('' if made[0]==0 else ' (exit %d: %s)'%made))
+    for name,rel in [('btmp','/var/log/btmp'),('sudo','/var/log/sudo.log.1'),('utmp','/var/run/utmp'),('history','/.viminfo'),
+                     ('lease','/var/lib/dhcp/pax.lease'),('resolv','/etc/resolv.conf'),('key','/etc/burrowd/ssh_host_ed25519_key')]:
+        fresh=rt/rel.lstrip('/')
+        if name=='lease': shutil.rmtree(fresh.parent)
+        elif fresh.exists(): fresh.unlink()
+        out,attrs,copy=take('new-'+name,'new:'+rel)
+        ok=out.returncode==0 and not gone([rel])
+        row('I-runtime-new-'+name,ok,rel+' made between the two walks: the copy completes without it'+('' if ok else ' (exit '+str(out.returncode)+': '+out.stderr.strip()[-160:]+')'))
+        fresh.unlink(missing_ok=True)
+    # What is not left out is a change of the source, in the same directories too.
+    for name,rel in [('log','/var/log/other'),('etc','/etc/other'),('top','/other'),('lib','/var/lib/other'),('burrowd','/etc/burrowd/other')]:
+        out,attrs,copy=take('stop-'+name,'new:'+rel)
+        ok=out.returncode==1 and 'source_changed' in out.stderr
+        row('I-source-new-'+name,ok,rel+' made between the two walks: refused'+('' if ok else ' (exit '+str(out.returncode)+')'))
+        (rt/rel.lstrip('/')).unlink(missing_ok=True)
     # The package client's two copies and the recovery copy's directory: root's and 0755 whatever the source has. PID 1 and
     # the client refuse a copy that another account may write. The files beside them keep their own.
     cl=w/'client'; own={'/bin/pxg':0o6775,'/usr/lib/pax-recovery/pxg':0o777,'/usr/lib/pax-recovery':0o777}
