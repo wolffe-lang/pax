@@ -25,7 +25,8 @@
 //! FLEX_BG, META_BG, RECOVER, …) is refused by name. An RO_COMPAT
 //! feature other than SPARSE_SUPER and LARGE_FILE makes the mount
 //! read-only, by name. A COMPAT feature changes nothing here: ext_attr
-//! (no extended attribute is made or read), resize_inode (inode 7 and
+//! (no extended attribute is made or read; a block of them goes with
+//! the last file that names it), resize_inode (inode 7 and
 //! the reserved descriptor blocks are already marked used), dir_index
 //! (see directories). A read-write mount marks the superblock in use
 //! (s_state's VALID bit cleared, the mount count and time moved) and
@@ -310,6 +311,11 @@ const GD_FREE_INODES: u64 = 0x0e
 const GD_DIRS: u64 = 0x10
 const GD_SIZE: u64 = 32
 
+// A block of extended attributes (attributes.rst's ext4_xattr_header): its magic, the inodes that name it, its blocks (1).
+const EA_MAGIC: u64 = 0xea020000
+const EA_REFCOUNT: u64 = 4
+const EA_BLOCKS: u64 = 8
+
 // Inode (inodes.rst).
 const I_MODE: u64 = 0x00
 const I_UID: u64 = 0x02
@@ -430,6 +436,9 @@ const C_MAP: u64 = 0 // the bitmaps, the group descriptors, the superblock
 const C_LINK: u64 = 1 // a symbolic link's block
 const C_INODE: u64 = 4 // the inode tables
 const C_DIR: u64 = 5 // the directory blocks
+/// A block of extended attributes that lost a user: written after the inode that let it go, so a power cut leaves its
+/// count of users too high, never too low (when the disk refuses the write, its line calls it a directory block).
+const C_ATTR: u64 = 5
 // px151: a volume's held frees, in the `held_frame` frame (PEND_W words a volume,
 // its count first): a block run's first block in the low 32 bits and its
 // length above; an inode's number with P_INODE (and P_DIR for a directory).
@@ -3412,6 +3421,41 @@ pub fn ialloc(v: u64, dir: u64, m: u64, uid: u64, gid: u64, t: u64) -> u64 {
     neg(ENOSPC)
 }
 
+/// Inode `ino` of an ext2 or ext3 volume, about to be freed, lets go of the block of extended attributes it names
+/// (`i_file_acl`), if any: freed with its last user, else its count of users one less. A block that holds no attributes is
+/// damage: said, and left as it is. (An extent volume has none: `ext4_admit` refuses the ext_attr feature.)
+fn attrs_free(v: u64, ino: u64) {
+    let (a, ib) = inode_w(v, ino)
+    if a == 0 {
+        return
+    }
+    let b = r32(a + I_FILE_ACL)
+    if b == 0 {
+        return
+    }
+    w32(a + I_FILE_ACL, 0)
+    imark(v, ib, a, ino)
+    if b < vw(v, V_FIRST) || b >= vw(v, V_BLOCKS) {
+        corrupt(v, "a block of extended attributes out of range:", b)
+        return
+    }
+    let h = get(v, b)
+    if h == 0 {
+        return
+    }
+    let users = r32(h + EA_REFCOUNT)
+    if r32(h) != EA_MAGIC || users == 0 || r32(h + EA_BLOCKS) != 1 {
+        corrupt(v, "a block of extended attributes that is none:", b)
+        return
+    }
+    if users == 1 {
+        bfree(v, b)
+    } else {
+        w32(h + EA_REFCOUNT, users - 1)
+        dirty(v, b, C_ATTR, h)
+    }
+}
+
 /// Inode `ino` (its last name and last holder gone) given back: its
 /// blocks freed, `i_dtime` set to `t` (seconds), its bit cleared and the
 /// counts moved.
@@ -3439,6 +3483,9 @@ pub fn ifree(v: u64, ino: u64, t: u64) {
             log.end()
             return
         }
+    }
+    if vw(v, V_EXT) == 0 {
+        attrs_free(v, ino)
     }
     if vw(v, V_EXT) != 0 && failed(orphan_out(v, ino)) {
         return // still on the list, which the next mount ends
