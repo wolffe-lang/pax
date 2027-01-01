@@ -17,6 +17,11 @@ Rows (one word names each, so a plant's record can be held to it by name):
   runner/<job>       the job can only use its pinned image family
   runner/plan-binding, runner/route/<job>, runner/no-extra-consumers
                      the single trusted plan output, only for heavy jobs
+  runner/pool-binding, runner/pool/<job>, runner/no-extra-pool
+                     the switch for the project's own runners: the planner
+                     alone reads it, beside the pull request's head
+                     repository, and only the sixteen KVM suites can follow
+                     it, each by its own name, else the standard image
   runner/workflows   ci.yml is the only workflow, so no job goes unchecked
   runner/image       the current runner matches the image its label promises:
                      /etc/os-release's ID and VERSION_ID and the hosted
@@ -44,6 +49,19 @@ IMAGES = dict.fromkeys((LINUX, LARGER), ('ubuntu', '24.04', 'ubuntu24'))
 
 HEAVY = ('mpx5-yew', 'mpx5-screen', 'mpx6-install')
 FROM_PLAN = '${{ needs.plan.outputs.heavy_runner }}'
+# The jobs that may move to the project's own runners (tools/ci-plan's pool_runner; off unless a variable says on).
+# Their label names no image: what such a runner carries is not checked here or in the job yet.
+POOL = ('mpx5-users', 'mpx5-users-ahci', 'mpx5-pelt', 'mpx5-jobs', 'mpx5-den', 'mpx6-staged', 'mpx4-ready',
+        'mpx6-disktools', 'mpx4-unix', 'mpx5-lupin', 'mpx5-slots', 'mpx5-trace', 'mpx6-bootlog',
+        'mpx4-console-net', 'mpx6-nvme', 'mpx4-tcp')
+
+
+def from_pool(job):
+    """The one runs-on a job of POOL has: the planner's runner when its list names this job, else standard."""
+    return ("${{ contains(fromJSON(needs.plan.outputs.pool_suites), '%s')"
+            " && fromJSON(needs.plan.outputs.pool_runner) || '%s' }}" % (job, LINUX))
+
+
 IMAGE_STEP = '''      - name: verify the selected Ubuntu image
         env:
           PAX_SELECTED_RUNNER: ${{ needs.plan.outputs.heavy_runner }}
@@ -67,7 +85,7 @@ def check_jobs(text):
     rows = []
     for job, block in job_blocks(text):
         label = selector(block)
-        want = (LINUX, FROM_PLAN) if job in HEAVY else (PINNED.get(job, LINUX),)
+        want = (LINUX, FROM_PLAN) if job in HEAVY else (from_pool(job),) if job in POOL else (PINNED.get(job, LINUX),)
         ok = label in want
         rows.append((ok, '%s runner/%s runs-on %s%s' % (
             'PASS' if ok else 'FAIL', job, label or '(none)',
@@ -105,6 +123,31 @@ def check_route(text):
     extra = sorted(job for job, block in blocks.items() if job not in HEAVY
                    and 'needs.plan.outputs.heavy_runner' in block)
     cases.append(('no-extra-consumers', not extra, 'extra consumers: ' + (' '.join(extra) or 'none')))
+    return [(ok, '%s runner/%s %s' % ('PASS' if ok else 'FAIL', name, detail)) for name, ok, detail in cases]
+
+
+def check_pool(text):
+    """The switch is read once, by the planner, beside the head repository; the sixteen alone use its answer."""
+    blocks = dict(job_blocks(text))
+    plan = blocks.get('plan', '')
+    step = plan.partition('      - name: the plan\n')[2].splitlines()
+    binding = (selector(plan) == LINUX and text.count('vars.PAX_POOL_') == 2
+               and all('      %s: ${{ steps.plan.outputs.%s }}' % (o, o) in plan.splitlines()
+                       for o in ('pool_runner', 'pool_suites'))
+               and all(line in step for line in (
+                   '          PAX_POOL_RUNNERS: ${{ vars.PAX_POOL_RUNNERS }}',
+                   '          PAX_POOL_SUITES: ${{ vars.PAX_POOL_SUITES }}',
+                   '          PAX_REPOSITORY: ${{ github.repository }}',
+                   '          PAX_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}')))
+    cases = [('pool-binding', binding, 'the planner reads the switch and the head repository on standard Ubuntu')]
+    for job in POOL:
+        block = blocks.get(job, '')
+        cases.append(('pool/' + job, selector(block) == from_pool(job) and block.count('.outputs.pool_') == 2
+                      and '    needs: [plan, runner-packages]' in block.splitlines(),
+                      'follows the planner by its own name, else ' + LINUX))
+    extra = sorted(job for job, block in blocks.items() if job not in POOL + ('plan',)
+                   and ('.outputs.pool_' in block or 'pax-pool' in block or 'self-hosted' in block))
+    cases.append(('no-extra-pool', not extra, 'extra consumers: ' + (' '.join(extra) or 'none')))
     return [(ok, '%s runner/%s %s' % ('PASS' if ok else 'FAIL', name, detail)) for name, ok, detail in cases]
 
 
@@ -185,6 +228,31 @@ jobs:
                       wired.replace(IMAGE_STEP, IMAGE_STEP.replace('        env:', '        if: false\n        env:')),
                       wired + '  extra:\n    runs-on: ' + FROM_PLAN + '\n',
                   )), 'refuses missing trust input, forced label, bypasses, and extra consumers'))
+    pooled = wired.replace(
+        '      heavy_runner: ${{ steps.plan.outputs.heavy_runner }}\n',
+        '      heavy_runner: ${{ steps.plan.outputs.heavy_runner }}\n'
+        '      pool_runner: ${{ steps.plan.outputs.pool_runner }}\n      pool_suites: ${{ steps.plan.outputs.pool_suites }}\n'
+    ).replace(
+        '          PAX_LARGE_RUNNER: ${{ vars.PAX_LARGE_RUNNER }}\n',
+        '          PAX_LARGE_RUNNER: ${{ vars.PAX_LARGE_RUNNER }}\n'
+        '          PAX_POOL_RUNNERS: ${{ vars.PAX_POOL_RUNNERS }}\n          PAX_POOL_SUITES: ${{ vars.PAX_POOL_SUITES }}\n'
+        '          PAX_REPOSITORY: ${{ github.repository }}\n'
+        '          PAX_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}\n')
+    for job in POOL:
+        pooled += f'  {job}:\n    needs: [plan, runner-packages]\n    runs-on: {from_pool(job)}\n    steps:\n      - run: true\n'
+    head = '          PAX_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}\n'
+    one = '    runs-on: ' + from_pool('mpx4-tcp')
+    odds = (pooled.replace(head, ''), pooled.replace(head, head.replace('github.event.pull_request.head.repo.full_name', 'github.repository')),
+            pooled.replace('pool_runner: ${{ steps.plan.outputs.pool_runner }}', 'pool_runner: \'["self-hosted","pax-pool"]\''),
+            pooled.replace(one, '    runs-on: [self-hosted, pax-pool]'),
+            pooled.replace(one, '    runs-on: ' + from_pool('mpx5-users')),
+            pooled.replace(one, '    runs-on: ${{ fromJSON(needs.plan.outputs.pool_runner) }}'),
+            pooled.replace(one, '    runs-on: ubuntu-24.04'),
+            pooled + '  extra:\n    runs-on: ' + from_pool('extra') + '\n',
+            pooled + '  extra:\n    runs-on: ubuntu-24.04\n    env:\n      SWITCH: ${{ vars.PAX_POOL_RUNNERS }}\n')
+    cases.append(('pool-bypasses', all(ok for ok, _ in check_jobs(pooled) + check_route(pooled) + check_pool(pooled))
+                  and all(odd != pooled and any(not ok for ok, _ in check_jobs(odd) + check_pool(odd)) for odd in odds),
+                  'refuses a lost or false head repository, a forced label, another job\'s name, and extra consumers'))
     for name, image_os, ok in [('os-release-24.04', 'ubuntu24', True), ('os-release-24.04', None, True),
                                ('os-release-24.04', 'ubuntu26', False), ('os-release-26.04', 'ubuntu26', False),
                                ('os-release-26.04', None, False), ('no-such-file', None, False)]:
@@ -221,7 +289,7 @@ def main(argv):
     rest = [a for a in argv if a != '--runner']
     workflow = Path(rest[0]) if rest else WORKFLOWS / 'ci.yml'
     text = workflow.read_text()
-    rows = check_jobs(text) + check_route(text)
+    rows = check_jobs(text) + check_route(text) + check_pool(text)
     if not rest:
         rows.append(check_workflows(p.name for p in WORKFLOWS.iterdir()))
     if runner:

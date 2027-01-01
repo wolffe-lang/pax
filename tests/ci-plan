@@ -137,6 +137,16 @@
       that sets its own, and with a step that logs in. While Docker Hub
       refuses the runners' own login, a run without the setting also fails
       at its first pull; once it accepts it again, only this row does.
+  P19 the project's own runners: a suite's job leaves GitHub's runner only
+      when PAX_POOL_RUNNERS is exactly `on`, PAX_POOL_SUITES names the
+      suite (unset: the sixteen KVM suites; a name outside them refuses
+      the whole list), and the event is a push, a dispatch or a pull
+      request whose head repository is this one. Each job's `runs-on` of
+      ci.yml is worked out from the planner's real output, for every job
+      and every combination: a pull request from a fork, or one whose
+      head repository is gone, moves no job whatever the variables say;
+      with the switch unset every job runs where it ran before there was
+      one; and no job outside the sixteen can reach the label.
 
 Exit 0 when every check passes, 1 otherwise.
 """
@@ -177,7 +187,8 @@ def plan(paths=None, **kw):
         args += ["--" + k.replace("_", "-"), v]
     env = {k: v for k, v in os.environ.items()
            if k not in ("EVENT", "ACTION", "LABEL", "LABELS", "BASE", "HEAD", "IN_TIER", "IN_SUITES", "IN_ACCEL",
-                        "PAX_CI_REF", "PAX_LARGE_RUNNER")}
+                        "PAX_CI_REF", "PAX_LARGE_RUNNER", "PAX_POOL_RUNNERS", "PAX_POOL_SUITES",
+                        "PAX_REPOSITORY", "PAX_HEAD_REPOSITORY")}
     if paths is not None:
         args += ["--paths-from", "-"]
     r = subprocess.run(args, input="\n".join(paths or []) + "\n", capture_output=True, text=True, env=env)
@@ -2052,6 +2063,113 @@ runner_case("pull-request", runner_paid, [("pull_request", "refs/pull/42/merge",
 runner_case("untrusted-ref", runner_paid, [(ev, "refs/heads/topic", False) for ev, _, _ in runner_events]
             + [("workflow_dispatch", "refs/tags/trunk", False), ("workflow_dispatch", "", False)],
             runner_std, "untrusted event or ref")
+
+# --- P19 the project's own runners --------------------------------------------------------------
+# Expected values are written out here, not read from the planner: the label, the sixteen and the jobs that run
+# elsewhere than on standard Ubuntu.
+POOL = ["self-hosted", "pax-pool"]
+POOL_HOME = "example/pax"
+POOL_TODAY = {j: "ubuntu-24.04" for j in JOBS}
+POOL_TODAY["macos-run"] = "macos-latest"
+POOL_RUNS_ON = re.compile(r"\$\{\{ contains\(fromJSON\(needs\.plan\.outputs\.pool_suites\), '([a-z0-9-]+)'\)"
+                          r" && fromJSON\(needs\.plan\.outputs\.pool_runner\) \|\| 'ubuntu-24\.04' \}\}")
+
+
+def runs_on(job, out):
+    """Where GitHub puts the job, given the planner's output lines. A form this does not know is an answer of its
+    own, equal to no expected one."""
+    found = re.findall(r"^    runs-on:[ \t]*(.*?)[ \t]*$", blocks[job], re.M)
+    if len(found) != 1:
+        return "%d runs-on lines" % len(found)
+    if found[0] == "${{ needs.plan.outputs.heavy_runner }}":
+        return out.get("heavy_runner", "no heavy_runner")
+    m = POOL_RUNS_ON.fullmatch(found[0])
+    if m:
+        try:
+            return json.loads(out["pool_runner"]) if m.group(1) in json.loads(out["pool_suites"]) else "ubuntu-24.04"
+        except (KeyError, ValueError) as e:
+            return "the planner's output has no usable pool lines (%r)" % e
+    return found[0] if "${{" not in found[0] else "unknown form " + found[0]
+
+
+def pool_plan(event, head, switch, names):
+    """The planner's output lines, run as the workflow runs it: everything in the environment."""
+    env = {"PATH": os.environ["PATH"], "EVENT": event, "PAX_REPOSITORY": POOL_HOME, "PAX_HEAD_REPOSITORY": head,
+           "PAX_CI_REF": "refs/heads/trunk" if event != "pull_request" else "refs/pull/42/merge",
+           "PAX_POOL_RUNNERS": switch, "PAX_POOL_SUITES": names}  # GitHub hands an unset variable over empty
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "github-output")
+        r = subprocess.run([PLAN, "--paths-from", "-", "--github-output", out], input="notes/px99.md\n", env=env,
+                           capture_output=True, text=True)
+        written = open(out).read() if os.path.exists(out) else ""
+    if r.returncode != 0 or written != r.stdout:
+        return {"error": "exit %d %s" % (r.returncode, r.stderr.strip()[-200:])}, r.stderr
+    return dict(line.split("=", 1) for line in written.splitlines()), r.stderr
+
+
+def pool_row(name, trials, moved, reason):
+    """Every job of the workflow under each trial (event, head repository, switch, suites): `moved` go to POOL, the
+    others where they run today."""
+    want = {j: POOL if j in moved else POOL_TODAY[j] for j in JOBS}
+    bad = []
+    for event, head, switch, names in trials:
+        out, err = pool_plan(event, head, switch, names)
+        odd = [j for j in JOBS if runs_on(j, out) != want[j]]
+        label = "%s, head %r, switch %r, suites %r" % (event, head, switch, names)
+        if "error" in out:
+            bad.append("%s: %s" % (label, out["error"]))
+        elif odd:
+            bad.append("%s: %d jobs, %s on %s" % (label, len(odd), odd[0], runs_on(odd[0], out)))
+        elif reason not in err:
+            bad.append("%s: the log does not say '%s'" % (label, reason))
+    row(not bad, "pool/" + name, "; ".join(bad[:3]) or "%d of %d jobs move in %d trials: %s"
+        % (len(moved), len(JOBS), len(trials), reason))
+
+
+POOL_OURS = [("push", ""), ("workflow_dispatch", ""), ("pull_request", POOL_HOME)]
+POOL_FORKS = [("pull_request", "fork/pax"), ("pull_request", "example/pax-fork"), ("pull_request", "")]
+POOL_OTHER = [("schedule", ""), ("pull_request_target", POOL_HOME), ("pull_request_target", "fork/pax"),
+              ("workflow_run", ""), ("", "")]
+POOL_ONE = "mpx4-tcp mpx5-users"
+pool_row("unset", [(e, h, "", "") for e, h in POOL_OURS + POOL_FORKS + POOL_OTHER], [], "PAX_POOL_RUNNERS is not on")
+pool_row("unset-with-suites", [(e, h, "", POOL_ONE) for e, h in POOL_OURS + POOL_FORKS], [], "PAX_POOL_RUNNERS is not on")
+pool_row("off", [(e, h, "off", "") for e, h in POOL_OURS + POOL_FORKS], [], "PAX_POOL_RUNNERS is not on")
+pool_row("garbage-switch", [(e, h, s, "") for e, h in (POOL_OURS[2], POOL_FORKS[0])
+                            for s in ("ON", "true", "1", " on", "on off", "pax-pool", '["self-hosted","pax-pool"]')],
+         [], "PAX_POOL_RUNNERS is not on")
+pool_row("on", [(e, h, "on", "") for e, h in POOL_OURS], KVM16, "the project's own runners")
+pool_row("on-named", [(e, h, "on", POOL_ONE) for e, h in POOL_OURS], POOL_ONE.split(), "the project's own runners")
+pool_row("on-prefix", [("push", "", "on", "mpx5-users-ahci")], ["mpx5-users-ahci"], "the project's own runners")
+pool_row("fork", [(e, h, "on", n) for e, h in POOL_FORKS for n in ("", POOL_ONE)], [], "not this repository's own branch")
+pool_row("other-event", [(e, h, "on", "") for e, h in POOL_OTHER], [], "not this repository's own branch")
+# A name outside the sixteen: the jobs that stay on GitHub's runners for good, a suite outside the list, and no job.
+pool_row("garbage-suites", [(e, h, "on", n) for e, h in (POOL_OURS[2],)
+                            for n in ("nightly-red", "plan", "tier", cp.PACKAGE_JOB, "macos-run", "mpx5-yew", "proof",
+                                      "mpx4-tcp proof", "mpx4-tcp,mpx5-users", "all", "*", " ", '["mpx4-tcp"]')],
+         [], "WARNING: refusing PAX_POOL_SUITES")
+
+
+def pool_reach(outputs):
+    """The jobs some planner output could send to the label: here, one that claims every job of the workflow."""
+    return [j for j in JOBS if "self-hosted" in runs_on(j, outputs)]
+
+
+POOL_CLAIM = {"heavy_runner": "ubuntu-24.04", "pool_runner": json.dumps(POOL), "pool_suites": json.dumps(JOBS)}
+got = pool_reach(POOL_CLAIM)
+unknown = [j for j in JOBS if runs_on(j, POOL_CLAIM) not in (POOL, POOL_TODAY[j])]
+row(sorted(got) == sorted(KVM16) and not unknown, "pool/reach",
+    "an output naming every job moves the sixteen alone%s" % (
+        "" if sorted(got) == sorted(KVM16) and not unknown else " (moves %s; unknown %s)" % (
+            " ".join(got) or "none", " ".join(unknown) or "none")))
+# The check in the planner alone, every head against every switch and list, so that no pair escapes the trials above.
+pool_runner = getattr(cp, "pool_runner", None)
+odd = ["tools/ci-plan has no pool_runner"] if pool_runner is None else [
+    "%s %r %r %r" % t for t in ((e, h, s, n) for e, h in POOL_FORKS + POOL_OTHER
+                                 for s in ("", "off", "on", "ON", "true") for n in ("", POOL_ONE, "proof", " ".join(KVM16)))
+    if pool_runner(t[2], t[3], t[0], t[1], POOL_HOME)[:2] != ("ubuntu-24.04", [])]
+if pool_runner is not None:
+    odd += ["an unnamed repository, %s" % e for e in ("pull_request",) if pool_runner("on", "", e, "", "")[1]]
+row(not odd, "pool/never-a-fork", "; ".join(odd[:3]) or "no variable moves a job for a fork, a vanished head or another event")
 
 print("ci-plan: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 sys.exit(1 if fails else 0)
