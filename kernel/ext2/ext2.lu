@@ -6172,10 +6172,74 @@ fn xw_read_node(v: u64, blk: u64) -> u64 {
     a
 }
 
+/// What is wrong with entry `i` of leaf `node` by itself and after the entry before it: 0 nothing, 1 it is empty, out of
+/// order or outside the volume, 2 it is on the volume's metadata or journal.
+fn xw_leaf_wrong(v: u64, node: u64, i: u64) -> u64 {
+    let e = xw_ent(node, i)
+    let len = xw_len(e)
+    let pl = r32(e + 8)
+    if len == 0 || r16(e + 6) != 0 || pl < vw(v, V_FIRST) || pl + len > vw(v, V_BLOCKS) {
+        return 1
+    }
+    if i > 0 && r32(e) < r32(xw_ent(node, i - 1)) + xw_len(xw_ent(node, i - 1)) {
+        return 1
+    }
+    if meta(v, pl, len) || (vw(v, V_JNL) != 0 && journal.holds(v, pl, len)) { 2 } else { 0 }
+}
+
+/// Whether entry `i` of index node `node` is wrong: out of order after the one before it, or its child outside the volume
+/// or on its metadata or journal.
+fn xw_index_wrong(v: u64, node: u64, i: u64) -> bool {
+    let e = xw_ent(node, i)
+    let c = r32(e + 4)
+    r16(e + 8) != 0 || c < vw(v, V_FIRST) || c >= vw(v, V_BLOCKS) || meta(v, c, 1) || (vw(v, V_JNL) != 0 && journal.holds(v, c, 1)) || (i > 0 && r32(e) <= r32(xw_ent(node, i - 1)))
+}
+
+/// Entries [from, to) of leaf or index node `node` checked: 0, or -EUCLEAN with the first wrong one said.
+fn xw_check(v: u64, ino: u64, node: u64, leaf: bool, from: u64, to: u64) -> u64 {
+    var i = from
+    while i < to {
+        let wrong = if leaf { xw_leaf_wrong(v, node, i) } else if xw_index_wrong(v, node, i) { 3 } else { 0 }
+        if wrong != 0 {
+            let s = r32(xw_ent(node, i))
+            return if wrong == 1 {
+                xw_bad(v, ino, "the writer met an extent that is empty, out of order or outside the volume, logical block", s)
+            } else if wrong == 2 {
+                xw_bad(v, ino, "the writer met an extent on the volume's metadata or journal, logical block", s)
+            } else {
+                xw_bad(v, ino, "the writer met an index entry out of order or whose child is outside the volume, key", s)
+            }
+        }
+        i += 1
+    }
+    put_vw(v, V_LOOKED, vw(v, V_LOOKED) + to - from)
+    0
+}
+
+/// The first of node `node`'s `n` entries whose key is past `f`, `n` when none is: by halves, for a node in order.
+fn xw_past(v: u64, node: u64, n: u64, f: u64) -> u64 {
+    var lo: u64 = 0
+    var hi = n
+    var looked: u64 = 0
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        looked += 1
+        if r32(xw_ent(node, mid)) > f {
+            hi = mid
+        } else {
+            lo = mid + 1
+        }
+    }
+    put_vw(v, V_LOOKED, vw(v, V_LOOKED) + looked)
+    lo
+}
+
 /// The path to logical block `f` of inode `ino` (a file, directory or slow link with EXTENTS_FL) into `p`:
 /// each level's block, entries, eh_max and the entry taken (the last whose key is at most `f`, else
 /// the first); at the leaf, what `f` is and the entries beside it. Each node is checked whole before its
-/// child is read, as `xmap` checks it. 0; -EINVAL (no such file), -EUCLEAN (damage), -EIO (a read).
+/// child is read, as `xmap` checks it, and its buffer marked so (kernel/block's `note_checked`). While the mark holds,
+/// only this writer has changed the node, by entries it had checked or made: then the entries this walk uses are
+/// checked, the one taken and the one on each side, whatever the node's size. The inode's own four always are. 0; -EINVAL (no such file), -EUCLEAN (damage), -EIO (a read).
 fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
     let a = inode(v, ino)
     if a == 0 {
@@ -6186,9 +6250,6 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
     if (kind != S_IFREG && kind != S_IFLNK && kind != S_IFDIR) || r32(a + I_FLAGS) & EXTENTS_FL == 0 {
         return neg(EINVAL)
     }
-    let first = vw(v, V_FIRST)
-    let blocks = vw(v, V_BLOCKS)
-    let jnl = vw(v, V_JNL) != 0
     var node = a + I_BLOCK
     var cap: u64 = 4
     var want: u64 = BAD
@@ -6211,33 +6272,38 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
         put_xw_lv(p, l, 0, blk)
         put_xw_lv(p, l, 1, n)
         put_xw_lv(p, l, 2, mx)
-        put_vw(v, V_LOOKED, vw(v, V_LOOKED) + n) // each is checked
-        if depth == 0 {
+        let leaf = depth == 0
+        let known = l != 0 && block.checked(vw(v, V_DEV), blk, bs(v))
+        if !known {
+            let w = xw_check(v, ino, node, leaf, 0, n)
+            if w != 0 {
+                return w
+            }
+            if l != 0 {
+                block.note_checked(vw(v, V_DEV), blk, bs(v), true)
+            }
+        }
+        let past = xw_past(v, node, n, f)
+        if known {
+            let from = if past > 1 { past - 2 } else { 0 }
+            let end = past + (if leaf { 2 } else { 1 })
+            let to = if end < n { end } else { n }
+            let w = xw_check(v, ino, node, leaf, from, to)
+            if w != 0 {
+                block.note_checked(vw(v, V_DEV), blk, bs(v), false) // and the next walk checks it whole
+                return w
+            }
+        }
+        if leaf {
+            // the last extent that begins at or before `f`, when it reaches it; else the first past it
             var hit: u64 = 0
-            var at = n
-            var end: u64 = 0
-            var i: u64 = 0
-            while i < n {
-                let e = xw_ent(node, i)
-                let s = r32(e)
-                let len = xw_len(e)
-                let pl = r32(e + 8)
-                if len == 0 || r16(e + 6) != 0 || pl < first || pl + len > blocks || (i > 0 && s < end) {
-                    return xw_bad(v, ino, "the writer met an extent that is empty, out of order or outside the volume, logical block", s)
+            var at = past
+            if past > 0 {
+                let e = xw_ent(node, past - 1)
+                if f < r32(e) + xw_len(e) {
+                    hit = if xw_un(e) { 2 } else { 1 }
+                    at = past - 1
                 }
-                if meta(v, pl, len) || (jnl && journal.holds(v, pl, len)) {
-                    return xw_bad(v, ino, "the writer met an extent on the volume's metadata or journal, logical block", s)
-                }
-                if hit == 0 && at == n {
-                    if f >= s && f < s + len {
-                        hit = if xw_un(e) { 2 } else { 1 }
-                        at = i
-                    } else if s > f {
-                        at = i
-                    }
-                }
-                end = s + len
-                i += 1
             }
             put_xw_lv(p, l, 3, at)
             if hit == 0 && at < n { w32(p + XW_NEXT, r32(xw_ent(node, at))) }
@@ -6251,22 +6317,7 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
         if n == 0 {
             return xw_bad(v, ino, "the writer met an index node with no entries, logical block", f)
         }
-        var pick: u64 = 0
-        var prevk: u64 = 0
-        var i: u64 = 0
-        while i < n {
-            let e = xw_ent(node, i)
-            let k = r32(e)
-            let c = r32(e + 4)
-            if r16(e + 8) != 0 || c < first || c >= blocks || meta(v, c, 1) || (jnl && journal.holds(v, c, 1)) || (i > 0 && k <= prevk) {
-                return xw_bad(v, ino, "the writer met an index entry out of order or whose child is outside the volume, key", k)
-            }
-            if k <= f {
-                pick = i
-            }
-            prevk = k
-            i += 1
-        }
+        let pick = if past > 0 { past - 1 } else { 0 }
         put_xw_lv(p, l, 3, pick)
         if pick + 1 < n { w32(p + XW_NEXT, r32(xw_ent(node, pick + 1))) } // a deeper level's is nearer
         let child = r32(xw_ent(node, pick) + 4)
@@ -6619,7 +6670,13 @@ fn xw_node(v: u64, tok: u64, ino: u64, p: u64, l: u64) -> u64 {
         let a = xw_inode(v, tok, ino)
         return if a == 0 { 0 } else { a + I_BLOCK }
     }
-    journal.x_modify(v, tok, xw_lv(p, l, 0))
+    let blk = xw_lv(p, l, 0)
+    let known = block.checked(vw(v, V_DEV), blk, bs(v))
+    let a = journal.x_modify(v, tok, blk)
+    if a != 0 && known {
+        block.note_checked(vw(v, V_DEV), blk, bs(v), true) // what this step stores the walk has checked, or the step made
+    }
+    a
 }
 
 /// Group g's free-block count and the superblock's moved by one (`up`: a block freed). 0 or -EIO.
@@ -6761,6 +6818,9 @@ fn xw_insert(v: u64, tok: u64, ino: u64, p: u64) -> u64 {
         let nn = journal.x_modify(v, tok, nb)
         if nn == 0 {
             return neg(EIO)
+        }
+        if l == 0 || block.checked(vw(v, V_DEV), xw_lv(p, l, 0), bs(v)) {
+            block.note_checked(vw(v, V_DEV), nb, bs(v), true) // it gets entries of a node that was checked, and the step's own
         }
         w16(nn, EH_MAGIC)
         w16(nn + 4, room)
@@ -7223,7 +7283,12 @@ fn xw_cut(v: u64, ino: u64, keep: u64, now: u64, p: u64) -> u64 {
         if node == 0 {
             return neg(EIO)
         }
-        let e = xw_ent(if d == 0 { node + I_BLOCK } else { node }, j - 1)
+        let at = if d == 0 { node + I_BLOCK } else { node }
+        let w = xw_check(v, ino, at, true, j - 1, j) // the walk checked the last one alone, in a leaf checked before
+        if w != 0 {
+            return w
+        }
+        let e = xw_ent(at, j - 1)
         let s = r32(e)
         let len = xw_len(e)
         let pl = r32(e + 8)
