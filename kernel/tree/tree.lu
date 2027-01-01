@@ -2813,15 +2813,15 @@ fn vmark(i: u64, on: bool) {
 /// All it keeps is the number, so it may give up the kernel lock on the way: when it goes on, the record it was at may be
 /// free or another volume's (it asks `side` again), and it still meets, in order, each one that is there from there on.
 fn vrec_from(i: u64) -> u64 {
-    var p = set_next(SET_DISK, i / NUM)
-    if p == NONE { return NONE }
-    if p == i / NUM {
+    var p = i / NUM
+    // mostly in the page the walk is in: one word says that page is there and has such a record, the next which
+    if i < st_now(S_NEXT) && (rd(set_word(SET_DISK, 0, p / 64)) >> (p % 64)) & 1 != 0 {
         let b = low_bit(rd(page_va(p) + PH_DISK * 8), i % NUM)
         if b != 64 { return p * NUM + b }
-        p = set_next(SET_DISK, p + 1)
-        if p == NONE { return NONE }
+        p += 1
     }
-    p * NUM + low_bit(rd(page_va(p) + PH_DISK * 8), 0)
+    p = set_next(SET_DISK, p)
+    if p == NONE { NONE } else { p * NUM + low_bit(rd(page_va(p) + PH_DISK * 8), 0) }
 }
 
 /// px63: whether inode `i` is a volume's (kernel/ext2's), not the memory's.
@@ -4490,6 +4490,7 @@ pub fn shared_pending() -> bool {
 
 /// The marked pages of volume `v`'s files that the writeback at the halt left, counted as lost (`shared_lost`).
 fn lost_vol(v: u64) {
+    if st(S_SHARED) == 0 { return }
     var i = vrec_from(0)
     while i != NONE {
         if (side(i) >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 {
@@ -4499,8 +4500,10 @@ fn lost_vol(v: u64) {
     }
 }
 
-/// Every marked file of volume `v` written back: 0 or the first error (the others are written all the same).
+/// Every marked file of volume `v` written back: 0 or the first error (the others are written all the same). Nothing to walk
+/// while no record is marked.
 fn writeback_vol(v: u64) -> u64 {
+    if st(S_SHARED) == 0 { return 0 }
     var err: u64 = 0
     var i = vrec_from(0)
     while i != NONE {
