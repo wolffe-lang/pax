@@ -1301,7 +1301,7 @@ host to replay what the console drew. A row that prints nothing fails. The suite
 
 - A pull request's push runs the suites its change can affect (`tools/ci-plan`, `tools/ci-tiers.map`) on one leg,
   native BIOS; a change to CI itself runs every suite on that leg, which is the merge gate's shape, so that run is
-  `tier full` and adding the label afterwards starts no second run at the same head. A change to the kernel's core,
+  `tier full` without the label. A change to the kernel's core,
   the scheduler, the timer, or the interrupt or syscall entry runs every suite on every leg (`tier all`): a merge
   gated on `tier full` buys a `tier all` trunk push after it, so a pull request that takes one gate run is cheaper
   gated on all (about 2,700 Linux job-minutes against 860 + 2,700; the break-even is about 1.5 gate runs). A pull
@@ -1310,7 +1310,15 @@ host to replay what the console drew. A row that prints nothing fails. The suite
   build's inlining).
 - The `full-matrix` label runs every suite on the merge leg (`tier full`); the nightly and a dispatch run every suite on
   every compiler and firmware leg (`tier all`). Merging needs a green `tier full` or `tier all` run at the head.
-  If the planner fails, is cancelled, or times out, the tier verdict fails as `tier not run`, not as a suite failure.
+  If the planner fails or times out, the tier verdict fails as `tier not run`, not as a suite failure.
+- A pull request has one live run. A new push and the `full-matrix` label each cancel the run before them; any other
+  label starts a run that does nothing and cancels nothing. Add the label when opening the pull request, or not at all
+  when its run is `tier full` or `tier all` already: adding it in the middle of such a run starts that run again. At a
+  head where the tier is green already, the label runs nothing.
+- A cancelled run starts no further job, and its verdict is skipped. GitHub shows a skipped check in grey and does not count it
+  as a failure, so a page without red is not enough to merge: look for `tier full` or `tier all` with the conclusion
+  `success` at the exact head. `REPO=wolffe-lang/pax SHA=<head> tools/ci-covered` asks that question, and
+  `covered=none` means do not merge.
 - Merges are fast-forwards, so a push to trunk runs nothing after a green `tier all` at its head and every leg
   otherwise, a green `tier full` included: twelve suites boot the native leg in a step of their own beside the
   plan's legs, so the legs a `tier full` run did not run cannot run alone, and the planner refuses any plan that
@@ -1399,10 +1407,11 @@ host to replay what the console drew. A row that prints nothing fails. The suite
   A job whose own restore misses after that key was filled (a cache fault, or a repeat of single jobs after
   the entry has expired) logs a warning and fetches its own set, held to the same digests. The filling job reads
   its key back and fails without it, and then no suite starts, so all suites cannot miss at once unnoticed.
-  One job fills a cold key from the dated Noble snapshot, or the live archive if it still serves exactly
-  those bytes. It runs on a trunk push even when the planner has no suites to run: later pull requests can
-  then see the trunk cache. The scheduled run checks all lock sets against its current image and reports
-  the snapshot date; age alone does not change the lock. A weekly incompatibility is a nightly failure.
+  The plan job looks the key up, and only when it is missing does one more job fill it, from the dated Noble
+  snapshot, or the live archive if it still serves exactly those bytes. A trunk push fills a missing key even when
+  the planner has no suites to run: later pull requests can then see the trunk cache. The scheduled run always
+  runs that job, which checks all lock sets against its current image and reports the snapshot date; age alone
+  does not change the lock. A weekly incompatibility is a nightly failure.
   To renew the lock deliberately, run `tools/renew-ci-packages --snapshot YYYYMMDDTHHMMSSZ --runner
   ubuntu24/IMAGE_VERSION` with the Ubuntu archive keyring and Python 3.11 or newer. Review the package
   and dependency diff, check all sets on the old and new runner images, and commit the lock. The tool
