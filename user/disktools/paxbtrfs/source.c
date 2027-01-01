@@ -31,7 +31,7 @@ long paxbtrfs_kind(void) {
 /* A descriptor, or -errno. `want` is the kind just seen: another by now is refused. */
 long paxbtrfs_open(long want) {
     struct stat st;
-    int fd = open(path, O_RDONLY | O_NONBLOCK | (want == 1 ? O_EXCL : 0));
+    int fd = open(path, O_RDONLY | O_NONBLOCK | 0);
     if (fd < 0) return -errno;
     if (fstat(fd, &st) < 0 || kind(&st) != want) {
         close(fd);
