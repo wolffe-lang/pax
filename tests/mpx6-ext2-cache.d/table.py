@@ -15,6 +15,7 @@ memory, one address space, and a count of every frame taken and given.
   TABLE-READERS   a page goes back only after the readers without the kernel lock are gone
   TABLE-EDGE      a file made and removed 100 times where a page is just full: at most one page is taken for it
   TABLE-HOLE      40 files in the middle removed and 40 made: the numbers go no higher, and no other record changes
+  TABLE-LIVES     whether a number has a file can be asked when the file is gone, and when its page is gone too
   TABLE-REFUSED   no frame to be had: no file, nothing counted; with a frame again, the file is made
 
   python3 -I -B tests/mpx6-ext2-cache.d/table.py LUPIN [TREE.lu]
@@ -270,6 +271,26 @@ CASES = (
     }
     well(0)
 '''),
+    ('TABLE-LIVES', 200, '''    var made: List[u64] = []
+    var k: u64 = 0
+    while k < 200 {
+        (mut made).push(file(k + 100))
+        k += 1
+    }
+    let last = made[199]
+    inode_free(made[10])
+    if lives(made[10]) || !lives(made[9]) || !lives(made[11]) || !lives(0) { return 1 }
+    k = 20
+    while k < 200 {
+        inode_free(made[k as int])
+        if lives(made[k as int]) { return 2 }
+        k += 1
+    }
+    if lives(last) || lives(word(S_NEXT)) || lives(NONE) || !lives(made[19]) { return 3 }
+    let i = file(5)
+    if i != made[10] || !lives(i) { return 4 }
+    well(0)
+'''),
     ('TABLE-REFUSED', 200, '''    store(EMPTY, 1)
     var k: u64 = 0
     var last: u64 = 0
@@ -292,11 +313,12 @@ SAYS = {20: 'an address of the table with no page under it', 21: 'an address bel
         28: 'a record holds what was not put in it', 99: 'the root is not number 0'}
 
 
-def program(source, frames, body, lowered=False):
+def program(source, frames, body, lowered=False, more=()):
     """(the program, None) or (None, why). `lowered`: MAX_INODES, if the source has it, at 512."""
-    real = [give_back.function(source, n) for n in REAL]
+    names = REAL + more
+    real = [give_back.function(source, n) for n in names]
     if None in real:
-        return None, f'kernel/tree/tree.lu does not define fn {REAL[real.index(None)]}'
+        return None, f'kernel/tree/tree.lu does not define fn {names[real.index(None)]}'
     real += [h for h in (give_back.function(source, n) for n in HELP) if h]
     text = FAKES + '\n'.join(real).replace('panic.fail(', 'panic_fail(').replace('sched.readers_gone(', 'sched_readers_gone(')
     text = text.replace('frames.alloc_for(sched.self_root()) else 0', '0')  # only for a volume's record past the tree's share: not asked here
@@ -333,7 +355,7 @@ def main():
     good = 0
     with tempfile.TemporaryDirectory(prefix='table-') as tmp:
         for name, frames, body in CASES:
-            text, why = program(source, frames, body, name == 'TABLE-MANY')
+            text, why = program(source, frames, body, name == 'TABLE-MANY', ('lives',) if name == 'TABLE-LIVES' else ())
             if text:
                 case = Path(tempfile.mkdtemp(dir=tmp)) / 'main.lu'  # the interpreter takes every file of a directory as one module
                 case.write_text(text)
