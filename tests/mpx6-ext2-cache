@@ -15,7 +15,8 @@
 # needs a guest fast enough to fill the cache between two of the flusher's
 # turns: rows.py says why). The tar row runs only when --rows names it: it
 # needs BusyBox, by digest (rows.py says how). Exit 0 when every row held,
-# 1 otherwise, 2 on a usage or tool error.
+# 1 otherwise, 2 on a usage or tool error, and 2 when no row failed but one could not be judged, the host being too
+# slow for its scene (HOST-SLOW): not green, run it again.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../tools/lib.sh"

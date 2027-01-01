@@ -437,7 +437,7 @@ def iocount_take(on=True, plant=None, src="split", mem="right"):
     return "\n".join(lines) + "\n"
 
 
-def run_case(rows, takes, method="klock", row="klock2"):
+def run_case(rows, takes, method="klock", row="klock2", share=None):
     """The real Suite.klock (or klockhold) on `row` with `takes` (serial texts, one a boot): (lines said, boots asked
     for, failed)."""
     said = []
@@ -452,6 +452,9 @@ def run_case(rows, takes, method="klock", row="klock2"):
             self.iocount_disk = Path("/nonexistent/iocount.img")  # px261
             self.left = list(takes)
             self.boots = 0
+            if share:  # (ms the guest ran, ms it waited for a processor of the host)
+                self.share = rows.HOSTSHARE.Share()
+                self.share.ran, self.share.waited = share
             # FETCH-EIO's: the file's inode as made, and its test build's kernel
             self.paths = [rows.FETCH_FILE[len("/mnt"):]] if hasattr(rows, "FETCH_FILE") else []
             self.before = [(FF_INO, 0o100644, 0, 0)]
@@ -494,11 +497,11 @@ def verdicts(said, name):
     return out
 
 
-def check(rows, title, takes, want_boots, want_failed, expect, method="klock", row="klock2", text=None):
+def check(rows, title, takes, want_boots, want_failed, expect, method="klock", row="klock2", text=None, share=None):
     """`expect`: {row: [words in order]} for the lines naming it (PASS, FAIL, HOST-FAULT, HOST-UNSOUND, XRED);
     `text`: {row: [strings]} each of which one of its lines must hold."""
     try:
-        said, boots, failed = run_case(rows, takes, method, row)
+        said, boots, failed = run_case(rows, takes, method, row, share)
     except Exception as e:  # a case the suite cannot run at all is a failed case, never a crash of the proof
         said, boots, failed = [f"EXCEPTION {type(e).__name__}: {e}"], -1, -1
     why = []
@@ -520,6 +523,43 @@ def check(rows, title, takes, want_boots, want_failed, expect, method="klock", r
         for line in said:
             print("    | " + line[:220])
     return not why
+
+
+def host_slow(rows):
+    """The host-slow rule on the real Suite: each side of the factor, what it leaves alone, the other two scenes, and the suite's end."""
+    hold, good = "FLUSH-HOLD-klockhold", 0
+    wrong = hold_take(flush=0, victim=0, meta_write=0, under_us=300)  # no wait under the lock: the scene did not happen
+    cases = [
+        ("waited 3.001 times as long: not judged, not failed, its figure and its words said", wrong, (1000, 3001), 0, ["HOST-SLOW"],
+         ["ran 1000 ms and waited 3001 ms", "not green", "It would have said: "]),
+        ("waited 3 times as long, the factor itself: FAIL", wrong, (1000, 3000), 1, ["FAIL"], []),
+        ("waited twice as long: a wrong verdict stays FAIL", wrong, (10716, 21248), 1, ["FAIL"], []),
+        ("a host that does not count: FAIL", wrong, (None, None), 1, ["FAIL"], []),
+        ("red as predicted on a slow host: XRED as ever", hold_take(), (1000, 9000), 0, ["XRED"], []),
+        ("another hold than the row's, on a slow host: FAIL, for that is no scene", hold_take(hold_ms=HOLD_MS + 1), (1000, 9000), 1, ["FAIL"], []),
+    ]
+    for title, text, share, failed, words, holds in cases:
+        good += check(rows, "host-slow: " + title, [text], 1, failed, {hold: words}, "klockhold", "klockhold", {hold: holds}, share)
+    said, real = [], rows.say
+    rows.say = said.append
+    try:
+        for share in ((1000, 9000), (1000, 2000)):
+            s = rows.Suite.__new__(rows.Suite)
+            s.tier, s.fw, s.failed, s.share = "native", "bios", 0, rows.HOSTSHARE.Share()
+            s.share.ran, s.share.waited = share
+            for name in ("WAITREC-OTHER-HOLDER-waitrec", "WAITREC-SLOW-READ-waitread", "WAITREC-BOOKS-waitrec"):
+                s.scene_row(name, False, "canned")
+                s.scene_row(name, True, "canned")
+    finally:
+        rows.say = real
+    got = [line.split(" ", 1)[0] for line in said]
+    ok = got == ["HOST-SLOW", "PASS", "HOST-SLOW", "PASS", "FAIL", "PASS"] + ["FAIL", "PASS"] * 3
+    print(("PASS" if ok else "FAIL") + " ROWS-SELFTEST host-slow: the two wait-record scenes, and a row that is none" + ("" if ok else f": {got}"))
+    ends = [rows.outcome(*a) for a in ((0, 0, 0), (0, 0, 2), (1, 0, 2), (2, 1, 0))]
+    end = [e[1] for e in ends] == [0, 2, 1, 1] and ends[0][0] == "PASS" and ends[1][0].startswith("NOT-JUDGED (2 HOST-SLOW") and ends[2][0] == "FAIL (1 rows; 2 HOST-SLOW)" \
+        and ends[3][0] == "FAIL (2 rows; 1 HOST-UNSOUND)"
+    print(("PASS" if end else "FAIL") + " ROWS-SELFTEST host-slow: the suite ends 0 green, 2 not judged, 1 with any FAIL" + ("" if end else f": {ends}"))
+    return good + ok + end, len(cases) + 2
 
 
 def klockwt_cases(rows):
@@ -1031,8 +1071,9 @@ def main():
     mixed_good, mixed_total = klockwt_mixed(rows)
     bad_good, bad_total = klockwt_bad_receipts(rows)
     ovmf_good, ovmf_total = check_ovmf(rows)
-    good += wt_good + check_coverage(rows) + mixed_good + bad_good + ovmf_good
-    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + len(fetch) + len(twin) + len(fault) + len(stat) + len(iocases) + len(readcoh) + len(readro) + 1 + 1
+    slow_good, slow_total = host_slow(rows)
+    good += wt_good + check_coverage(rows) + mixed_good + bad_good + ovmf_good + slow_good
+    total = len(cases) + 1 + len(witness) + 1 + 1 + wt_total + 2 + mixed_total + bad_total + ovmf_total + slow_total + len(fetch) + len(twin) + len(fault) + len(stat) + len(iocases) + len(readcoh) + len(readro) + 1 + 1
     good += frozen
     print(f"ROWS-SELFTEST cases={total} {'ok' if good == total else f'failed={total - good}'}")
     return 0 if good == total else 1
