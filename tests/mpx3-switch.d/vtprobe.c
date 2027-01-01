@@ -181,6 +181,18 @@ static void ask(const char *who, int fd) {
         s.mask & 6, mode, m, act, wait);
 }
 
+/* SIGALRM from a child: PAX has no alarm(2) yet. */
+static pid_t signal_after(int seconds) {
+    pid_t p = fork();
+    if (!p) { usleep(seconds * 1000000); _exit(kill(getppid(), SIGALRM) != 0); }
+    return p;
+}
+
+static void quiet(pid_t bell) {
+    kill(bell, SIGKILL);
+    waitpid(bell, 0, 0);
+}
+
 static void calls(void) {
     ask("root on tty1", one);
     ask("root on tty2", two);
@@ -203,14 +215,15 @@ static void calls(void) {
     /* A wait for a terminal that is not shown: ended by a signal, and by the switch. */
     struct sigaction sa = {.sa_handler = nothing};
     sigaction(SIGALRM, &sa, 0);
-    alarm(1);
+    pid_t bell = signal_after(1);
     say("WAITACTIVE 2, a signal after 1 s: %ld", err(ioctl(one, WAITACTIVE, 2)));
+    quiet(bell);
     pid_t p = fork();
     if (!p) { usleep(300000); _exit(ioctl(two, ACTIVATE, 2) != 0); }
     long long t = now();
-    alarm(5);
+    bell = signal_after(5);
     r = err(ioctl(one, WAITACTIVE, 2));
-    alarm(0);
+    quiet(bell);
     say("WAITACTIVE 2, another process goes there: %ld, %s", r, now() - t < 4000 ? "woken" : "not woken");
     waitpid(p, 0, 0);
     say("to 1: %ld", go(1));
