@@ -61,10 +61,12 @@ release) on one firmware (BIOS, UEFI); every leg is four.
         unless it says full or pr). Never `full` or `all`, whatever it
         names: a green `tier full` says every suite ran.
   noop  a pull request's `labeled` event for a label other than
-        `full-matrix`: nothing runs. Also the `full-matrix` label's own
-        event at a head whose paths choose every suite or a FULL path:
-        the push's run at that head is already the full (or all) run,
-        and a second one would repeat it.
+        `full-matrix`: nothing runs, in a concurrency group of its own.
+        The `full-matrix` label's own run is in the pull request's one
+        group and has cancelled the run it found there, so it plans as a
+        labelled push does, whatever that run was doing. It is a noop
+        only when tools/ci-covered finds the tier it would run green at
+        this head already.
 
 WHICH SUITES A PATH SELECTS (the pr tier). The union of:
   - every rule of tools/ci-tiers.map whose glob matches the path;
@@ -465,8 +467,7 @@ def plan(a):
         log.append("%s: all" % ev)
         return result("all", set(suites), "")
     labelled = FULL_LABEL in labels
-    # The label's own event: the push that made this head started a run
-    # already, and planned it from the same paths.
+    # The label's own event.
     added = a.action == "labeled" and a.label == FULL_LABEL
 
     # A pull request's paths are read with the label too: a FULL path
@@ -496,15 +497,14 @@ def plan(a):
         log.append("%s -> %s  [%s]" % (p, "FULL" if p in full else (" ".join(s for s in suites if s in got) or "nothing"), "; ".join(why)))
         chosen |= got
     every = chosen >= set(suites)
-    if full and added:
-        log.append("%d path(s) FULL: the push's run at this head is all; the %s label adds none: noop" % (len(full), FULL_LABEL))
+    # The label's run has cancelled the one before it (ci.yml's concurrency group): only a finished, green run at
+    # this head stands for it.
+    if added and (a.covered == "all" or a.covered == "full" and not full):
+        log.append("the %s label: this head's tier %s is green already: noop" % (FULL_LABEL, a.covered))
         return result("noop", set(), PR_LEGS)
     if full:
         log.append("%d path(s) FULL: all%s" % (len(full), " (the %s label as well)" % FULL_LABEL if labelled else ""))
         return result("all", set(suites), "")
-    if every and added:
-        log.append("every suite on the pull-request leg: the push's run at this head is full; the %s label adds none: noop" % FULL_LABEL)
-        return result("noop", set(), PR_LEGS)
     if labelled:
         log.append("the %s label: full, every suite on the merge legs ('%s')" % (FULL_LABEL, MERGE_LEGS))
         return result("full", set(suites), MERGE_LEGS)
@@ -611,6 +611,7 @@ def main():
     ap.add_argument("--suites", default=env("IN_SUITES"))
     ap.add_argument("--covered", default=env("COVERED") or None)
     ap.add_argument("--schedule", default=env("SCHEDULE") or None)
+    ap.add_argument("--packages-cached", default=env("PACKAGES_CACHED"))
     ap.add_argument("--accel", default=env("IN_ACCEL") or None)
     ap.add_argument("--github-output")
     ap.add_argument("--json", action="store_true")
@@ -620,8 +621,12 @@ def main():
     if a.accel is not None and a.accel not in ACCELS:
         die("--accel takes kvm or tcg")
     r = plan(a)
-    # Even a trunk push whose suite plan is noop seeds the key for later PRs.
+    # Even a trunk push whose suite plan is noop seeds the key for later PRs. A key that is there already needs no
+    # job; the schedule's job also checks every package set, so it always runs.
     r["packages"] = "yes" if a.event in ("push", "schedule") or set(r["suites"]) - NO_RUNNER_PACKAGES else "no"
+    if r["packages"] == "yes" and a.packages_cached == "true" and a.event != "schedule":
+        r["packages"] = "no"
+        r["log"].append("the locked packages are in the cache: no %s job" % PACKAGE_JOB)
     r["heavy_runner"], reason = heavy_runner(env("PAX_LARGE_RUNNER"), a.event, env("PAX_CI_REF"))
     print("ci-plan: heavy runner %s (%s)" % (r["heavy_runner"], reason), file=sys.stderr)
     for line in r["log"]:
