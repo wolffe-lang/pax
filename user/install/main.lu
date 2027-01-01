@@ -11,6 +11,8 @@
 //! upgrade entry mounted at /mnt/target, the user's files kept (upgrade.lu).
 //! px115: `--upgrade --armed RECORD` is the staged boot's: root's arm record
 //! (armed.lu) stands for the typed line when it names this target exactly.
+//! `--leaves-out PATH` says whether an install from the running system leaves PATH out: it ends with 0 if so, with 1 if it
+//! copies it, and with 2 if the path is not spelled out from the top (snapshot.lu's leaves_out).
 
 use std.x.crypto.sha2
 
@@ -109,6 +111,15 @@ fn fresh_seed() -> str {
 
 fn main() -> int {
     let args = env_args()
+    // Before anything is opened or made: an image's build asks this of the installer it ships. An installer that does not
+    // know the word ends with 2, as for every unknown one.
+    if args.len == 2 && args[0] == "--leaves-out" {
+        let out = leaves_out(args[1]) else |_| {
+            eprint("pax-install: --leaves-out: not a full path, or one with an empty name, . or ..")
+            return 2
+        }
+        return if out then 0 else 1
+    }
     // The screen flow is opt-in until every stage is gated. Do not
     // change options() or the original guided stream to add a screen.
     if args.len == 1 && (args[0] == "--disks" || args[0] == "--layout") {
@@ -121,7 +132,7 @@ fn main() -> int {
     }
     let o = options(args) else |_| {
         eprint(
-            "usage: pax-install [--inventory | --check | --dry-run | --install --confirm TOKEN | --upgrade [--seed TEXT --confirm LINE | --armed RECORD]] [--ext4-preview | --ext3 | --ext2-preview] [--target NAME --seed TEXT --user NAME --games yes|no] [--allow-list FILE] [--source DIR --payload DIR --tool-dir DIR]",
+            "usage: pax-install [--inventory | --check | --leaves-out PATH | --dry-run | --install --confirm TOKEN | --upgrade [--seed TEXT --confirm LINE | --armed RECORD]] [--ext4-preview | --ext3 | --ext2-preview] [--target NAME --seed TEXT --user NAME --games yes|no] [--allow-list FILE] [--source DIR --payload DIR --tool-dir DIR]",
         )
         return 2
     }

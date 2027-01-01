@@ -78,6 +78,26 @@ fn holds_left_out(path: str) -> bool {
     false
 }
 
+/// What the walk below never visits, nor anything under it.
+fn passed_over(path: str) -> bool { runtime_state(path) || stick_only(path) }
+
+/// Whether the walk leaves `path` out: itself, or for a directory above it. `invalid` for a path that the walk never
+/// spells so. It speaks of no tree and opens nothing. What a tree itself decides counts as copied: the marked games of a
+/// live image, and recovered files in /lost+found, which stop an install.
+fn leaves_out(path: str) -> bool ! {invalid} {
+    if !path.starts_with("/") || path.contains("\n") || path.contains("\r") { return invalid }
+    if path == "/" { return passed_over(path) }
+    var above = "/"
+    for name in path[1..].split("/") {
+        if name.len == 0 || name == "." || name == ".." { return invalid }
+    }
+    for name in path[1..].split("/") {
+        if passed_over(above) || excluded(above) { return true }
+        above = if above == "/" then "/{name}" else "{above}/{name}"
+    }
+    passed_over(above)
+}
+
 fn metadata_equal(path: str, a: List[int], b: List[int]) -> bool {
     let changes = a[0] == 1 && holds_left_out(path)
     // Reads can advance atime; all other identity/change fields must agree.
@@ -141,7 +161,7 @@ fn source_walk(
     depth: int,
 ) -> () ! {io, invalid, source_changed, recovered_files} {
     if depth > 128 || rows.len > 100000 { return invalid }
-    if runtime_state(path) || stick_only(path) { return }
+    if passed_over(path) { return }
     // Distribution images carry runnable demo games, but installation's
     // games yes/no choice must come only from the verified payload. This
     // explicit build marker never changes an unmarked/custom source tree.
