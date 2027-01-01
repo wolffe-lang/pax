@@ -176,13 +176,13 @@ def everything(r):
     r.row('STAT-COUNTS', counts)
 
     def running():
-        spin, quiet = r.stat('spin')[1], r.stat('quiet')[1]
+        spin, quiet = r.stat('spin')[1], int(r.find(r'least running (\d+)')[0][1])
         first = int(LOADAVG.fullmatch(r.shown['load-spin'][0])[1])
         # the fifth: PAX's network clock wakes at every tick for processor 0, and waits there behind a spinner
-        ok = spin['procs_running'] in (4, 5) and first in (4, 5) and quiet['procs_running'] == 1
+        ok = spin['procs_running'] in (4, 5) and first in (4, 5) and quiet == 1
         if not pax:
-            ok = spin['procs_running'] >= 4 and first >= 4 and quiet['procs_running'] < 4
-        return ok, '%d and %d with three spinners, %d without' % (spin['procs_running'], first, quiet['procs_running'])
+            ok = spin['procs_running'] >= 4 and first >= 4 and quiet < 4
+        return ok, '%d and %d with three spinners; without, the least of 20 looks %d' % (spin['procs_running'], first, quiet)
     r.row('STAT-RUNNING', running)
 
     def btime():

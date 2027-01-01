@@ -35,7 +35,7 @@ def good():
     out += ['load-t0| 0.00 0.00 0.00 1/9 30', 'load-t1| 0.00 0.00 0.00 1/29 50', 'threads 20']
     out += stat('thread-1', [0] * 10, 22, processes=45, ctxt=90)
     out += ['load-pid| 0.00 0.00 0.00 1/10 51', 'newest 51', 'load-spin| 0.00 0.00 0.00 4/12 54']
-    out += stat('spin', [0] * 10, 23, procs_running=4) + stat('quiet', [0] * 10, 24)
+    out += stat('spin', [0] * 10, 23, procs_running=4) + stat('quiet', [0] * 10, 24) + ['least running 1']
     out += ['btime real 1024000000000 boot 24000000000']
     out += stat('disk-0', [0, 0, 0, 2000] + z, 30) + stat('disk-1', [0, 0, 0, 2100, 100] + [0] * 5, 32) + ['blocked 0', 'blocked 1', 'ended disk 0']
     for label, mean, secs in (('duty', .5, 45), ('busy', 3, 30), ('vfork', 3, 30)):
@@ -102,6 +102,7 @@ for name, text in (
         ('STAT-SYSTEM', swap('stat-system-1| cpu  0 0 200', 'stat-system-1| cpu  200 0 0')),
         ('STAT-COUNTS', swap('stat-fork-1| processes 25', 'stat-fork-1| processes 24')),
         ('STAT-RUNNING', swap('stat-spin| procs_running 4', 'stat-spin| procs_running 6')),
+        ('STAT-RUNNING', swap('least running 1', 'least running 2')),
         ('STAT-BTIME', swap('stat-quiet| btime 1000', 'stat-quiet| btime 1010')),
         ('STAT-IOWAIT', swap('stat-disk-1| cpu  0 0 0 4200 200', 'stat-disk-1| cpu  0 0 0 4400 0')),
         ('STAT-TILE', swap('stat-disk-1| cpu1 0 0 0 2100 100', 'stat-disk-1| cpu1 0 0 0 2100 0')),

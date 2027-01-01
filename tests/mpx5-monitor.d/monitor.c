@@ -180,6 +180,18 @@ static void counts(void) {
     for (int i = 0; i < 3; i++) waitpid(p[i], 0, 0);
     nap(SEC / 10);
     snap("quiet");
+    /* A sleeper wakes at a tick, and so does the kernel's own work: one look may meet it. Twenty looks, each a few
+     * milliseconds off the tick: a thread counted that does not run would be in every one. */
+    int least = 1 << 30;
+    for (int i = 0; i < 20; i++) {
+        nap(SEC / 50);
+        for (volatile int j = 0; j < 3000000; j++) { }
+        if (slurp("/proc/stat") > 0) {
+            char *q = strstr(text, "procs_running ");
+            if (q && atoi(q + 14) < least) least = atoi(q + 14);
+        }
+    }
+    printf("least running %d\n", least);
     printf("btime real %lld boot %lld\n", (long long)ns(CLOCK_REALTIME), (long long)ns(CLOCK_BOOTTIME));
 }
 
