@@ -8,7 +8,7 @@
 #
 #   tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both]
 #                   [--tier native|release|both] [--accel auto|kvm|tcg]
-#                   [--rows all|lifecycle|hook|services|seat]
+#                   [--rows all|lifecycle|hook|services|seat|stick]
 #
 # I14, I15 and I16 use a boot each: an observed adopted child must be reaped
 # within 5000 guest milliseconds, before any logout; a literal exec /bin/login
@@ -27,10 +27,10 @@
 # installer's text), with /bin/init beside it (tools/mkinit), so login as pid 1
 # execs init as on an installed system; login and sudo (tools/mkauth; sudo
 # set-user-ID root, its shipped policy), su (root drops to pax for I17), pelt as /bin/sh,
-# boreutils' cat chmod cut id kill ls mkdir rm sleep stat stty touch tr (chmod, mkdir and rm set up
+# boreutils' cat chmod chown cut id kill ls mkdir rm sleep stat stty touch tr (chmod, mkdir and rm set up
 # I18-I21's files at root's prompt), reboot and poweroff (tools/mkdiskprobe),
 # last (tools/mklogd: I16 reads the login records with it), /bin/alpha (tools/mkalpha),
-# user/elf/detach.c (a process that calls setsid and lives on) and
+# mount and umount (tools/mkmount), user/elf/detach.c (a process that calls setsid and lives on) and
 # user/elf/ttymode.c (the console's echo, canonical and signal bits); an
 # /etc/passwd with root, pax (in group sudo), bob and lobo (/bin/false);
 # user/shrc as /etc/shrc without its lope line (no lope in the tree: named);
@@ -40,7 +40,8 @@
 # piece the tree cannot build is named at P0 and left out, so the rows that
 # need it fail by name.
 #
-# --rows seat runs the login display rows alone (tests/mpx5-init.d/seat.py).
+# --rows seat runs the login display rows alone (tests/mpx5-init.d/seat.py), --rows stick those of the install
+# stick's own account (tests/mpx5-init.d/stick.py), after `mkauth stickcheck`, which needs no boot.
 # The rows (tests/mpx5-init.d/rows.py's header has each), on every tier and
 # firmware asked: I1-I12 and I22 (COLORTERM through the login) on the image booted from an ISO (the tree in memory),
 # I13 with `/` on an ext2 disk (root=/dev/vda rw), two boots of one disk. The
@@ -64,14 +65,14 @@ while [ $# -gt 0 ]; do
         --tier)     tiers=$2; shift 2 ;;
         --accel)    accel=$2; shift 2 ;;
         --rows)     rows=$2; shift 2 ;;
-        *)          die "usage: tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg] [--rows all|lifecycle|hook|services|seat]" ;;
+        *)          die "usage: tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg] [--rows all|lifecycle|hook|services|seat|stick]" ;;
     esac
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $rows in all|lifecycle|hook|services|seat) ;; *) die "--rows takes all, lifecycle, hook or services" ;; esac
+case $rows in all|lifecycle|hook|services|seat|stick) ;; *) die "--rows takes all, lifecycle, hook, services, seat or stick" ;; esac
 
-BORE="cat chmod cut id kill ls mkdir rm sleep stat stty touch tr"
+BORE="cat chmod chown cut id kill ls mkdir rm sleep stat stty touch tr"
 work=$PAX_BUILD/mpx5-init
 fail=0
 need python3 readelf strip
@@ -105,6 +106,9 @@ if [ -z "$images" ]; then
     else
         missing+=" /bin/init (no tools/mkinit in this tree)"
     fi
+    "$PAX_ROOT/tools/mkmount" "$work/mount" > "$work/mount.txt" 2>&1 || why+=" tools/mkmount;"
+    for u in mount umount; do cp "$work/mount/$u" "$r/bin/$u" 2>/dev/null || why+=" no $u;"; done
+    "$PAX_ROOT/tools/mkauth" "$work/tools" stickcheck > "$work/stickcheck.txt" 2>&1 || why+=" tools/mkauth stickcheck;"
     "$PAX_ROOT/tools/mkdiskprobe" "$work/diskprobe" > "$work/diskprobe.txt" 2>&1 || why+=" tools/mkdiskprobe;"
     cp "$work/diskprobe/reboot" "$r/bin/reboot" 2>/dev/null && cp "$work/diskprobe/reboot" "$r/bin/poweroff" || why+=" no reboot;"
     # last as the images carry it (tools/mklogd, user/auth/utmp.lu beside it): I16 reads wtmp with it.
@@ -188,6 +192,8 @@ python3 -I -B "$here/mpx5-init.d/gate-term.py" || { say "FAIL gate-term: passwor
 python3 -I -B "$here/mpx5-init.d/gate-unit.py" || { say "FAIL gate-unit: invalid boot receipt accepted"; fail=1; }
 python3 -I -B "$here/mpx5-init.d/hook-selftest.py" || { say "FAIL hook-selftest: the hook rows do not read as written"; fail=1; }
 python3 -I -B "$here/mpx5-init.d/services-selftest.py" || { say "FAIL services-selftest: the service rows do not read as written"; fail=1; }
+
+"$images/tools/stickcheck" || { say "FAIL stickcheck: the install stick's account is let in where it must not be"; fail=1; }
 
 out=$PAX_BUILD/mpx5-init-runs
 mkdir -p "$out"
