@@ -95,6 +95,9 @@ with tempfile.TemporaryDirectory(dir=work, prefix='snapshot-') as tmp:
                      ('/var/log/boot.logs/keep','not a boot log\n'),
                      ('/Trash/files/old-notes','trashed at the stick\n'),('/Trash/info/old-notes.trashinfo','[Trash Info]\nPath=/old-notes\n'),
                      ('/var/lib/pkg/db','package state\n'),('/var/libx/keep','kept\n'),('/etc/resolv.conf.d/keep','kept\n'),
+                     ('/run/user/1000/notes','a user\'s own\n'),('/run/report/install-1.progress','{}\n'),('/runner/keep','kept\n'),
+                     ('/etc/sudoers.d/pax-setup','the install stick\'s rule\n'),('/etc/sudoers.d/pax-setup.local','kept\n'),
+                     ('/etc/sudoers.d/wheel','kept\n'),
                      ('/home/pax/.sh_history','a home below the top\n'),('/var/log/kept','another log\n'),('/bin/tool','tool\n')]:
         put(rel,text)
     def take(name,mode=None):
@@ -124,13 +127,22 @@ with tempfile.TemporaryDirectory(dir=work, prefix='snapshot-') as tmp:
     # pax#331: trash keeps a user's trash in ~/Trash, and root's home is /, so root's is /Trash.
     left=gone(['/Trash','/Trash/files','/Trash/files/old-notes','/Trash/info','/Trash/info/old-notes.trashinfo'])
     row('I-runtime-root-trash',not left,'trash\'s /Trash (root\'s ~/Trash, its home /) neither copied nor listed'+(' (copied or listed: '+', '.join(left)+')' if left else ''))
-    keep=['/var/lib','/var/lib/pkg','/var/lib/pkg/db','/var/libx/keep','/etc/resolv.conf.d/keep','/home/pax/.sh_history','/var/log/kept','/var/log/boot.logs/keep','/bin/tool']
+    # /run is a fresh tmpfs at every boot: what is in it is the running machine's own.
+    left=sorted({p for p in attrs if p.startswith('/run/')}|{'/run/'+x.name for x in (copy/'run').iterdir()})
+    row('I-runtime-run',not left and '/run' in attrs,'what is in /run neither copied nor listed; /run itself both'+(' ('+', '.join(left)+')' if left else ''))
+    # The rule that lets the graphical installer start an install exists on the install stick alone.
+    left=gone(['/etc/sudoers.d/pax-setup'])
+    row('I-stick-rule',not left and '/etc/sudoers.d' in attrs,'the install stick\'s own sudo rule neither copied nor listed; /etc/sudoers.d itself both'+(' (the rule copied or listed)' if left else ''))
+    keep=['/runner/keep','/etc/sudoers.d/pax-setup.local','/etc/sudoers.d/wheel','/var/lib','/var/lib/pkg','/var/lib/pkg/db','/var/libx/keep','/etc/resolv.conf.d/keep','/home/pax/.sh_history','/var/log/kept','/var/log/boot.logs/keep','/bin/tool']
     lost=[p for p in keep if p not in attrs or not os.path.lexists(str(copy)+p)]
     lost+=[p for p in keep if (rt/p.lstrip('/')).is_file() and p not in lost and (copy/p.lstrip('/')).read_bytes()!=(rt/p.lstrip('/')).read_bytes()]
-    row('I-runtime-neighbours',not lost,'package state under /var/lib, /var/libx, /etc/resolv.conf.d, a dot name in a home and another log copied and listed'+(' (lost: '+', '.join(lost)+')' if lost else ''))
+    row('I-runtime-neighbours',not lost,'package state under /var/lib, /var/libx, /etc/resolv.conf.d, /runner, other files of /etc/sudoers.d, a dot name in a home and another log copied and listed'+(' (lost: '+', '.join(lost)+')' if lost else ''))
     out,attrs,copy=take('renewal','renewal')
     ok=out.returncode==0 and not gone(['/var/lib/dhcp/pax.lease','/etc/resolv.conf'])
     row('I-runtime-renewal',ok,'the lease and resolv.conf rewritten between the two walks (a renewal at T1): the copy completes'+('' if ok else ' (exit '+str(out.returncode)+': '+out.stderr.strip()[-200:]+')'))
+    out,attrs,copy=take('run-busy','run-busy')
+    ok=out.returncode==0 and not any(p.startswith('/run/') for p in attrs)
+    row('I-runtime-run-busy',ok,'a directory made in /run and a file changed below it between the two walks: the copy completes'+('' if ok else ' (exit '+str(out.returncode)+': '+out.stderr.strip()[-200:]+')'))
     # The package client's two copies and the recovery copy's directory: root's and 0755 whatever the source has. PID 1 and
     # the client refuse a copy that another account may write. The files beside them keep their own.
     cl=w/'client'; own={'/bin/pxg':0o6775,'/usr/lib/pax-recovery/pxg':0o777,'/usr/lib/pax-recovery':0o777}
