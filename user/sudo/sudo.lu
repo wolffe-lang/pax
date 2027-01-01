@@ -35,7 +35,8 @@
 //! - The command gets descriptors 0, 1 and 2, never a closed one
 //!   (/dev/null stands in), and nothing above; and the caller's umask with
 //!   022 added (077 stays 077, as Ubuntu's measured). sudo's own files are
-//!   made under 022.
+//!   made under 022. A signal the caller ignored is at its default in the
+//!   command, but for HUP, INT and QUIT, so `nohup sudo COMMAND` holds.
 //! - `-i` and `-s`: the target's login shell (or `$SHELL` for `-s`), given
 //!   `-c` and the words with every character but letters, digits, `_`, `-`
 //!   and `$` escaped; `-i` also enters the target's home directory.
@@ -509,6 +510,7 @@ fn main() -> int {
             return 1
         }
     }
+    default_signals()
     let _m = os_umask(mask | WORK_UMASK) else 0
     var row = ""
     var status = 1
@@ -570,6 +572,18 @@ fn own_descriptors() -> List[int] ! {io} {
         }
     }
     map
+}
+
+/// Every signal back to its default but HUP, INT and QUIT, which a caller
+/// ignores on purpose (nohup, a shell's background command). Refused, and
+/// left: KILL and STOP, which cannot be ignored, and the C library's own.
+/// A signal the caller BLOCKED stays blocked: wolf has no call for the mask.
+fn default_signals() {
+    let last = os_signal_last() else 0
+    for n in 4..last + 1 {
+        os_signal_default_one(0 - n) else |_| {
+        }
+    }
 }
 
 /// The command line, as getopt_long reads it for `sudo`: options before
