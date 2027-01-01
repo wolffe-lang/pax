@@ -56,6 +56,9 @@ SITES = {
     ('sched.fast_charge', 'percpu.get', 'r, percpu.ACCT_FROM'): ('own', SEAT),
     ('sched.fast_charge', 'percpu.get', 'r, percpu.AC_CPU'): ('own', SEAT),
     ('sched.fast_charge', 'percpu.get', 'r, percpu.AC_SYS'): ('own', SEAT),
+    ('sched.call_over', 'sched.field', 'c, offset_of(Thread, sysin)'): ('own', 'the running thread\'s own mark: its processor alone stores it'),
+    ('user.goes_back', 'user.word', 'f, W_VECTOR'): ('own', FRAME),
+    ('user.goes_back', 'user.word', 'f, W_RFLAGS'): ('own', FRAME),
     ('sched.permit_refusal', 'sched.field', 'c, offset_of(Thread, lead)'):
         ('barred', 'the running thread\'s lead moves in its own exec, or once exec_alone has waited for the readers'),
     ('sched.proc_area', 'sched.field', 's, offset_of(Thread, lead)'): ('barred', 'as in permit_refusal'),

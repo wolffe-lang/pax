@@ -6496,6 +6496,16 @@ pub fn fast_charge(entry: u64) {
     percpu.put(r, percpu.AC_SEQ, seq + 2)
 }
 
+/// The running thread's system call is over without the kernel lock, though it began under it (`syscall_begins`): its
+/// bracket closed and its time kept as a fast return's. Interrupts off, on its own processor; `sysin` is read and
+/// written by the processor its thread runs on alone.
+pub fn call_over() {
+    let c = cur()
+    let si = field(c, offset_of(Thread, sysin))
+    put_field(c, offset_of(Thread, sysin), 0)
+    fast_charge(if si > 1 { si } else { tsc() })
+}
+
 /// px259 (Car 3a): this processor's deferred charge moved into its thread and that thread's group, under the kernel
 /// lock (checkpoint, account and syscall_begins call it before they read a time word). The slot is the running thread
 /// or the one a switch is charging, never a reused slot: a switch folds before the slot can leave this processor.
