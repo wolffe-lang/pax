@@ -611,9 +611,9 @@ def run_rows(repo, work, names):
 
 def selftest():
     def stats(b, w, fl): return dict(wr_bytes=b, wr_operations=w, flush_operations=fl, rd_bytes=0)
-    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None):
+    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None, tick=None):
         return dict(n=n, ready=ready, synced=synced, writing=ready if writing is None else writing, flushed=flushed,
-                    stats=stats(b, w, fl))
+                    entry=dict(tick=(n + 10) * 500 if tick is None else tick, duration=500), stats=stats(b, w, fl))
     # Two stops after the sync and before the writes, nothing between them: the clean start every row requires.
     PRE = [hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 0, 0, 0, 0, writing=False)]
     def image(p): return b''.join(bytes([PATTERNS[p](k)]) * PAGE for k in range(PAGES))
@@ -641,6 +641,17 @@ def selftest():
         ('quiet: a turn and a flush before the writes, nothing written (the always-open plant)', 'E13-QUIET-ext2',
          obs('quiet', [hit(1, True, 0, 0, 0, 0), hit(2, True, 0, 0, 0, 0)], image('A'), 2,
              pre=[hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 1, 0, 0, 1, writing=False)]), True),
+        ('mapped: a stop reported twice inside the wake-up is one call (pax#1091)', 'E13-MAPPED-ext3',
+         dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), hit(2, True, 3, 10, 1, 1), hit(3, True, 3, 10, 1, 1, tick=6000),
+                                hit(4, True, 4, 10 + PAGES * PAGE, 9, 3)]), True),
+        ('mapped: the stops before the writes are one call reported twice', 'E13-MAPPED-ext3',
+         obs('mapped', [hit(2, True, 3, 10, 1, 1), hit(3, True, 4, 10 + PAGES * PAGE, 9, 3)], image('B'), 2,
+             pre=[hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 0, 0, 0, 0, writing=False, tick=4001)]), False),
+        ('mapped: a stop that is no call of the sleep is not counted', 'E13-MAPPED-ext3',
+         dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), dict(hit(2, True, 3, 10, 1, 1), entry=None), hit(3, True, 3, 10, 1, 1),
+                                hit(4, True, 4, 10 + PAGES * PAGE, 9, 3)]), True),
+        ('mapped: two calls and no turn between them: the loss the row is for', 'E13-MAPPED-ext3',
+         dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), hit(2, True, 3, 10, 1, 1), hit(3, True, 3, 10, 1, 1)]), False),
         ('mapped: one page wrong', 'E13-MAPPED-ext3',
          dict(good, image=image('B')[:PAGE] + image('A')[PAGE:2 * PAGE] + image('B')[2 * PAGE:]), False),
         ('mapped: an ERROR line', 'E13-MAPPED-ext3',
