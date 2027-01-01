@@ -33,7 +33,8 @@ RPERMIT-REACH  from kernel/fastcall's `answer` through every function it reaches
   shootdown mailbox or can (tlb, klock, vm, sched's run_next/yield/block/switch: the idle loop is reached only through
   run_next or with interrupts on), enables interrupts
   (sync.enable, sync.irq_restore), frees or allocates (frames, heap), logs (log) or waits (sync.relax in a loop).
-  Three stated exceptions: klock.held_here (a read of this processor's hold word, no lock taken) and frames.hhdm (a
+  The same from every other function that opens a permit (kernel/user's `goes_back`, a memory call's end).
+  Four stated exceptions: tlb.owes_line (two words compared, no lock taken), klock.held_here (a read of this processor's hold word, no lock taken) and frames.hhdm (a
   read of the direct map's base, written once at boot; kernel/paging's walks and the clock answer's stores reach it)
   are allowed, and panic.* is not followed (a panic never returns: the kernel stops).
 RPERMIT-KEYS  W_KEYS (the key buckets a thread's last locked call looked at, cleared only when its next one begins) is
@@ -54,7 +55,7 @@ SETTER = re.compile(r'\btrace_state\.set_\w+\(')
 OWN = re.compile(r'put_slot_word\([^,]+, W_KEYS|put_field\([^,]+, offset_of\(Thread, rst\)')
 FORBID = re.compile(r'^(?:tlb|klock|vm|frames|heap|log|ipi)\.|^sched\.(?:run_next|yield\w*|block\w*|switch\w*)$|'
                     r'^sync\.(?:enable|irq_restore|relax)$')
-ALLOW = {'klock.held_here', 'frames.hhdm'}
+ALLOW = {'klock.held_here', 'frames.hhdm', 'tlb.owes_line'}
 JRUN = re.compile(r'(?:put_jw|bump)\(v, J_(?:RUN|ACTIVE),')
 # P3 and P4: filled site by site, each after reading it (px259, 2026-12-21); empty at the rows commit
 SELF = 'the running thread itself, in its own locked call (its slot is cur() or self_slot())'
@@ -496,7 +497,8 @@ def producers(fns, tc=None, ow=None):
 def reach(fns):
     if ('fastcall', 'answer') not in fns:
         return ['no kernel/fastcall answer (the dispatch)'], []
-    seen, todo, why = set(), [('fastcall', 'answer')], []
+    openers = [k for k, b in sorted(fns.items()) if 'sched.permit_open(' in b]  # a memory call's end opens one too
+    seen, todo, why = set(), [('fastcall', 'answer')] + [k for k in openers if k != ('fastcall', 'answer')], []
     while todo:
         mod, name = todo.pop()
         if (mod, name) in seen:
@@ -756,6 +758,8 @@ def selftest():
         ('interrupts enabled', edit('kernel/fastcall/fastcall.lu', '    0\n}', '    sync.enable()\n    0\n}'), [], ['fastcall.answer -> sync.enable']),
         ('the direct map\'s base read', edit('kernel/fastcall/fastcall.lu', '    0\n}', '    frames.hhdm()\n    0\n}'), [], []),
         ('a frame allocated', edit('kernel/fastcall/fastcall.lu', '    0\n}', '    frames.alloc()\n    0\n}'), [], ['fastcall.answer -> frames.alloc']),
+        ('another opener that logs', {**GOOD, 'kernel/user/user.lu': 'fn back(f: u64) -> bool {\n    let s = sched.permit_open()\n    log.line("x")\n    s != 0\n}\n'}, [], ['user.back -> log.line']),
+        ('another opener, clean', {**GOOD, 'kernel/user/user.lu': 'fn back(f: u64) -> bool {\n    let s = sched.permit_open()\n    !tlb.owes_line() && s != 0\n}\n'}, [], []),
         ('no dispatch', {k: v for k, v in GOOD.items() if 'fastcall' not in k}, [], ['no kernel/fastcall']),
         ('a one-line function before a writer', edit('kernel/sched/sched.lu', 'pub fn raise(t: u64) {',
                                                      'pub fn one(s: u64) -> u64 { field(s, 0) }\npub fn raise(t: u64) {\n    trace_state.set_phase(t, 0)'),
@@ -932,7 +936,7 @@ if __name__ == '__main__':
           'PASS RPERMIT-PRODUCERS: every duty word written through put_field, which revokes; RESCHED revokes; every '
           'trace_state caller and rst/W_KEYS writer classified')
     print(f'FAIL RPERMIT-REACH: ' + '; '.join(rwhy) if rwhy else
-          f'PASS RPERMIT-REACH: {len(seen)} functions reached from fastcall.answer, none answers the mailbox, enables '
+          f'PASS RPERMIT-REACH: {len(seen)} functions reached from fastcall.answer and every other opener of a permit, none answers the mailbox, enables '
           'interrupts, frees, allocates, logs or waits')
     kwhy, kok = keys(fns, tree(sys.argv[1]))
     print(f'FAIL RPERMIT-KEYS: ' + '; '.join(kwhy) if kwhy else
