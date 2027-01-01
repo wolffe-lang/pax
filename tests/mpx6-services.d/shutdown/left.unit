@@ -1,0 +1,12 @@
+# Left running at a shutdown, ended at once and always restarted: each start
+# leaves a line in /tmp/left.starts.
+alpha = 1
+enable = true
+
+[run]
+exec = ["/bin/pelt", "-c", "echo start >>/tmp/left.starts"]
+restart = "always"
+backoff = ["300ms", "300ms"]
+burst_count = 1000
+stdout = "null"
+shutdown = "leave"

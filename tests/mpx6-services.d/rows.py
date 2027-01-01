@@ -14,6 +14,13 @@ check-empty-root's count line, client-no-manager's line and status 3), the
 control socket a client asks when it names none (src/cli/cli.lu's
 CONTROL, /run/alpha/control), the version line from the same binary run
 on Linux, and what the session typed.
+
+The last rows run a manager on the units of tests/mpx6-services.d/shutdown
+(docs/CONTROL-1.md, "From TERM or INT on, no unit's program is started"):
+one unit ignores TERM, so the shutdown lasts its stop_timeout, and the
+other, which the shutdown leaves running, ends at once each time it starts.
+The session empties the start log a second after TERM and counts what is
+written to it after that.
 """
 import re
 import sys
@@ -33,6 +40,11 @@ def rows(version):
          s("alpha check --root /", 0, out=["alpha check: 0 units, 0 errors, 0 warnings"])),
         ("alpha status finds no manager, status 3",
          s("alpha status", 3, err=["alpha: no manager answers at /run/alpha/control (not_found)"])),
+        ("a left unit that ends is restarted while the manager runs",
+         ["left is restarted while the manager runs"]),
+        ("the manager stops its units and ends, status 0", ["manager ended 0"]),
+        ("a left unit is not started after TERM, while another unit is still being stopped",
+         ["left starts after TERM: 0"]),
     ]
 
 

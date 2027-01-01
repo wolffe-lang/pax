@@ -3,4 +3,12 @@ command -v alpha
 s alpha --version
 s alpha check --root /
 s alpha status
+c() { n=0; while read -r x; do n=$((n+1)); done </tmp/left.starts; echo $n; }
+alpha manager --root /r >/tmp/manager.log 2>&1 &
+m=$!
+sleep 3
+[ "$(c)" -ge 2 ] && echo 'left is restarted while the manager runs'
+kill -TERM $m; sleep 1; : >/tmp/left.starts; wait $m; echo "manager ended $?"
+echo "left starts after TERM: $(c)"
+while read -r x; do echo "$x"; done </tmp/manager.log
 exit
