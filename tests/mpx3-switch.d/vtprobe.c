@@ -55,10 +55,22 @@ static void got(const char *what, int fd, size_t want, off_t at) {
     long n = err(at < 0 ? read(fd, b, want) : pread(fd, b, want, at));
     say("%s: %ld \"%s\"", what, n, text(t, b, n > 0 && n < 200 ? n : 0));
 }
-/* To terminal n, and there: ACTIVATE alone may answer before the switch is done. */
+/* To terminal n, and there: ACTIVATE alone may answer before the switch is done. With more than one processor Linux's
+ * WAITACTIVE answers before whoever polls the file is told, so a change is waited for on a descriptor of its own too;
+ * -ETIME when no notice came in 2 s. `late` counts the switches whose notice was not there yet when the wait ended. */
+static int watch = -1, late, moved;
 static long go(int n) {
+    char was[16] = "", want[16];
+    long k = watch < 0 ? 0 : pread(watch, was, sizeof was - 1, 0);
+    snprintf(want, sizeof want, "tty%d\n", n);
     long a = err(ioctl(one, ACTIVATE, n));
-    return a ? a : err(ioctl(one, WAITACTIVE, n));
+    if (!a) a = err(ioctl(one, WAITACTIVE, n));
+    if (a || k <= 0 || !strcmp(was, want)) return a;
+    struct pollfd p = {watch, POLLPRI, 0};
+    moved++;
+    if (poll(&p, 1, 0) == 1) return 0;
+    late++;
+    return poll(&p, 1, 2000) == 1 ? 0 : -ETIME;
 }
 static void ready(const char *what, int fd) {
     struct pollfd p = {fd, POLLIN | POLLPRI, 0};
@@ -230,11 +242,18 @@ int main(void) {
     one = open("/dev/tty1", O_RDWR | O_NOCTTY);
     two = open("/dev/tty2", O_RDWR | O_NOCTTY);
     if (one < 0 || two < 0) { say("no terminals: %d", errno); return 1; }
+    watch = open(FILE_, O_RDONLY);
     say("start, to 1: %ld", go(1));
     file();
     changes();
     calls();
     users();
+    for (int i = 0; i < 100; i++) {
+        long r = go(2 - i % 2);
+        if (r) { say("switch %d of 100: %ld", i, r); break; }
+    }
+    printf("late: %d of %d notices were not there when WAITACTIVE answered\n", late, moved); /* not an answer: it may differ */
+    fflush(stdout);
     say("done");
     return 0;
 }
