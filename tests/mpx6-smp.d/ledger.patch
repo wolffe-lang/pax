@@ -683,7 +683,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
  use log
  use makeroom
  use netd
-@@ -876,15 +877,23 @@ fn mm_take_entry(nr: u64) -> (u64, u64) {
+@@ -877,15 +878,23 @@ fn mm_take_entry(nr: u64) -> (u64, u64) {
      var round: u64 = 1
      while round <= ENTRY_ROUNDS {
          let (w, saved, h, g, t) = sched.mm_try(sched.self_slot())
@@ -707,7 +707,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
      sched.mm_take_last(sched.self_slot())
  }
  
-@@ -1128,6 +1137,7 @@ fn mem_call(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
+@@ -1158,6 +1167,7 @@ fn mem_call(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u6
          off = off && vm.plain_range(a, a0, a1)
      }
      if off {
@@ -715,9 +715,9 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
          klock.give_for_call()
      }
      var r: u64 = 0
-@@ -1146,7 +1156,9 @@ fn mem_call(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u6
+@@ -1179,7 +1189,9 @@ fn mem_call(f: u64, nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u6
+         return r
      }
-     sched.mm_give(w, saved)
      if off {
 +        let t0 = testwords.ledger_now()
          klock.take_after_call()
@@ -725,7 +725,7 @@ diff --git a/kernel/user/user.lu b/kernel/user/user.lu
          sched.ambient_resume()
          tlb.say_busy() // amendment 2: a shootdown's wait past 1 s for a processor busy under the kernel lock, said
      }
-@@ -2281,8 +2293,11 @@ fn fill(want: u64) -> u64 {
+@@ -2322,8 +2334,11 @@ fn fill(want: u64) -> u64 {
          if tree.give_back(part) < part || have + part >= want {
              break
          }
