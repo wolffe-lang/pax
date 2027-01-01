@@ -392,6 +392,7 @@ static void sudo_rule_rows(void)
 {
     static char *link_[] = { "-n", "/home/pax/sid", "probe", NULL };
     static char *name2[] = { "-n", "/bin/sid2", "probe", NULL };
+    static char *name3[] = { "-n", "/bin/sid3", "probe", NULL };
     static char *shell_[] = { "-n", "-s", "probe", NULL };
     static char *indir[] = { "-n", "/t/d/prog", "probe", NULL };
     static char *plain[] = { "-n", "/bin/sid", "probe", NULL };
@@ -403,6 +404,7 @@ static void sudo_rule_rows(void)
     asked_row();
     rule_row("pax: a link to the rule's program", 1000, link_, &PLAIN);
     rule_row("pax: a second name of the rule's program", 1000, name2, &PLAIN);
+    rule_row("pax: a second name with its own rule, which asks a password", 1000, name3, &PLAIN);
     c.shell = "/home/pax/sid";
     rule_row("pax: -s, SHELL a link to the rule's program", 1000, shell_, &c);
     rule_row("root: a link, the rule ALL", 0, link_, &PLAIN);
