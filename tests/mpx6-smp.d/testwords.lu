@@ -492,6 +492,11 @@ pub fn start() {
             )
         }
     }
+    if boot_info.cmdline_has("pax.countcheck") {
+        // # Safety: written once here, at the boot, before any program runs.
+        unsafe { counts = true }
+        log.line("testwords: pax.countcheck (a test kernel): every count of held buffers and guarded groups read is compared with a look at all")
+    }
     // the TSC's answer to a relative wait (tests/mpx6-smp's tscwait kind): compared with the clock's, forced either way
     var tw: u64 = 0
     if boot_info.cmdline_has("pax.tscafter") {
@@ -2363,6 +2368,42 @@ fn exec_text(base: u64, start: u64) -> u64 {
     n = put_dec(base, put_s(base, n, " failed "), exec_load(EX_FIRED))
     n = put_dec(base, put_s(base, n, " timeouts "), exec_load(EX_TIMEOUTS))
     put_b(base, n, 10)
+}
+
+// --- the admission's counts (tests/mpx6-ext2's count rows) ------------------------------------------------------------
+// `pax.countcheck`: kernel/block keeps how many buffers are held (each device's among them) and how many the clock hand may
+// take, kernel/journal how many guard slots have a group. In a test kernel given this word every read of one also looks at all
+// of them. A difference stops the kernel by name. The comparisons are said at each power of two, so a boot shows that there were any.
+var counts: bool = false
+var counted: u64 = 0
+
+pub fn counts_on() -> bool {
+    // # Safety: written once at the boot (`start`).
+    unsafe { counts }
+}
+
+/// Count `which` (1 held: others << 32 | own; 2 takeable; 3 guarded groups), `kept` beside what the look found. Under the kernel lock.
+pub fn counts_compare(which: u64, kept: u64, found: u64) {
+    if kept != found {
+        log.put("testwords: countcheck ")
+        log.dec(which as int)
+        log.put(": kept ")
+        log.dec(kept as int)
+        log.put(", found ")
+        log.dec(found as int)
+        log.end()
+        panic.fail("testwords: countcheck MISMATCH: a count kept is not what a look at all finds, which ", which)
+    }
+    // # Safety: a scalar module var, under the kernel lock.
+    let n = unsafe {
+        counted = counted + 1
+        counted
+    }
+    if n & (n - 1) == 0 {
+        log.put("testwords: countcheck comparisons ")
+        log.dec(n as int)
+        log.end()
+    }
 }
 
 // --- the resident count's check (tests/mpx6-smp's rsscheck kind, MEM-RSS-CHECK) -------------------------------------
