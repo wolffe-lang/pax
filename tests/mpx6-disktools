@@ -54,7 +54,7 @@ if [ "$only" = all ] || [ "$only" = linux ] || [ "$only" = pax ] || [ "$only" = 
 fi
 if [ "$only" = all ] || [ "$only" = linux ] || [ "$only" = btrfs ]; then
     "$PAX_ROOT/tools/fetch-btrfs-progs" "$work/btrfs-progs"
-    python3 -I "$D/btrfs.py" "$programs/paxbtrfs" "$work/btrfs" "$work/btrfs-progs/mkfs.btrfs"
+    python3 -I -B "$D/btrfs.py" "$programs/paxbtrfs" "$work/btrfs" "$work/btrfs-progs/mkfs.btrfs"
     if [ "$only" = btrfs ]; then say "mpx6-disktools btrfs: PASS"; exit 0; fi
 fi
 part_status=0

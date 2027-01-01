@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **`paxbtrfs list` shows what is on a btrfs disk.** It names every subvolume and snapshot of an unmounted disk, partition or
+  image, and says which are read-only and which one is the default. It opens the disk for reading only and refuses one that is in
+  use. Volumes it cannot read yet, such as those on several disks, are refused by name. It does not copy files yet, and PAX
+  cannot mount btrfs. The program is built with `tools/mkdisktools OUTDIR paxbtrfs`; no image carries it yet.
+
 - **A boot entry for package maintenance.** The boot menu of an installed ext3 or ext4 system has a second entry, `PAX package
   maintenance`, which opens the maintenance prompt. The system still starts by itself after the same five seconds. A new install
   has the entry, an image upgrade adds it to an older system, and `pax-boot` keeps it when the kernel changes.
