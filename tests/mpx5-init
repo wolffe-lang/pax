@@ -16,8 +16,8 @@
 # and a console logout is its own record in wtmp (init's, as utmp(5) has it),
 # the boot's record written once. --rows lifecycle runs just these three rows;
 # the default includes all rows. I17-I21 (warren W6) use one boot of their own: /etc/shrc sources
-# the account's own file, last; --rows hook runs just that boot. I30-I41 are which boots start alpha, the
-# service manager, and how init keeps it (tests/mpx5-init.d/services.py), a boot a case; --rows services runs
+# the account's own file, last; --rows hook runs just that boot. I30-I43 are which boots start alpha, the
+# service manager, how init keeps it and what init still does while it waits (tests/mpx5-init.d/services.py), a boot a case; --rows services runs
 # just these. With all rows they run on the first firmware of each compiler tier: init reads nothing of the
 # firmware's.
 #
@@ -121,6 +121,8 @@ if [ -z "$images" ]; then
         -o "$r/bin/orphan" "$PAX_ROOT/user/elf/orphan.c" > "$work/orphan.txt" 2>&1 || why+=" gcc: orphan.c;"
     gcc -static -no-pie -O2 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
         -o "$r/bin/seat" "$PAX_ROOT/tests/mpx5-init.d/seat.c" > "$work/seat.txt" 2>&1 || { cat "$work/seat.txt" >&2; why+=" gcc: seat.c;"; }
+    gcc -static -no-pie -O2 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
+        -o "$r/bin/waits" "$PAX_ROOT/tests/mpx5-init.d/waits.c" > "$work/waits.txt" 2>&1 || { cat "$work/waits.txt" >&2; why+=" gcc: waits.c;"; }
     cp "$PAX_ROOT/user/sudo/sudoers" "$r/etc/sudoers" 2>/dev/null || why+=" no user/sudo/sudoers;"
     # /etc/shrc as the images ship it (user/shrc: `logout` among it), but for lope's hook: no
     # lope in this tree, and its `eval` would print an error at every login.

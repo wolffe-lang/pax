@@ -87,8 +87,8 @@ the boot.
       or `login:` within 20 s. Never a kill or a trap: if the console does not
       give way, the row is red and says what the console showed.
 
-The service boots, a boot a case (--rows services runs them alone): which boots start alpha, and how init keeps it,
-I30-I41. tests/mpx5-init.d/services.py has the rows and their header.
+The service boots, a boot a case (--rows services runs them alone): which boots start alpha, how init keeps it and
+what init still does while it waits, I30-I43. tests/mpx5-init.d/services.py has the rows and their header.
 
 Exit 0 when every selected row held, 1 otherwise. A row that cannot be reached (the
 machine halted at a logout) fails by name with what the console said.
