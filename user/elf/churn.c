@@ -215,8 +215,9 @@
                         two looks at /proc/pax-cpus' `reads answered`:
                         `readro: FILE answered A of 1000 moved M` (M whether
                         the access time changed over all of them). MNT
-                        remounted read-write, then a read of each and a second
-                        of the first: `readro: remount LEG moved M`. Then
+                        remounted read-write and 20 ms slept (a coarse clock
+                        hides a move), then a read of each and a second of the
+                        first: `readro: remount LEG moved M`. Then
                         `readro: end`; the exit status is 0 once every step
                         ran.
    `check` prints `copy: CALL N files, D damaged, W whole-zero, P
@@ -1431,6 +1432,7 @@ static int read_only_reads(const char *mnt) {
                a.st_atim.tv_sec != b.st_atim.tv_sec || a.st_atim.tv_nsec != b.st_atim.tv_nsec);
     }
     if (mount(NULL, mnt, NULL, MS_REMOUNT, NULL) != 0) return fail("readro: remount read-write");
+    usleep(20000); /* file times go by ticks of 10 ms: within one the due read would store the time that is there */
     printf("readro: remount due moved %d\n", read_moved(fd[0], got));
     printf("readro: remount second moved %d\n", read_moved(fd[0], got));
     printf("readro: remount ahead moved %d\n", read_moved(fd[1], got));
