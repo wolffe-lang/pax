@@ -5730,7 +5730,7 @@ fn mounts_of(info: bool) -> (u64, u64) {
         }
         k = tdec(base, k, cap, tree.cap() * 4)
         k = tstr(base, k, cap, "k,nr_inodes=")
-        k = tdec(base, k, cap, tree.MAX_INODES)
+        k = tdec(base, k, cap, tree.most_files())
         if !info {
             k = tstr(base, k, cap, " 0 0")
         }
@@ -6457,8 +6457,8 @@ fn put_statfs(pml4: u64, buf: u64, n: u64) -> u64 {
         uaccess.put(pml4, buf + 16, cap, 8)
         uaccess.put(pml4, buf + 24, if cap > held { cap - held } else { 0 }, 8)
         uaccess.put(pml4, buf + 32, if cap > held { cap - held } else { 0 }, 8)
-        uaccess.put(pml4, buf + 40, tree.MAX_INODES, 8)
-        uaccess.put(pml4, buf + 48, tree.MAX_INODES - tree.live(), 8)
+        uaccess.put(pml4, buf + 40, tree.live() + tree.files_left(), 8)
+        uaccess.put(pml4, buf + 48, tree.files_left(), 8)
         uaccess.put(pml4, buf + 72, PAGE, 8)
     } else {
         let t = ty(n)
