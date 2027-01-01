@@ -615,20 +615,26 @@ fn field(s: u64, off: int) -> u64 {
 // A timeout, a signal, a trace stop or the end of a group can remove a
 // waiter just as a wake can. Detach before changing state on every path.
 fn put_field(s: u64, off: int, v: u64) {
+    if off == offset_of(Thread, state) && v != FUTEX && field(s, off) == FUTEX {
+        futex_detach(s)
+    }
     if off == offset_of(Thread, state) {
-        let old = field(s, off)
-        if v != FUTEX && old == FUTEX {
-            futex_detach(s)
-        }
-        if (LOADED >> old ^ LOADED >> v) & 1 != 0 && s != IDLE {
-            load.moves(LOADED >> v & 1 != 0, tsc())
-        }
-        if (COUNTED >> old | COUNTED >> v) & 1 != 0 && s != IDLE {
-            load.counted(old == FREE, v == FREE, old == VFORK, v == VFORK)
-        }
+        count_state(s, v)
     }
     store_field(s, off, v)
     revoke_written(s, off) // px259 (Car 3b): a return duty voids an open return permit
+}
+
+/// Slot `s`'s state is about to become `v`: what kernel/load counts of it. Apart from `put_field`, whose every other use
+/// would carry it.
+fn count_state(s: u64, v: u64) {
+    let old = field(s, offset_of(Thread, state))
+    if (LOADED >> old ^ LOADED >> v) & 1 != 0 && s != IDLE {
+        load.moves(LOADED >> v & 1 != 0, tsc())
+    }
+    if (COUNTED >> old | COUNTED >> v) & 1 != 0 && s != IDLE {
+        load.counted(old == FREE, v == FREE, old == VFORK, v == VFORK)
+    }
 }
 
 /// The states that count to the load average (kernel/load), a bit each: READY, RUNNING and VFORK. Most changes are between
