@@ -791,10 +791,19 @@ One line is on the screen, and the keyboard and pointer are its own; COM1 stays 
 function key, with Ctrl or without, puts another open line there (`console/`'s `go_to`, `screen/`'s `show_line`): taken
 before a byte is made of it, on both keyboards. The shown line's parser words are the ones in `screen/`'s record;
 the first line's wait in the shown line's own page. A key, a modifier or a button held across the switch belongs to
-neither side until it is let go. A fault takes the first line's screen back. The other lines are root’s, mode 0600; neither
+neither side until it is let go. A fault takes the first line's screen back. Each other line has an owner and a mode of its
+own in its state frame, root’s and 0600 until login gives it to an account, and they end with it; neither
 a display grant nor a forced takeover of an occupied terminal is available there. They answer cursor queries
 through their own line discipline. Numbered nodes use major 4 and their line number before the serial range,
 then major 60 with the same minor so tty64 is not ttyS0.
+
+`/sys/class/tty/tty0/active` is Linux's file of the shown terminal: `tty2` and a newline, with POLLPRI and POLLERR
+from a change until the next read. While a root process holds it open, somebody will serve a terminal nobody has
+opened: its key then makes it, blank, and when the session of the shown terminal ends a fresh one takes its place. Such
+a terminal lasts as long as it is shown, and what is typed there goes nowhere. With nobody holding the file neither
+happens. VT_GETSTATE, VT_ACTIVATE, VT_WAITACTIVE and KDGETMODE answer as a Linux guest did
+(`tests/mpx3-switch.d/vtprobe.txt`); while a program holds the display a call that would switch answers EBUSY,
+and KDGETMODE says graphics.
 
 ## Job control (px48)
 
