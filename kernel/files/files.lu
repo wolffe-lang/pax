@@ -372,6 +372,13 @@ const K_VT: u64 = 23
 
 const O_LINE: u64 = 12
 
+// The same two words of an open file of the shown terminal (procfs.ACTIVE):
+// one more than the changes there had been when it was last read, 0 before;
+// and 1 when root opened it, which kernel/vterm counts.
+const O_SEEN: u64 = 12
+
+const O_SERVES: u64 = 13
+
 // Nodes: a type in the top byte, a reference below (an entry's offset).
 const T_SHIFT: u64 = 56
 const TTY0: u64 = 1 // px21a: T_CONSOLE's reference for /dev/tty0
@@ -868,7 +875,14 @@ fn of_drop(o: u64) {
     }
     let k = ofile.word(at, O_KIND)
     let n = ofile.word(at, O_NODE)
-    if k == K_VT { vterm.close(ofile.word(at, O_LINE)) }
+    if k == K_VT {
+        let before = vterm.changes()
+        vterm.close(ofile.word(at, O_LINE))
+        if vterm.changes() != before { sched.wake_obj(sched.KEY_CON, vterm.SWITCHED) }
+    }
+    if k == K_SYN && procfs.entry(rf(n)) == procfs.ACTIVE && ofile.word(at, O_SERVES) != 0 {
+        vterm.watch(false)
+    }
     if k == K_DISPLAY && display.holder() != 0 && ofile.word(at, O_HOLD) == display.number() {
         sched.display_back(display.CLOSE) // the descriptor that holds the screen, closed everywhere
     }
@@ -3254,6 +3268,9 @@ pub fn event_write(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
 // `poll`'s bits (uapi asm-generic/poll.h); kernel/tcp's are the same
 // numbers.
 const POLLIN: u64 = 0x1
+
+const POLLPRI: u64 = 0x2
+
 const POLLOUT: u64 = 0x4
 const POLLERR: u64 = 0x8
 const POLLHUP: u64 = 0x10
@@ -3426,6 +3443,18 @@ fn node_poll(k: u64, n: u64, acc: u64) -> (u64, u64, u64) {
     (POLLIN | POLLOUT, 0, 0)
 }
 
+/// The shown terminal's open file `i`: always something to read, and
+/// POLLPRI and POLLERR from a change until the next read, or until the first
+/// (measured: tests/mpx3-switch.d/vtprobe.txt).
+fn active_poll(i: u64) -> (u64, u64, u64) {
+    sched.wait_key(sched.KEY_CON, vterm.SWITCHED)
+    let news = ofw(i, O_SEEN) != vterm.changes() + 1
+    (if news { POLLIN | POLLPRI | POLLERR } else { POLLIN }, vterm.changes(), 0)
+}
+
+/// Whether open file `i`, a K_SYN, is the shown terminal's.
+fn is_active(i: u64) -> bool { procfs.entry(rf(ofw(i, O_NODE))) == procfs.ACTIVE }
+
 fn line_poll(i: u64) -> (u64, u64, u64) {
     let t = ofw(i, O_LINE)
     if !vterm.live(t) { return (POLLIN | POLLOUT | POLLERR | POLLHUP, 0, 0) } // as a pty's slave hung up
@@ -3440,6 +3469,7 @@ pub fn poll(a: u64, fd: u64) -> (u64, u64, u64) {
     }
     let k = kind(a, fd)
     if k == K_VT { return line_poll(of_of(a, fd) - 1) }
+    if k == K_SYN && is_active(of_of(a, fd) - 1) { return active_poll(of_of(a, fd) - 1) }
     if k == K_DISPLAY || k == K_KEYS || k == K_MOUSE { return seat_poll(a, k, of_of(a, fd) - 1) }
     node_poll(kind(a, fd), node_of(a, fd), access(a, fd))
 }
@@ -3461,6 +3491,7 @@ pub fn poll_of(o: u64) -> (u64, u64, u64) {
     }
     let k = ofw(o - 1, O_KIND)
     if k == K_VT { return line_poll(o - 1) }
+    if k == K_SYN && is_active(o - 1) { return active_poll(o - 1) }
     if k == K_DISPLAY || k == K_KEYS || k == K_MOUSE { return seat_poll(sched.proc_area(sched.self_slot()), k, o - 1) }
     node_poll(ofw(o - 1, O_KIND), ofw(o - 1, O_NODE), ofw(o - 1, O_FLAGS) & O_ACCMODE)
 }
@@ -5590,6 +5621,8 @@ fn may_read_of(a: u64, n: u64, want: u64) -> bool {
 /// into a frame the new open file holds.
 fn syn_open(a: u64, n: u64, flags: u64) -> u64 {
     if procfs.is_mem(rf(n)) { return mem_open(a, n, flags) }
+    let shown = procfs.entry(rf(n)) == procfs.ACTIVE
+    if shown && flags & O_ACCMODE != O_RDONLY { return neg(EACCES) } // root too (measured)
     if lowest_free(a, 0) == FDS {
         return neg(EMFILE)
     }
@@ -5647,6 +5680,11 @@ fn syn_open(a: u64, n: u64, flags: u64) -> u64 {
     let o = of_of(a, fd)
     put_ofw(o - 1, O_TEXT, pa)
     put_ofw(o - 1, O_TEXT_LEN, len)
+    if shown {
+        put_ofw(o - 1, O_SEEN, 0)
+        put_ofw(o - 1, O_SERVES, if cred.privileged(a) { 1 } else { 0 })
+        if cred.privileged(a) { vterm.watch(true) }
+    }
     fd
 }
 
@@ -5953,13 +5991,23 @@ fn mnt_of(n: u64) -> u64 {
 
 /// px34: a read of a /proc or /sys file: its text from the offset on.
 fn syn_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
+    let r = syn_read_at(a, pml4, fd, buf, n, pos(a, fd))
+    if r < 0x8000000000000000 { set_pos(a, fd, pos(a, fd) + r) }
+    r
+}
+
+/// The same from offset `off`, the open file's own left where it is.
+fn syn_read_at(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, off: u64) -> u64 {
     let o = of_of(a, fd)
     let r = rf(node_of(a, fd))
     if procfs.guarded(r) && procfs.gone(r) {
         return neg(ESRCH) // px45: a zombie's environ (measured: its open succeeds, its read does not)
     }
+    if procfs.entry(r) == procfs.ACTIVE && n != 0 {
+        put_ofw(o - 1, O_TEXT_LEN, procfs.active(ofw(o - 1, O_TEXT) + frames.hhdm()))
+        put_ofw(o - 1, O_SEEN, vterm.changes() + 1)
+    }
     let len = ofw(o - 1, O_TEXT_LEN)
-    let off = ofw(o - 1, O_POS)
     if off >= len || n == 0 {
         if !uaccess.in_user(buf, 0) {
             return neg(EFAULT)
@@ -5979,7 +6027,6 @@ fn syn_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
         if !uaccess.copy_out(pml4, buf, va, w) {
             return neg(EFAULT)
         }
-        put_ofw(o - 1, O_POS, off + w)
         return w
     }
     // A text of more than one frame (kernel/procfs's index): the destination checked whole first, then a copy a frame's
@@ -5997,7 +6044,6 @@ fn syn_read(a: u64, pml4: u64, fd: u64, buf: u64, n: u64) -> u64 {
         }
         done += piece
     }
-    put_ofw(o - 1, O_POS, off + k)
     k
 }
 
@@ -6230,6 +6276,7 @@ pub fn pread(a: u64, pml4: u64, fd: u64, buf: u64, n: u64, off: u64) -> u64 {
     if k == K_KEYS {
         return keys_query(a, pml4, fd, buf, n, off)
     }
+    if k == K_SYN && off < 0x8000000000000000 { return syn_read_at(a, pml4, fd, buf, n, off) }
     if k == K_DISPLAY {
         if !seat_ok(a, of_of(a, fd) - 1) { return neg(EPERM) }
         return display_query(pml4, buf, n, off)
@@ -6354,6 +6401,8 @@ pub fn lseek(a: u64, fd: u64, off: u64, whence: u64) -> u64 {
     } else if whence == 2 {
         if k == K_FILE {
             base = tree.bytes(rf(node_of(a, fd)))
+        } else if k == K_SYN && procfs.fs(rf(node_of(a, fd))) == 1 {
+            base = procfs.size(rf(node_of(a, fd))) // a sysfs attribute's end is its size, not its text's (measured)
         }
     } else if whence != 0 {
         return neg(EINVAL)
@@ -8022,7 +8071,7 @@ fn changeable(a: u64, n: u64) -> u64 {
         }
         return if tree.read_only(rf(n)) { neg(tree.change_errno(rf(n))) } else { 0 } // px63; the pull fix (part 4): EIO if its disk is gone
     }
-    if is_term(n) {
+    if is_term(n) && (term_number(n) == 0 || vterm.find(term_number(n)) != 0) {
         return 0
     }
     refuse(a, R_FIXED)
@@ -8058,6 +8107,11 @@ fn changeable_times(a: u64, n: u64) -> u64 {
 // the rules a file of the tree has (`fchownat`, `chmod_as`). `/dev/tty`,
 // the caller's controlling terminal whoever it is, stays fixed: 0666,
 // root's. One CPU, IF clear for each system call: no lock.
+//
+// A numbered terminal (`/dev/tty2` and on) keeps its own in its state page
+// (kernel/vterm), from its first open to its end, by the same rules. One
+// nobody has open is root's, 0600, and a change of that is refused, -EROFS:
+// there is nothing that would keep it.
 var term_ids0: u64 = 0 // the console's descriptors and /dev/ttyS0: uid | gid << 32
 var term_ids1: u64 = 0 // /dev/tty0
 var term_ids2: u64 = 0 // /dev/console
@@ -8068,8 +8122,11 @@ var term_perm2: u64 = 0x180
 /// px98: whether node `n` is one of the console's terminals that keep an
 /// owner and a mode (`/dev/tty` is not).
 fn is_term(n: u64) -> bool {
-    ty(n) == T_CONSOLE && rf(n) != TTY && rf(n) <= TTYS0 + 1
+    ty(n) == T_CONSOLE && rf(n) != TTY
 }
+
+/// A numbered terminal's number, 2 and up; 0 for the console's.
+fn term_number(n: u64) -> u64 { if rf(n) > TTYS0 + 1 { rf(n) - TTYS0 } else { 0 } }
 
 /// px98: the record terminal node `n` keeps: 1 `/dev/tty0`, 2
 /// `/dev/console`, 0 the console's descriptors and `/dev/ttyS0`.
@@ -8085,6 +8142,10 @@ fn term_slot(n: u64) -> u64 {
 
 /// px98: terminal node `n`'s owner (`which` 0) or group (1).
 fn term_owner(n: u64, which: int) -> u64 {
+    if term_number(n) != 0 {
+        let (own, _p) = vterm.owner(term_number(n))
+        return if which == 0 { own & 0xffffffff } else { own >> 32 }
+    }
     let s = term_slot(n)
     // # Safety: one CPU, IF clear for the whole system call (the records' note).
     let ids = unsafe { if s == 1 { term_ids1 } else if s == 2 { term_ids2 } else { term_ids0 } }
@@ -8093,6 +8154,10 @@ fn term_owner(n: u64, which: int) -> u64 {
 
 /// px98: terminal node `n`'s twelve permission bits.
 fn term_perm(n: u64) -> u64 {
+    if term_number(n) != 0 {
+        let (_own, p) = vterm.owner(term_number(n))
+        return p
+    }
     let s = term_slot(n)
     // # Safety: as `term_owner`.
     unsafe { if s == 1 { term_perm1 } else if s == 2 { term_perm2 } else { term_perm0 } }
@@ -8104,6 +8169,10 @@ fn term_set(n: u64, u: u64, g: u64, perm: u64) {
     let nu = if u == tree.KEEP { term_owner(n, 0) } else { u }
     let ng = if g == tree.KEEP { term_owner(n, 1) } else { g }
     let ids = nu | (ng << 32)
+    if term_number(n) != 0 {
+        vterm.set_owner(term_number(n), ids, perm)
+        return
+    }
     let s = term_slot(n)
     // # Safety: as `term_owner`.
     unsafe {
@@ -8479,7 +8548,6 @@ fn n_mode(n: u64) -> u64 {
         return if w == PTS_DIR { MODE_DIR } else if w == PTS_PTMX { MODE_NULL & S_IFMT } else if w == PTS_SLAVE { (MODE_NULL & S_IFMT) | 0x180 } else { MODE_NULL }
     }
     if t == T_CONSOLE {
-        if rf(n) > TTYS0 + 1 { return MODE_CONSOLE }
         return (MODE_CONSOLE & S_IFMT) | term_perm(n) // px98: its record, 0600 at boot
     }
     if t == T_STD {
