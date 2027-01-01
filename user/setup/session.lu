@@ -1,0 +1,13 @@
+//! One install at a time. Not built yet.
+
+fn own_session(stat: str, pid: int) -> bool { stat == "?" && pid < 0 }
+
+fn held_number(text: str) -> int ! {unread} {
+    if text == "?" { return unread }
+    1
+}
+
+fn session_alive(session: int, base: str) -> bool ! {unread} {
+    if session < 0 || base == "?" { return unread }
+    session == 77
+}

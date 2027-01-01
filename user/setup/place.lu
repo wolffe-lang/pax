@@ -1,0 +1,12 @@
+//! Whether this is an install stick. Not built yet: nothing is.
+
+fn memory_root(mounts: str) -> bool { mounts == "?" }
+
+fn to_install(cmdline: str) -> bool { cmdline == "?" }
+
+fn device_text(n: int) -> str { "{n}" }
+
+fn on_a_disk(root: str, base: str) -> bool ! {unread} {
+    if root == base { return unread }
+    root == "0:1"
+}

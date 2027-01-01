@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|upgrade-read|upgrade-impact|upgrade-esp|apply-progress|fit|review|inventory|snapshot|leaves-out|ui|executor|prepare|pax-upgrade|target-lock|target-lock-guest|boot-lock-guest|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|upgrade-read|upgrade-impact|upgrade-esp|apply-progress|fit|review|inventory|snapshot|leaves-out|setup|setup-guest|ui|executor|prepare|pax-upgrade|target-lock|target-lock-guest|boot-lock-guest|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -115,6 +115,27 @@ fit_guest() { # KERNEL
 }
 # The disks to choose from and the review list, and an install held to a review
 # (tests/mpx6-install.d/review-guest.py).
+setup_unit() {
+    # What the install stick's program decides before it touches anything (user/setup), on small trees made here.
+    "$PAX_ROOT/tools/mkpaxsetup" "$work/setup" check
+    rm -rf "$work/setup-trees"
+    mkdir "$work/setup-trees"
+    (cd "$work/setup-trees" && "$work/setup/setupcheck")
+}
+setup_guest() { # KERNEL
+    "$PAX_ROOT/tools/mkinstall" "$work/bin"
+    "$PAX_ROOT/tools/mkpaxsetup" "$work/setup"
+    "$PAX_ROOT/tools/mkauth" "$work/setup-auth" sudo
+    "$PAX_ROOT/tools/mkdisktools" "$work/review-disktools" paxgpt paxfat paxext2 paxpart
+    "$PAX_ROOT/tools/mklimine-static" "$work/review-disktools"
+    "$PAX_ROOT/tools/mkmount" "$work/review-mount"
+    "$PAX_ROOT/tools/fetch-limine"
+    load_limine_pin
+    cc -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/tests/mpx6-install.d/setup-guest-witness.c" -o "$work/setup-witness"
+    rm -rf "$work/setup-guest"
+    python3 -I "$PAX_ROOT/tests/mpx6-install.d/setup-guest.py" "$PAX_ROOT" "$work/setup-guest" "$work/bin" \
+        "$work/review-disktools" "$work/review-mount" "$1" "$LIMINE_DIR" "$work/setup-witness" "$work/setup/pax-setup" "$work/setup-auth/sudo"
+}
 review_guest() { # KERNEL
     "$PAX_ROOT/tools/mkinstall" "$work/bin"
     "$PAX_ROOT/tools/mkdisktools" "$work/review-disktools" paxgpt paxfat paxext2 paxpart
@@ -216,6 +237,12 @@ pax_rescue_rows() {
         "$1/build/pxg/sums.txt"
 }
 case $only in
+    setup) setup_unit; exit ;;
+    setup-guest)
+        [ -f "$kernel" ] || die 'setup-guest needs --kernel ELF'
+        export SOURCE_DATE_EPOCH=1700000000
+        setup_guest "$kernel"
+        exit ;;
     planner|allow|upgrade-kinds|upgrade-read|upgrade-impact|snapshot|leaves-out|ui|executor|prepare) unit "$only"; exit ;;
     pax-upgrade) pax_upgrade_unit; exit ;;
     upgrade-esp) upgrade_esp_unit; exit ;;
@@ -365,6 +392,7 @@ case $only in
     *) die 'unknown suite selection' ;;
 esac
 [ "$only" = inputs ] || for mode in planner allow ui snapshot leaves-out executor prepare upgrade-kinds upgrade-read upgrade-impact; do unit "$mode"; done
+[ "$only" = inputs ] || setup_unit
 [ "$only" = inputs ] || upgrade_esp_unit
 [ "$only" = inputs ] || pax_upgrade_unit
 [ "$only" = inputs ] || target_lock_unit
@@ -418,6 +446,7 @@ pax_boot_trial "$(cat "$inputs/build/disktools/$first.elf.path")"
 apply_progress_guest "$(cat "$inputs/build/disktools/$first.elf.path")"
 fit_guest "$(cat "$inputs/build/disktools/$first.elf.path")"
 review_guest "$(cat "$inputs/build/disktools/$first.elf.path")"
+setup_guest "$(cat "$inputs/build/disktools/$first.elf.path")"
 python3 -I "$D/inventory.py" "$PAX_ROOT" "$work/inventory" "$inputs/build/install-gate/bin" "$(cat "$inputs/build/disktools/$first.elf.path")"
 # px87 (pax#243, #265, #266): --check, reboot and poweroff as uid 1000 (su),
 # each refusal named; then poweroff by name as root, ending by ACPI S5.
