@@ -56,6 +56,8 @@
 //!   makes it on /run's tmpfs at boot): the directory made when it is not
 //!   there yet, the account's, 0700 (pam_systemd(8)'s), before the ids
 //!   change.
+//! - The install stick's own account (stick.lu) is let in with no password and
+//!   vouched for, on a stick that was started to install and nowhere else.
 //! - `login NAME` asks only the password first; `login -f NAME` (root
 //!   only) asks nothing.
 //! - pax#599: an account whose home is at or below a mount point the boot
@@ -259,6 +261,13 @@ fn session(first: str) -> int {
                 return 1 // never: root is not refused
             }
             return a
+        }
+        let own = stick_user(name, ptext) else |_| {
+            users.User { name: "", uid: -1, gid: -1, comment: "", home: "", shell: "" }
+        }
+        if own.uid >= 0 {
+            print("PAX: {name} is the install stick's own account and logs in without a password.")
+            return admit(own, ptext, stext, gtext) else |_| 1
         }
         let left = TIMEOUT_MS - (now_ms() - start)
         let pw = secret_password("Password: ", if left > 0 then left else 1) else |e| match e {
