@@ -68,9 +68,10 @@ fn only_roots(path: str, kind: int) -> bool {
     st[0] == kind && st[6] == 0 && st[4] & 0o022 == 0
 }
 
-/// Whether /etc/shadow has a line for `name`.
+/// Whether /etc/shadow has a line for `name`, well formed or not. The stick's own account has none: whoever gave it a
+/// password, or locked it, is asked for that.
 fn has_line(stext: str, name: str) -> bool {
-    let _unread = (stext, name)
+    for line in stext.lines() { if line == name || line.starts_with(name + ":") { return true } }
     false
 }
 
