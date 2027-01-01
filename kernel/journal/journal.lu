@@ -1433,6 +1433,11 @@ pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
     if failed(v) {
         return (neg(EIO), 0, 0)
     }
+    if testwords.counts_on() {
+        // only an extent volume's steps read these counts; an ext3 volume's buffers are in them too, and are compared here
+        let (_others, _own) = block.held(jw(v, J_DEV))
+        let _room = block.takeable()
+    }
     if jw(v, J_XSTATE) != 0 {
         return (x_refuse(v), 0, 0) // W1: an operation is open: nothing is written
     }
@@ -2315,7 +2320,6 @@ fn ring_need(v: u64, c: u64, r: u64) -> u64 {
     c + (c + tp - 1) / tp + (r + rp - 1) / rp + 1
 }
 
-/// The guard slots keyed in the running transaction.
 /// Guard slot `i`'s key, `k`: a group + 1, or 0 for none. Every write of one comes by here, or clears them all (`unguard`).
 fn put_group(v: u64, i: u64, k: u64) {
     let a = jw(v, J_FR_CGROUPS) + hh() + i * 8
@@ -2327,6 +2331,7 @@ fn put_group(v: u64, i: u64, k: u64) {
     if !was && k != 0 { wr(n, rd(n) + 1) }
 }
 
+/// The guard slots keyed in the running transaction.
 fn keyed_groups(v: u64) -> u64 {
     let n = rd(xp(v) + XP_KEYED)
     if testwords.counts_on() { testwords.counts_compare(3, n, keyed_scan(v)) }
