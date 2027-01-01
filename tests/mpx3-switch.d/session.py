@@ -85,7 +85,7 @@ PS2 = {('start', 0): (['unplug', .5, '=1', 'a'], rb'a', NOTHING)}
 # Terminals nobody has opened. `blank` is a terminal at rest: no text, its cursor at the top left.
 COLD = {
     ('cold-key', 0): (['C3', 'A3', '=1', 'a'], rb'a', NOTHING),
-    ('cold-key', 1): (['C3', '=blank'], NOTHING, NOTHING),
+    ('cold-key', 1): (['C3', '=blank', 'b', '=blank'], NOTHING, NOTHING),
     ('cold-key', 2): (['C1', '=1', 'C3', '=blank', 'C1', '=1'], NOTHING, NOTHING),
     ('cold-cost', 0): (['C3', '=blank', 'C4', '=blank', 'C5', '=blank', 'C1', '=1'], NOTHING, NOTHING),
     ('cold-cost', 1): (['C3', '=blank'], NOTHING, NOTHING),
