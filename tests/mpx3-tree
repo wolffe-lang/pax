@@ -484,8 +484,10 @@ for leg in $legs; do
                 python3 -c 'import sys; open(sys.argv[1], "wb").truncate(1 << 24)' "$PAX_BUILD/mpx3-tree-kinds.img"
                 typing=(--nvme "$PAX_BUILD/mpx3-tree-kinds.img")
             fi
-            hrc=0
-            "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 300 --qemu -m --qemu "$(mem_of "$s")" \
+            # the bound only stops a guest that hangs. `many` has 440,000 files to make, find, list and remove: about 50 s
+            # under KVM, and more than 300 s where the processor is emulated
+            hrc=0 bound=300; [ "$s" != many ] || bound=900
+            "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout "$bound" --qemu -m --qemu "$(mem_of "$s")" \
                 --elf "$elf" --marker 'halt|PANIC .*' ${typing[@]+"${typing[@]}"} "$iso" >"$log.verdict" 2>&1 || hrc=$?
             record "$tier" "$leg" "$s" "$hrc"
             norm=$log.norm; serial_norm "$log" > "$norm"
