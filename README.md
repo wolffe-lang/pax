@@ -1391,6 +1391,18 @@ host to replay what the console drew. A row that prints nothing fails. The suite
   standard; an unrecognized value warns and also uses standard. The larger runner group must be restricted to the
   trunk workflow. Both runner labels are checked against the Ubuntu 24.04 image. Set `PAX_LARGE_RUNNER=ubuntu-24.04`
   to switch new runs back to standard; GitHub does not move jobs that are already queued for the larger runner.
+  Two more repository variables can move suites to runners of the project's own; both are unset by default, and then
+  every job runs on GitHub's runners. `PAX_POOL_RUNNERS=on`, exactly that word, sends the sixteen KVM suites to
+  runners labelled `self-hosted` and `pax-pool`. `PAX_POOL_SUITES` narrows that to the suites it names, separated by
+  spaces; a name that is not one of the sixteen refuses the whole list with a warning. Only a push, a dispatch and a
+  pull request from a branch of this repository move a job. A pull request from a fork, the scheduled runs and every
+  other event stay on GitHub's runners whatever the variables say. Any other value of the switch is off, and takes
+  effect in new runs; jobs already queued for the label wait there.
+  This routes the workflow as it is committed. A pull request runs its own copy of the workflow, so a fork can write
+  the label into its copy, and no check in this repository can stop that. Before a runner is registered for the
+  label, the runner itself has to refuse such a job: its job-started hook (`ACTIONS_RUNNER_HOOK_JOB_STARTED`), set on
+  the machine and not in the workflow, reads the event and ends a job whose pull request comes from another
+  repository. Keep approval required for the workflow runs of all outside contributors as well.
   Every hosted Linux suite that needs extra packages restores one exact Actions cache key derived from
   `tools/ci-packages.lock.json`. `tools/ci-packages` checks the size and SHA-256 of every file in the suite's
   set before running apt without indexes, sources, or network access. It skips packages the image already
