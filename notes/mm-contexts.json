@@ -483,7 +483,7 @@
     "boundary": "Entry door and post-page-fault departure guard. If a caller ends during the pre-effect wait, route departs it before ordinary kill/delivery can touch its old process state.",
     "class": "b",
     "path": "kernel/interrupts/interrupts.lu",
-    "sha256": "8c447c2dd4d3a4af935b8d268685d4b5c2b97297e60bc404ab4f3075a5408d9a"
+    "sha256": "0f565e62181e873dbb1ea47c5f7f43c3150bbe6079e3fe2d90283b11d1ee74cf"
   },
   "makeroom.callers": {
     "boundary": "One read of the caller's own count, under its mm word, at the end of a failed call.",
@@ -1203,7 +1203,7 @@
     "boundary": "Pre-effect wait and caller revalidation, followed by fresh descriptor-kind check. A replaced descriptor releases the word before redispatch; a regular file holds it through the bounded copy and offset update, with filesystem work still locked.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "4bc3b6d3e8f5b8d891a5614afc64d060fa81ab1eafd7970abfd7c36b2a6badca"
+    "sha256": "27dbb040657ca12214519977991fd944f0ee4a1a4400eea478b625ed53f3f234"
   },
   "user.file_io_nr": {
     "boundary": "Pure regular-file syscall selector. Only read/write/pread/pwrite/writev are admitted; other kinds keep their existing locking and scheduler protocol.",
@@ -1227,7 +1227,7 @@
     "boundary": "Existing memory-call entry acquires before VM work; private memory islands and fallback distinctions retained. px203: an mremap of a stack is refused before any effect (the reservations and the space's leaves read under the word). A call whose work is done off the kernel lock, its word given back, may go back by the return permit (`goes_back`) without the second take; the word is never held there and nothing of the space is read.",
     "class": "a",
     "path": "kernel/user/user.lu",
-    "sha256": "ccc6cff37b43fafe4e384fa3e6c0a0f1c75991fcaed8879d50bf165a57f0ac56"
+    "sha256": "314ffe61d4f91fa0d5a55a07ee6db4032854ac667c24822e1394c1aee4bf8feb"
   },
   "user.mm_take_entry": {
     "boundary": "Existing memory-entry primitive retries off-lock, with its original bounded locked fallback.",
@@ -1263,7 +1263,7 @@
     "boundary": "The traced syscall continuation uses the same post-serve departure rule before tracing, then the ordinary guarded signal/hand-back path.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "3de48489102cd1615948df4442a564f4804e4cc8f753ca3a87bf50355b27ff6f"
+    "sha256": "1b73034664fff4cb41ccdf22fb72d5c09ce46084e881d7b056d04ed2fff6f063"
   },
   "user.prctl_name": {
     "boundary": "Nested under the own-space entry's caller word (user.owncall_call) and klock: prctl's two name options only, the name read from or written to a fresh PML4, user copies nest. Reached from nowhere else; no notification or handoff here.",
@@ -1299,7 +1299,7 @@
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take. It hands the memory calls to mem_call itself; when one comes back without the kernel lock its frame is passed on and nothing else is touched.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "dd62537c292248f944ce1111000e00d99692c2b086521fafeb67b9a76f62a7db"
+    "sha256": "7d97d8a9e7b5ca64d2f5febca71f84ec5845dc69e5e6cdb32b6d2dc7ce457d5b"
   },
   "user.sleep_until": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",
@@ -1323,7 +1323,7 @@
     "boundary": "Post-serve accounting departs a caller ended during a pre-effect wait before syscall-exit tracing; only a live current caller reaches trace.syscall_return. A memory call that came back without the kernel lock is passed on before any bookkeeping.",
     "class": "b",
     "path": "kernel/user/user.lu",
-    "sha256": "5704e327f2f298bd8700353a5a0fe45cfad0e5a2a11fec10dc9ffc99acb250b8"
+    "sha256": "2f6ca4c3b32e6919655baa6241c79e501decbc6e7705ab5cd118bc05b26e6f9c"
   },
   "user.syslog": {
     "boundary": "No local unlock/retry is certified: this checked-access context stays locked or nests under a certified enclosing take.",

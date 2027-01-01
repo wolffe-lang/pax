@@ -46,6 +46,20 @@ kernel/user's dispatch wraps them:
 5. Give mm back, then take the kernel lock again (`klock.take_after_call`). The kernel lock is never taken while
    holding mm.
 
+**Step 5 without the lock.** Most calls have nothing left to do under it. So, with mm given back and interrupts still off,
+`goes_back` opens the return permit that the clock and read answers use (kernel/sched), reads every duty the locked way out
+would do, and commits. Then it stores the answer, keeps the call's time as a fast return's (`sched.call_over`), and the frame
+goes back to the program. The kernel lock is not held from there on, and that is how `serve`, `syscall` and kernel/interrupts
+know to pass the frame on untouched. The call takes the lock again as above when:
+- the permit refuses or is revoked: a signal, tracer, stop, step, end, reschedule or due journal commit is owed;
+- its answer is an error, which may owe a line by name, or memory was short, which may run it again;
+- a shootdown's line is owed (`tlb.say_busy`);
+- a tracer's stop resumed it (`pax_trace_resume_syscall`), whose way out holds the lock.
+
+In every one of these nothing has been written yet, and the work is not done again. An idle processor is not sent a waiting
+thread from this way out, as from the other fast returns: the next tick or locked call does it. Rows: MEM-NO-RETAKE, MEM-SAME
+and MEM-BACK-SIGNAL (tests/mpx6-smp.d/memcall-runtime.py); RPERMIT-REACH holds `goes_back` to the permit's rules.
+
 **The fallback rule.** A call leaves the kernel lock only when all of these hold:
 - the caller owns its space (a vfork child's calls stay);
 - an `mmap` is private and anonymous, with no descriptor and not shared, and with MAP_FIXED it overlaps no record;
