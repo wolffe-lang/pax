@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Cut inside ext2.wspan for the real installer's burrowd.pax-tmp.
+"""Cut inside ext2.wrun for the real installer's burrowd.pax-tmp.
 
 Capture the exact volume/inode from ext2.add, then break at the first
-ext2.wspan of that inode at or past CUT_AT (6 MiB, inside the double
-indirect blocks), never on serial output or a timer. Resume the same put_file
+ext2.wrun of that inode at or past CUT_AT (6 MiB, inside the double
+indirect blocks), never on serial output or a timer. Every block a write
+makes comes from wrun, whether its caller asks there or through ext2.wspan.
+Resume the same put_file
 operation after reboot. All filesystem inspection before the resume is
 read-only. Repair is tested only afterwards, on a separate scratch copy.
 """
@@ -152,7 +154,7 @@ class Write(gdb.Breakpoint):
         # Native wolf puts the tuple's hidden result pointer last (r8).
         mine = bool(captured) and reg('rdi') == captured['volume'] and reg('rsi') == captured['inode']
         off = reg('rdx') if mine else 0
-        note('wspan', str(off) if mine else '-')
+        note('wrun', str(off) if mine else '-')
         if mine and off >= %d:
             captured['offset'] = off
             captured['pc'] = reg('rip')
@@ -178,17 +180,17 @@ python
 while not Path(%r).exists(): time.sleep(.1)
 end
 quit
-''' % (work / 'kernel.elf', port, str(stops), CUT_AT, str(trigger), symbol('wspan'), symbol('add'), str(done)))
+''' % (work / 'kernel.elf', port, str(stops), CUT_AT, str(trigger), symbol('wrun'), symbol('add'), str(done)))
 def stop_counts():
-    """cut.stops summed: ext2.wspan and ext2.add stops, the capture, the temporary's highest offset, the last stop."""
+    """cut.stops summed: ext2.wrun and ext2.add stops, the capture, the temporary's highest offset, the last stop."""
     try:
         lines = [l.split() for l in stops.read_text().splitlines()]
     except OSError:
         lines = []
-    w = [l for l in lines if l[0] == 'wspan']
+    w = [l for l in lines if l[0] == 'wrun']
     offs = [int(l[2]) for l in w if l[2] != '-']
     last = max((float(l[1]) for l in lines), default=None)
-    return 'wspan %d, add %d, captured %s, highest offset %s, last stop %s' % (
+    return 'wrun %d, add %d, captured %s, highest offset %s, last stop %s' % (
         len(w), len(lines) - len(w), 'yes' if any(l[2] == 'captured' for l in lines if l[0] == 'add') else 'no',
         max(offs) if offs else 'none', ('%.1f s ago' % (time.time() - last)) if last else 'none')
 
@@ -286,16 +288,16 @@ try:
         if grown != size:
             size, changed = grown, now
         if changed is None and now - start >= BOOT_LIMIT:
-            stopped = ('write-cut-boot', 'no stop at ext2.add or ext2.wspan within %d s of QEMU starting' % BOOT_LIMIT)
+            stopped = ('write-cut-boot', 'no stop at ext2.add or ext2.wrun within %d s of QEMU starting' % BOOT_LIMIT)
         elif changed is not None and now - changed >= QUIET_LIMIT:
-            stopped = ('write-cut-progress', 'no ext2.add or ext2.wspan stop for %d s' % QUIET_LIMIT)
+            stopped = ('write-cut-progress', 'no ext2.add or ext2.wrun stop for %d s' % QUIET_LIMIT)
         elif now - start >= TOTAL_LIMIT:
             stopped = ('write-cut-progress', 'no trigger within %d s of QEMU starting, the stops still coming' % TOTAL_LIMIT)
         if stopped:
             stall_state(int(pidfile.read_text()), g.pid)
             break
         if now >= next_note:
-            print('write-cut: waiting for burrowd.pax-tmp ext2.wspan at %d bytes (%s)' % (CUT_AT, stop_counts()), flush=True)
+            print('write-cut: waiting for burrowd.pax-tmp ext2.wrun at %d bytes (%s)' % (CUT_AT, stop_counts()), flush=True)
             next_note = now + 20
         time.sleep(.1)
     if not stopped:  # else the finally below cuts the power and names the row
@@ -305,7 +307,7 @@ try:
         qemu_pid = int(pidfile.read_text())
         os.kill(qemu_pid, signal.SIGKILL)
         q.wait(timeout=15)
-        done.write_text('power cut while stopped inside ext2.wspan\n')
+        done.write_text('power cut while stopped inside ext2.wrun\n')
         g.wait(timeout=15)
         row('write-cut-trigger', True, json.dumps(observed, sort_keys=True))
 finally:
