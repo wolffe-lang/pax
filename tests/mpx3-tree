@@ -673,7 +673,7 @@ for leg in $legs; do
             hrc=0
             "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 120 --elf "$elf" --marker 'PANIC .*|answered: .*' "$iso" >"$log.verdict" 2>&1 || hrc=$?
             record "$tier" "$leg" "range-$q" "$hrc"
-            i=0x0000000000000001; [ "$q" != far ] || i=0x0000010000000001
+            i=0x0000000000000020; [ "$q" != far ] || i=0x0000010000000020 # past the first page of records
             if "$PAX_ROOT/tools/expect-serial" --tail "$log" "root: links 2, the memory's" "ask: $i" "PANIC tree: no inode $i" && [ "$hrc" = 0 ]; then
                 say "PASS T9 $tier $leg $q: the root answers; PANIC tree: no inode $i, halted"
             else

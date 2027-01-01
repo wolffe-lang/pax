@@ -7,8 +7,8 @@
    written volatile; everything else the tree keeps is in frames.
 
      pax_tree_state   32 eight-byte words: whether the tree is made,
-                      the inode table's frame, the inodes live, the
-                      frames held and the cap, the free inodes' list,
+                      the inodes live, the
+                      frames held and the cap, the free places,
                       the page of zeros a hole reads as, the refusals
                       counted (kernel/tree names each word)
      pax_scratch      1024 bytes for each of 64 processors (kernel/smp's
@@ -150,11 +150,6 @@ pax_scan_nul:
         .globl pax_tree_state
 pax_tree_state:
         .zero 256
-        /* an inode's bars (kernel/tree's `bar_readers`): a word for each of its MAX_INODES */
-        .p2align 6
-        .globl pax_tree_bars
-pax_tree_bars:
-        .zero 8 * 16384
         .p2align 6
         .globl pax_scratch
 pax_scratch:
