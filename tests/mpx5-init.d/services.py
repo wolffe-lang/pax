@@ -1,4 +1,4 @@
-"""tests/mpx5-init.d/services.py — I30-I43: which boots start alpha, how init keeps it, and what
+"""tests/mpx5-init.d/services.py — I30-I44: which boots start alpha, how init keeps it, and what
 init still does while it waits.
 
 rows.py runs these (`--rows services`, or with every other row); each case is a boot of its own, and a row is
@@ -32,6 +32,8 @@ else the hooks of /etc/pax-boot.d.
   I43 two logins end as they start, and alpha is killed with the second: the next login comes 2 s later, and alpha,
       due after 1 s, does not wait for it. In both, every orphan handed to init meanwhile is reaped within 1 s
       (waits.c looks from a session of its own, by the machine's clock).
+  I44 alpha refuses after the first login, so the hooks its units replaced run then, and one of them does not end: a
+      logout is followed by the next login meanwhile, and every one of those hooks ran once.
 
 alpha is found by its name in /proc/PID/stat, between the parentheses. Every listing must hold pid 1's own name
 too, so a listing that shows nothing is a failed reading, never "no alpha". I39 has no shell to ask: it reads the
@@ -55,7 +57,7 @@ HOOKS = 'cat /var/log/init-hook.calls'
 UNITS = (('shipped', '/usr/lib/alpha/units'), ('local', '/etc/alpha/units'))
 # How many cases judge each row.
 PARTS = {'I30': 1, 'I31': 2, 'I32': 2, 'I33': 2, 'I34': 1, 'I35': 1, 'I36': 3, 'I37': 1, 'I38': 1, 'I39': 1,
-         'I40': 1, 'I41': 1, 'I42': 1, 'I43': 1}
+         'I40': 1, 'I41': 1, 'I42': 1, 'I43': 1, 'I44': 1}
 
 
 class Book:
@@ -384,6 +386,33 @@ def waited(row, mode, line):
     return check
 
 
+STILL = rb'init: /etc/pax-boot.d/shipped still runs after 10 s; left running'
+
+
+def refused_late(con, book):
+    enter(con)
+    why = []
+    if re.search(EXIT % 1, con.seen, re.M) or replaced(con, 422):
+        why.append('a hook with a unit ran before alpha refused')
+    mark = len(con.seen)
+    con.type('touch /run/refuse; while [ ! -f /run/late.ran ]; do sleep 1; done; exit')
+    said = after(con, mark, EXIT % 1, 60)
+    if not said:
+        raise ValueError('init did not say that alpha refused: %r' % con.text(400))
+    prompt = after(con, said.end(), rb'login: ', 60)
+    still = re.search(STILL, con.seen[mark:])
+    if not prompt or (still and mark + still.start() < prompt.start()):
+        why.append('the next login waited for the hook that does not end')
+    enter(con)
+    con.command('touch /run/go', 423)
+    if not after(con, mark, rb'late: over', 30):
+        why.append('the hook that waited never ended')
+    if replaced(con, 424) != ['local', 'shipped']:
+        why.append('the hooks a unit replaces did not run once each')
+    once(why, con, 425)
+    book.add('I44', why, 'a login while the hook still ran; the hooks ran once each')
+
+
 FELL = rb"init: [^\n]*/bin/alpha[^\n]*; the boot's hooks run\n"
 EXIT = rb"init: /bin/alpha ended with status %d at its start; the boot's hooks run\n"
 WORD = b'init: pax.services=wrong is neither alpha nor hooks; the hooks run\n'
@@ -411,6 +440,7 @@ def cases():
         ('word-over-file', 'quiet pax.services=hooks', 'real', 'alpha\n', hooks_only('I41'), ('I41',)),
         ('hangup', word, 'real', None, waited('I42', 'hangup', rb'init: the session of pid \d+: SIGKILL to 1 of '), ('I42',)),
         ('pause', word, 'real', None, waited('I43', 'pause', rb'init: /bin/login ended within 2 s of its start; again in 2 s'), ('I43',)),
+        ('refused-late', word, 'late', None, refused_late, ('I44',)),
     ]
 
 
@@ -426,6 +456,18 @@ if [ $n = 1 ]; then
 fi
 [ $n != 2 ] || exit 2
 exec /usr/lib/fixture/alpha "$@"
+"""
+REFUSES = """#!/bin/pelt
+# tests/mpx5-init: alpha's stand-in. It refuses once /run/refuse is there.
+while [ ! -f /run/refuse ]; do /bin/sleep 1; done
+exit 1
+"""
+HELD = """#!/bin/pelt
+# tests/mpx5-init: a hook that ends only once /run/go is there.
+echo shipped >> /var/log/replaced.calls
+echo ran > /run/late.ran
+while [ ! -f /run/go ]; do /bin/sleep 1; done
+echo "late: over"
 """
 STATUS = """#!/bin/pelt
 # tests/mpx5-init: runs once a boot, before the services. It leaves a state file as an earlier alpha would.
@@ -471,11 +513,14 @@ def tree(work, alpha, choice):
     out = [l for l in out if not l.startswith('/bin/alpha=')]
     if alpha == 'plain':
         put('/bin/alpha', 'plain', '#!/bin/pelt\nexit 2\n', '644')
-    if alpha in ('later', 'exits1', 'exits2'):
+    if alpha in ('later', 'exits1', 'exits2', 'late'):
         for name, where in UNITS:
             put('%s/%s.unit' % (where, name), name + '.unit',
                 'alpha = 1\nenable = false\n\n[run]\nexec = ["/bin/sleep", "1"]\n', '644')
-            put('/etc/pax-boot.d/' + name, name + '.hook', '#!/bin/pelt\necho %s >> /var/log/replaced.calls\n' % name, '755')
+            put('/etc/pax-boot.d/' + name, name + ('.held' if alpha == 'late' else '.hook'),
+                HELD if alpha == 'late' and name == 'shipped' else '#!/bin/pelt\necho %s >> /var/log/replaced.calls\n' % name, '755')
+    if alpha == 'late':
+        put('/bin/alpha', 'late', REFUSES, '755')
     if alpha in ('exits1', 'exits2'):
         put('/bin/alpha', alpha, '#!/bin/pelt\nexit %s\n' % alpha[-1], '755')
     if alpha == 'later':
