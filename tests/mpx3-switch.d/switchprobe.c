@@ -3,7 +3,9 @@
  * Each step: `VTREADY ROW K` in the kernel's log, on which the host presses the step's keys and takes its pictures; the
  * host then sends byte 0x1d down COM1, whose input is always terminal 1's. What each terminal gave meanwhile is
  * `VTGOT ROW K one=HEX two=HEX` (`-` for nothing). The log is the channel because it draws on neither terminal.
- * session.py says what each step wants. `switchprobe fault` stops after one step and asks a test kernel for a panic. */
+ * session.py says what each step wants. `switchprobe fault` stops after one step and asks a test kernel for a panic.
+ * `switchprobe cold` asks for terminals nobody has opened, with a root process (this one) holding Linux's file of the
+ * shown terminal open, and without. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -15,6 +17,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -222,6 +226,120 @@ static void busy(void) {
     step("switch-busy", 1, 0);
 }
 
+/* The file of the shown terminal. Held open by root, it says somebody will serve a terminal nobody has opened. */
+static int watch = -1;
+static void watching(int on) {
+    if (watch >= 0) close(watch);
+    watch = on ? open("/sys/class/tty/tty0/active", O_RDONLY) : -1;
+    if (on) note("<6>VTWATCH %d\n", watch < 0 ? errno : 0);
+}
+static void active(const char *when) {
+    char b[32] = "";
+    ssize_t n = watch < 0 ? -1 : pread(watch, b, sizeof b - 1, 0);
+    if (n > 0 && b[n - 1] == '\n') b[n - 1] = '.'; /* the newline is part of it */
+    note("<6>VTACTIVE %s %s\n", when, n > 0 ? b : "none");
+}
+
+/* All the memory there is, promised and not touched, in one range so that it goes back at once. */
+static char *const TAKEN = (char *)0x100000000000;
+static size_t take_memory(void) {
+    size_t at = 0;
+    for (size_t want = 8192; want; want /= 8)
+        while (mmap(TAKEN + at, want * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED) at += want * 4096;
+    return at;
+}
+
+static int opens(uid_t who) { /* the errno of an open of tty3 by name, as that account; 0 when it opens */
+    int st = 0;
+    pid_t p = fork();
+    if (!p) _exit(setresgid(who, who, who) || setresuid(who, who, who) ? 99 : open("/dev/tty3", O_RDWR | O_NOCTTY) < 0 ? errno : 0);
+    return p > 0 && waitpid(p, &st, 0) == p && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+static void whose(const char *name, char *to) {
+    struct stat s;
+    if (stat(name, &s)) sprintf(to, "errno%d", errno);
+    else sprintf(to, "%d:%o", (int)s.st_uid, (unsigned)s.st_mode & 07777);
+}
+/* What login does for an account on a terminal of its own, and what is left when the session ends. */
+static void owner(void) {
+    char set[32], beside[32], after[32], first[32], then[32];
+    int told[2], go[2], st, r[3];
+    if (pipe(told) || pipe(go)) stop("pipe");
+    whose("/dev/tty1", first);
+    pid_t p = fork();
+    if (p < 0) stop("fork");
+    if (!p) {
+        char c;
+        close(go[1]);
+        setsid();
+        int fd = open("/dev/tty3", O_RDWR);
+        r[0] = fd < 0 || tcgetsid(fd) != getpid() ? -1 : 0;
+        r[1] = fchown(fd, 1000, 1000) ? errno : 0;
+        r[2] = fchmod(fd, 0620) ? errno : 0;
+        if (write(told[1], r, sizeof r) != sizeof r) _exit(93);
+        _exit(read(go[0], &c, 1) != 0);
+    }
+    close(go[0]);
+    if (read(told[0], r, sizeof r) != sizeof r || r[0]) stop("no session on tty3");
+    whose("/dev/tty3", set);
+    whose("/dev/tty2", beside);
+    int his = opens(1000), other = opens(1001);
+    close(go[1]);
+    if (waitpid(p, &st, 0) != p || st) stop("the session on tty3");
+    whose("/dev/tty3", after);
+    whose("/dev/tty1", then);
+    note("<6>VTOWN chown=%d chmod=%d set=%s his=%d other=%d beside=%s after=%s first=%s\n", r[1], r[2], set, his, other, beside, after,
+         strcmp(first, then) ? "changed" : "same");
+}
+
+static void cold(void) {
+    pages();
+    step("cold-key", 0, 0); /* nobody would serve it */
+    watching(1);
+    step("cold-key", 1, 0);
+    active("made");
+    step("cold-key", 2, 0);
+    active("left");
+    long before = pages();
+    step("cold-cost", 0, 0);
+    note("<6>VTKEPT %ld\n", before - pages());
+    step("cold-cost", 1, 0);
+    note("<6>VTUSED %ld\n", before - pages());
+    step("cold-cost", 2, 0);
+    note("<6>VTLEFT %ld\n", before - pages());
+    size_t n = take_memory();
+    step("cold-refuse", 0, 0);
+    if (munmap(TAKEN, n)) stop("munmap");
+    note("<6>VTTOOK %zu\n", n / 4096);
+    step("cold-refuse", 1, 0);
+    step("owner-own", 0, 0);
+    owner();
+    for (int served = 1; served >= 0; served--) {
+        if (!served) watching(0);
+        session();
+        int mine = two;
+        two = -1; /* what is typed there waits, unread, as it would at a program that is busy */
+        step("end-shown", served ? 0 : 2, 0);
+        session_ends();
+        if (served) {
+            struct termios t = {0};
+            int w = -1, fd = open("/dev/tty2", O_RDWR | O_NOCTTY | O_NONBLOCK);
+            char c;
+            step("end-shown", 1, 0);
+            ssize_t got = fd < 0 ? 9 : read(fd, &c, 1);
+            int e = errno;
+            if (fd >= 0) tcgetattr(fd, &t);
+            if (fd >= 0) ioctl(fd, FIONREAD, &w);
+            note("<6>VTFRESH read=%zd errno=%d waiting=%d modes=%d old=%zd\n", got, got < 0 ? e : 0, w,
+                 (t.c_lflag & (ICANON | ECHO)) == (ICANON | ECHO), read(mine, &c, 1));
+            close(fd);
+        } else step("end-shown", 3, 0);
+        close(mine);
+    }
+    say(one, "\033[0m\033[2J\033[H");
+    note("<6>VTDONE\n");
+}
+
 int main(int argc, char **argv) {
     int fault = argc > 1 && !strcmp(argv[1], "fault");
     klog = open("/dev/kmsg", O_WRONLY);
@@ -230,6 +348,10 @@ int main(int argc, char **argv) {
     signal(SIGHUP, SIG_IGN);
     modes(one, 0);
     draw(one, 1);
+    if (argc > 1 && !strcmp(argv[1], "cold")) {
+        cold();
+        return 0;
+    }
     session();
     if (fault) {
         step("switch-fault", 0, 0);
