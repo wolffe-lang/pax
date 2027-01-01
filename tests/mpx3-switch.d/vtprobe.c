@@ -93,7 +93,9 @@ static void file(void) {
     got("read at 5", fd, 100, 5);
     got("read at 100", fd, 100, 100);
     got("read 0", fd, 0, 0);
-    say("read into nothing: %ld", err(pread(fd, (void *)8, 100, 0)));
+    void *shut = mmap(0, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); /* an address, and no byte may go there */
+    if (shut == MAP_FAILED) say("mmap: %ld", err(-1));
+    else say("read into nothing: %ld", err(pread(fd, shut, 100, 0)));
     say("seek from the end: %ld", err(lseek(fd, 0, SEEK_END)));
     close(fd);
 }
