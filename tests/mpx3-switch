@@ -38,6 +38,9 @@ need "$cc"
 "$cc" -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack "$D/switchprobe.c" -o "$work/switchprobe"
 "$cc" -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack "$D/vtprobe.c" -o "$work/vtprobe"
 python3 -I "$D/vtrecord.py" --selftest "$D/vtprobe.txt" || fail=1
+words=("$PAX_ROOT/kernel/console/console.lu" "$PAX_ROOT/kernel/vterm/vterm.lu")
+python3 -I "$D/words.py" --selftest "${words[@]}" || fail=1
+python3 -I "$D/words.py" "${words[@]}" || fail=1
 "$PAX_ROOT/tools/fetch-limine"
 image() { # NAME ELF ISO PROBE-WORDS KERNEL-WORDS
     printf 'timeout: 0\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    resolution: 800x600\n    cmdline: nonet pax.nobeep pax.nomarks%s\n' "${5:+ $5}" > "$work/$1.conf"
