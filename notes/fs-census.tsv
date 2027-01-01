@@ -11,6 +11,7 @@ B1	block	state	S_HASH	klock	block: the module's frames
 B1	block	state	S_HDRS	klock+read	block: the module's frames; before the lock: set before the first volume is mounted, never moved
 B1	block	state	S_PTF	klock	block: the module's frames
 B1	block	state	S_OWNERS	klock	block: the module's frames
+B1	block	state	S_HELD_BY	klock	block: the module's frames
 B1	block	state	S_LOSTS	klock	block: the module's frames
 B1	block	var	state	klock+read	block: the module's frames; before the lock: set before the first volume is mounted, never moved
 B2	block	buffer	H_FLAGS	klock+read	block: the buffer cache (headers, hash, clock hand); before the lock: one word; a buffer going at that moment is a read just before it
@@ -44,6 +45,8 @@ B3	block	state	S_UNDER	klock	block: the cache's counters
 B3	block	state	K_GIVEN	klock	block: the cache's counters
 B3	block	state	S_GIVES	klock	block: the cache's counters
 B3	block	state	S_FULLWAIT	klock	block: the cache's counters
+B3	block	state	S_HELD	klock	block: the cache's counters
+B3	block	state	S_KEPT_BACK	klock	block: the cache's counters
 B3	block	state	S_LAT	klock	block: the cache's counters
 B3	block	state	S_IO	klock	block: the cache's counters
 B3	block	state	S_OUT	klock	block: the cache's counters
