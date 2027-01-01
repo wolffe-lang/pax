@@ -915,13 +915,12 @@ pub fn put_kernel(src: u64, n: u64) {
 /// Numbered text lines other than the boot console have no serial input
 /// or mirror. The parser answers their queries even before the first key.
 pub fn open_line(number: u64, root: bool) -> u64 {
-    let (t, fresh) = vterm.open(number, screen.cols(), screen.rows(), root)
-    if fresh {
+    let t = vterm.open(number, screen.cols(), screen.rows(), root)
+    if t != 0 && sv(t, C_STARTED) == 0 { // a line can be there, blank, before its first open
         put_sv(t, C_RINGF, vterm.ring(t))
         defaults(t)
         put_sv(t, C_STARTED, 1)
         put_sv(t, C_WINSZ, screen.rows() | screen.cols() << 16)
-        screen.start_line(t + vterm.SCREEN, vterm.cells(t))
     }
     t
 }
@@ -1704,6 +1703,7 @@ pub fn ioctl(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
     if req == TIOCSWINSZ {
         return set_winsz(t, pml4, arg)
     }
+    if !slave(t) && vt_request(req) { return vt_call(t, a, pml4, req, arg) }
     if t == CON && speaker.request(req) {
         // px18: KIOCSOUND and KDMKTONE, the console's speaker (kernel/speaker).
         return speaker.ioctl(req, arg, timer.ticks())
@@ -2387,7 +2387,12 @@ fn seat() -> u64 {
     if s == 0 { CON } else { s - vterm.SCREEN }
 }
 
-fn key_in(b: u64) { input(seat(), b) }
+/// What is typed at a line nobody has opened is nobody's: it must not wait
+/// there for whoever logs in next.
+fn key_in(b: u64) {
+    let t = seat()
+    if t == CON || vterm.used(t) { input(t, b) }
+}
 
 /// After a switch, by a key or because the shown line ended: what is held
 /// down stays with neither side until it is let go. A modifier counts for the
@@ -2407,14 +2412,102 @@ fn seat_sync() {
 /// (kernel/xhci): a chord was taken, or another line came on the screen.
 pub fn taken() -> u64 { sv(CON, C_CHORDS) + screen.switches() }
 
-/// Text terminal `n` on the screen; nothing when nobody has it open.
+/// Terminal `t` on the screen: whether it is. What it takes the place of goes
+/// when nobody is on it, and whoever waits for a change is told.
+fn show(t: u64) -> bool {
+    let old = seat()
+    if old == t { return true }
+    let before = screen.switches()
+    screen.show_line(if t == CON { 0 } else { t + vterm.SCREEN })
+    if screen.switches() == before { return false }
+    if old != CON { vterm.left(old) }
+    sched.wake_obj(sched.KEY_CON, vterm.SWITCHED)
+    true
+}
+
+/// The key of text terminal `n`. One nobody has open is made, blank, when
+/// somebody would serve it, and else nothing happens. With no memory for it
+/// the screen stays, and the log says why.
 fn go_to(n: u64) {
     if n == 1 {
-        screen.show_line(0)
+        let _there = show(CON)
         return
     }
-    let t = vterm.find(n)
-    if t != 0 { screen.show_line(t + vterm.SCREEN) }
+    if n > vterm.count() || screen.held() { return }
+    var t = vterm.find(n)
+    if t == 0 {
+        if !vterm.watched() { return }
+        t = vterm.make(n, screen.cols(), screen.rows(), false)
+        if t == 0 {
+            log.at(4)
+            log.put("vt: no memory for terminal ")
+            log.dec(n as int)
+            log.end()
+            return
+        }
+    }
+    if !show(t) { vterm.left(t) }
+}
+
+// Linux's calls about its text terminals: ioctl_vt(2) and ioctl_kd(2), and what
+// a Linux guest answered (tests/mpx3-switch.d/vtprobe.txt).
+const KDGETMODE: u64 = 0x4b3b
+
+const VT_GETSTATE: u64 = 0x5603
+
+const VT_ACTIVATE: u64 = 0x5606
+
+const VT_WAITACTIVE: u64 = 0x5607
+
+const NEG_ENXIO: u64 = 0xfffffffffffffffa // -6
+
+const NEG_ENOMEM: u64 = 0xfffffffffffffff4 // -12
+
+const NEG_EBUSY: u64 = 0xfffffffffffffff0 // -16
+
+const WAIT: u64 = 0xfffffffffffffdfe // -514, kernel/files' WAIT
+
+fn vt_request(req: u64) -> bool {
+    req == KDGETMODE || req == VT_GETSTATE || req == VT_ACTIVATE || req == VT_WAITACTIVE
+}
+
+/// One of the four, asked on terminal `t`. Anybody may ask what is shown; who
+/// may change it is root, or whose controlling terminal `t` is.
+fn vt_call(t: u64, a: u64, pml4: u64, req: u64, arg: u64) -> u64 {
+    if req == KDGETMODE {
+        if !uaccess.writable(pml4, arg, 4) { return NEG_EFAULT }
+        uaccess.put(pml4, arg, if screen.held() { 1 } else { 0 }, 4) // KD_TEXT; KD_GRAPHICS while a program holds the display
+        return 0
+    }
+    if req == VT_GETSTATE {
+        // struct vt_stat: v_active, v_signal (left as it is), v_state
+        if !uaccess.writable(pml4, arg, 6) { return NEG_EFAULT }
+        var there: u64 = 2
+        var n: u64 = 2
+        while n < 16 && n <= vterm.count() {
+            if vterm.find(n) != 0 { there = there | 1 << n }
+            n += 1
+        }
+        uaccess.put(pml4, arg, vterm.shown() & 0xffff, 2)
+        uaccess.put(pml4, arg + 4, there, 2)
+        return 0
+    }
+    if !cred.privileged(a) && sched.self_ctty() != t { return NEG_EPERM }
+    if arg == 0 || arg > vterm.count() { return NEG_ENXIO }
+    if vterm.shown() == arg { return 0 }
+    if req == VT_WAITACTIVE {
+        sched.wait_key(sched.KEY_CON, vterm.SWITCHED)
+        return WAIT
+    }
+    if screen.held() { return NEG_EBUSY } // as a hold asked for behind another terminal
+    var to = if arg == 1 { CON } else { vterm.find(arg) }
+    if to == 0 { to = vterm.make(arg, screen.cols(), screen.rows(), cred.privileged(a)) }
+    if to == 0 { return NEG_ENOMEM }
+    if !show(to) {
+        if to != CON { vterm.left(to) }
+        return NEG_EBUSY
+    }
+    0
 }
 
 /// After an interrupt that may have brought keys (kernel/interrupts): the
