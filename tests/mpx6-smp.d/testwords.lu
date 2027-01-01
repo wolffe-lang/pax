@@ -2382,7 +2382,7 @@ pub fn counts_on() -> bool {
     unsafe { counts }
 }
 
-/// Count `which` (1 held: others << 32 | own; 2 takeable; 3 guarded groups), `kept` beside what the look found. Under the kernel lock.
+/// Count `which` (1 held: all << 32 | this device's; 2 takeable; 3 guarded groups), `kept` beside what the look found. Under the kernel lock.
 pub fn counts_compare(which: u64, kept: u64, found: u64) {
     if kept != found {
         log.put("testwords: countcheck ")

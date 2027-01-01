@@ -7074,12 +7074,11 @@ pub fn held_buffer(d: u64, blk: u64, bsize: u64) -> bool {
 pub fn held(d: u64) -> (u64, u64) {
     if base() == 0 { return (0, 0) }
     let own = (rd(st(S_HELD_BY) + hh() + (d + 1) / 4 * 8) >> ((d + 1) % 4 * 16)) & 0xffff
-    let others = st(S_HELD) - own
-    if testwords.counts_on() {
+    if testwords.counts_on() { // before the difference is taken: a wrong count is named, not met as an overflow
         let (o, w) = held_scan(d)
-        testwords.counts_compare(1, others << 32 | own, o << 32 | w)
+        testwords.counts_compare(1, st(S_HELD) << 32 | own, (o + w) << 32 | w)
     }
-    (others, own)
+    (st(S_HELD) - own, own)
 }
 
 /// `held` by a look at every buffer: what a test kernel compares it with.
