@@ -50,26 +50,36 @@ fn put(i: u64, k: u64, v: u64) {
     unsafe { ((pax_cpu_times as u64 + i * 64 + k * 8) as *u64).write_volatile(v) }
 }
 
-/// The slice since this processor's last boundary was `k`, and ends at `now`. Of a program's slice, the part spent in
-/// system calls goes to SYSTEM.
+/// The slice since this processor's last boundary was `k` (SYSTEM, IDLE or DISK), and ends at `now`.
 pub fn close(k: u64, now: u64) {
     let i = percpu.index()
     let from = word(i, FROM)
-    let calls = word(i, CALLS)
     put(i, FROM, now)
-    if calls != 0 {
+    if from != 0 && now > from {
+        put(i, k, word(i, k) + (now - from))
+    }
+}
+
+/// The slice was a program's (`nice`: its nice value is above 0), `calls` cycles of it a system call's, beside those
+/// `in_system` noted: that part goes to SYSTEM and the rest to USER or NICE.
+pub fn close_program(nice: bool, now: u64, calls: u64) {
+    let i = percpu.index()
+    let from = word(i, FROM)
+    let noted = word(i, CALLS)
+    put(i, FROM, now)
+    if noted != 0 {
         put(i, CALLS, 0)
     }
     if from == 0 || now <= from {
         return
     }
     let run = now - from
-    let own = k == USER || k == NICE
-    let system = if !own { 0 } else if calls < run { calls } else { run }
-    if system != 0 {
-        put(i, SYSTEM, word(i, SYSTEM) + system)
+    let system = if calls + noted < run { calls + noted } else { run }
+    put(i, SYSTEM, word(i, SYSTEM) + system)
+    if run != system {
+        let k = if nice { NICE } else { USER }
+        put(i, k, word(i, k) + (run - system))
     }
-    put(i, k, word(i, k) + (run - system))
 }
 
 /// `c` cycles of the open slice were a system call's.

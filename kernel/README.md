@@ -2537,7 +2537,7 @@ A processor that sits idle does this at its own tick, so a reader is at most a t
 processors' counters.
 
 `load/` holds the load. A look at the tick would come just after the tick has woken the sleepers, and four threads that
-each run 2 ms in 20 would read as 4. So the count is added up over time: every change of it first adds what held until
-then. CPU 0 folds each five seconds' mean into the averages. The change is made where a thread's state is written
+each run 2 ms in 20 would read as 4. So the count is added up over time: a thread that starts or stops to count
+notes when, in two words on a line that every wait and wake writes already. CPU 0 folds each five seconds' mean into the averages. The change is made where a thread's state is written
 (`sched`'s `put_field`), so no path into or out of a wait can miss it. `tests/mpx5-monitor` holds all of this to what a
 probe did, beside a Linux guest.
