@@ -34,7 +34,8 @@ boot, and runs e2fsck on a copy: -fn (recorded), -fy, then -fn (must be clean).
 
 Each row prints PASS or FAIL with its name, and an `E13-DATA {json}` line with what it saw.
 The stop trace keeps the debugger event, registers at flusher sleep entry, and guest ticks at entry and return.
-This trace is diagnostic only: the READY marks, cut and window checks do not use it.
+Of this trace the ticks and the sleep's length say which stops are calls (`calls`): one reported twice is counted once. The rest is
+diagnostic only.
 """
 import json
 import os
@@ -145,10 +146,22 @@ def program_lines(serial_text):
     return out
 
 
+def calls(hits):
+    """The stops that are calls of the flusher's sleep (pax#1091). gdb sometimes reports one stop twice. The sleep between two calls
+    lasts at least the ticks the first asked for, so a stop fewer ticks after the last call is that call again; one that read no call
+    is none."""
+    out = []
+    for h in hits:
+        e = h.get('entry')
+        if e and (not out or e['tick'] - out[-1]['entry']['tick'] >= out[-1]['entry']['duration']):
+            out.append(h)
+    return out
+
+
 def windows(hits):
     """The counted stops (READY already written when the guest stopped), and each window between two of them:
     turns, and the disk's bytes written, writes and flushes."""
-    counted = [h for h in hits if h['ready']]
+    counted = [h for h in calls(hits) if h['ready']]
     out = []
     for a, b in zip(counted, counted[1:]):
         out.append(dict(turns=b['flushed'] - a['flushed'],
@@ -161,7 +174,7 @@ def windows(hits):
 def pre_window(hits):
     """The last whole flusher wake-up after the sync and before the writes (both of its stops after SYNCED and before
     WRITING was written): its turns, bytes written, writes and flushes; None when there was none."""
-    pre = [h for h in hits if h.get('synced') and not h.get('writing')]
+    pre = [h for h in calls(hits) if h.get('synced') and not h.get('writing')]
     if len(pre) < 2:
         return None
     a, b = pre[-2], pre[-1]
@@ -224,7 +237,8 @@ def judge(name, spec, obs):
         reasons.append('e2fsck -fn after -fy: exit %r' % obs['fsck_after'])
     data = dict(row=name, mode=spec['mode'], fs=spec['fs'], cpus=spec['cpus'], pages=tally, windows=wins, pre=pre,
                 logged=obs.get('logged'), imap=obs.get('imap'),
-                cut=obs['cut'], counted=len(counted), stops=len(obs['hits']), fsck_first=obs['fsck_first'],
+                cut=obs['cut'], counted=len(counted), stops=len(obs['hits']),
+                repeats=len(obs['hits']) - len(calls(obs['hits'])), fsck_first=obs['fsck_first'],
                 fsck_after=obs['fsck_after'], lines=kinds)
     return not reasons, reasons, data
 
@@ -517,9 +531,10 @@ def boot(repo, work, name, spec, leg):
                 h = json.loads(seen[len(hits)])
                 assert h['n'] == len(hits) + 1, h
                 h['stats'] = qmp_stats(sock)
+                fresh = len(calls(hits + [h])) > len(calls(hits))  # not the last call reported again
                 hits.append(h)
-                counted += h['ready']
-                if h['ready'] and counted == spec['cut']:
+                counted += h['ready'] and fresh
+                if h['ready'] and fresh and counted == spec['cut']:
                     (go / str(h['n'])).write_text('hold\n')
                     os.kill(int(pidfile.read_text()), signal.SIGKILL)  # this row's QEMU, from its own pidfile
                     q.wait(timeout=30)
