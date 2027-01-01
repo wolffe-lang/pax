@@ -68,10 +68,8 @@ fn main() -> int {
     if row == "recover" { return tx_recovery(t, model, serial) }
     let views = tx_fixture_disks() else |_| { return tx_bad("live census") }
     let allow = confirmed_allow(views)
-    var non_medium = 0
-    for v in views { if v.medium_at == 0 { non_medium += 1 } }
     let preview = preview_one("vda")
-    let why = confirmed_reason(preview, allow, non_medium)
+    let why = confirmed_reason(preview, allow)
     if why != "" { return tx_bad("eligibility: {why}") }
     let work = "/tmp/transaction-{os_pid()}"
     fs_create_dir_mode(work, 448) else |_| { return tx_bad("private RAM working area") }
