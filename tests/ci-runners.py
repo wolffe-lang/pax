@@ -99,7 +99,7 @@ def check_route(text):
         expected_steps = (len(steps) >= 3 and steps[1].startswith('      - uses: actions/checkout@')
                           and second == IMAGE_STEP.splitlines())
         route = (selector(block) == FROM_PLAN and '    needs: [plan, runner-packages]' in block.splitlines()
-                 and "    if: contains(fromJSON(needs.plan.outputs.suites), '%s')" % job in block.splitlines()
+                 and re.search(r"(?m)^    if: .*contains\(fromJSON\(needs\.plan\.outputs\.suites\), '%s'\)" % job, block) is not None
                  and expected_steps)
         cases.append(('route/' + job, route, 'uses only the plan output and verifies the selected image first'))
     extra = sorted(job for job, block in blocks.items() if job not in HEAVY

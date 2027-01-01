@@ -9,9 +9,10 @@
       beside a FULL path or with no paths to read; another label's
       `labeled` event is a noop; a dispatch can ask for full or pr, and
       one naming suites is partial, on its tier input's legs. The
-      `full-matrix` label's own event is a noop where the head's paths
-      already choose every suite or a FULL path: the push's run at that
-      head is the full (or all) run, and one run a head is enough.
+      `full-matrix` label's own event plans what a labelled push plans:
+      it has cancelled the run it found at that head (P20), so it must
+      not rely on it. Only a tier already green at the head makes it a
+      noop.
       `macos-run` is in no full run: a pull request's merge gate waits
       for no macOS runner; a push (all), the nightly, a FULL-path
       pull request (all) and a pr run that chooses the proof carry it.
@@ -35,7 +36,7 @@
   P4  the wiring of .github/workflows/ci.yml: every suite job needs the
       plan and runs only when chosen; every test that takes a leg gets
       $PAX_LEGS and accepts --tier and --firmware; the `tier` job needs
-      every job and runs unless cancelled; cancel-in-progress is for
+      every job and runs unless the run is cancelled; cancel-in-progress is for
       pull requests only and every other run has a concurrency group
       of its own run id; the trunk push, the nightly and the label are
       triggers; the dispatch's tier input is all, full or pr, all by
@@ -137,6 +138,19 @@
       that sets its own, and with a step that logs in. While Docker Hub
       refuses the runners' own login, a run without the setting also fails
       at its first pull; once it accepts it again, only this row does.
+  P20 one live run a pull request: the concurrency group of ci.yml is
+      worked out for sequences of events (opened, labelled, pushed again,
+      another label before, between and after), a run cancels the one
+      before it in its group, and each survivor is planned by the
+      planner. One run with suites is left, on the highest tier the
+      events asked for, and another label's run cancels nothing. A cancelled
+      run starts no further job, so nothing of it waits for a runner.
+  P21 the package warm-up runs only on a miss: the plan job looks the key
+      up, a hit makes the planner say `packages=no` (never on a schedule,
+      whose run checks the sets), and every suite's job then starts with
+      the warm-up skipped. Each job's `if:` is worked out for every result
+      of the plan and the warm-up: it starts when the plan succeeded, chose
+      it, and the warm-up succeeded or was not needed, and never otherwise.
 
 Exit 0 when every check passes, 1 otherwise.
 """
@@ -177,7 +191,7 @@ def plan(paths=None, **kw):
         args += ["--" + k.replace("_", "-"), v]
     env = {k: v for k, v in os.environ.items()
            if k not in ("EVENT", "ACTION", "LABEL", "LABELS", "BASE", "HEAD", "IN_TIER", "IN_SUITES", "IN_ACCEL",
-                        "PAX_CI_REF", "PAX_LARGE_RUNNER")}
+                        "PAX_CI_REF", "PAX_LARGE_RUNNER", "PACKAGES_CACHED")}
     if paths is not None:
         args += ["--paths-from", "-"]
     r = subprocess.run(args, input="\n".join(paths or []) + "\n", capture_output=True, text=True, env=env)
@@ -292,12 +306,21 @@ expect("P1 the full-matrix label added",
        plan(["notes/px99.md"], event="pull_request", action="labeled", label="full-matrix", labels="full-matrix"), "full", FULL_SUITES)
 expect("P1 a labelled push beside a core change: every suite, every leg (the core is FULL)",
        plan(["kernel/heap/heap.lu"], event="pull_request", action="synchronize", labels="full-matrix"), "all", SUITES)
-expect("P1 the label added beside a core change: noop, the push's run at that head is already full",
-       plan(["kernel/heap/heap.lu"], event="pull_request", action="labeled", label="full-matrix", labels="full-matrix"), "noop", [])
+LABEL_ADDED = dict(event="pull_request", action="labeled", label="full-matrix", labels="full-matrix")
+expect("P1 the label added beside a core change: all, for it replaces the push's run at that head",
+       plan(["kernel/heap/heap.lu"], **LABEL_ADDED), "all", SUITES)
 expect("P1 a labelled push beside a FULL path: all",
        plan(["kernel/wolf.pin", "notes/px99.md"], event="pull_request", action="synchronize", labels="full-matrix"), "all", SUITES)
-expect("P1 the label added beside a FULL path: noop, the push's run at that head is already all",
-       plan(["kernel/wolf.pin", "notes/px99.md"], event="pull_request", action="labeled", label="full-matrix", labels="full-matrix"), "noop", [])
+expect("P1 the label added beside a FULL path: all, for it replaces the push's run at that head",
+       plan(["kernel/wolf.pin", "notes/px99.md"], **LABEL_ADDED), "all", SUITES)
+expect("P1 the label added where CI's own files choose every suite: full, for it replaces the push's run",
+       plan([".github/workflows/ci.yml"], **LABEL_ADDED), "full", FULL_SUITES)
+expect("P1 the label added at a head with a green tier full: noop", plan(["kernel/tcp/tcp.lu"], covered="full", **LABEL_ADDED), "noop", [])
+expect("P1 the label added at a head with a green tier all: noop", plan(["kernel/wolf.pin"], covered="all", **LABEL_ADDED), "noop", [])
+expect("P1 the label added beside a FULL path at a head with a green tier full only: all",
+       plan(["kernel/wolf.pin"], covered="full", **LABEL_ADDED), "all", SUITES)
+expect("P1 a labelled push never leans on a green tier: full",
+       plan(["kernel/tcp/tcp.lu"], event="pull_request", action="synchronize", labels="full-matrix", covered="full"), "full", FULL_SUITES)
 expect("P1 the label added beside a narrow change: full, the push's run chose fewer suites",
        plan(["kernel/tcp/tcp.lu"], event="pull_request", action="labeled", label="full-matrix", labels="full-matrix"), "full", FULL_SUITES)
 expect("P1 the label beside a path no rule knows: all",
@@ -1257,7 +1280,7 @@ say(fwrel is not None and "      also_release: ${{ steps.plan.outputs.also_relea
 for j in SUITES:
     b = blocks[j]
     needs = {"macos-run": "[plan, proof]", "census": "plan"}.get(j, "[plan, runner-packages]")
-    ok = ("    needs: %s\n" % needs) in b and ("    if: contains(fromJSON(needs.plan.outputs.suites), '%s')\n" % j) in b
+    ok = ("    needs: %s\n" % needs) in b and "contains(fromJSON(needs.plan.outputs.suites), '%s')" % j in b  # P21 works the whole `if:` out
     why = ""
     script = os.path.join(ROOT, "tests", j)
     run = re.search(r"^\s+run: tests/%s\b(.*)$" % re.escape(j), b, re.M)
@@ -1270,30 +1293,30 @@ for j in SUITES:
 tn = re.findall(r"^      - ([A-Za-z0-9_-]+)\s*$", blocks["tier"], re.M)
 say(sorted(tn) == sorted(["plan", cp.PACKAGE_JOB] + SUITES),
     "P4 the tier job needs every job (%d of %d)" % (len(tn), len(SUITES) + 2))
-row("    if: ${{ always() }}\n" in blocks["tier"]
+row("    if: ${{ !cancelled() }}\n" in blocks["tier"]
     and ("    name: tier ${{ needs.plan.result != 'success' && 'not run' || "
          "needs.plan.outputs.tier || 'unplanned' }}\n") in blocks["tier"]
     and "          NEEDS: ${{ toJSON(needs) }}\n" in blocks["tier"],
-    "verdict/plan-not-run/wiring", "the tier verdict runs despite a cancelled plan and names its check 'tier not run'")
+    "verdict/plan-not-run/wiring", "the tier verdict runs after a plan that failed or timed out and names its check 'tier not run'; a cancelled run starts none")
 say("        run: tools/ci-plan --verdict\n" in blocks["tier"] and "actions/checkout" in blocks["tier"],
     "P4 the tier job's check is tools/ci-plan --verdict")
 say("cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in wf, "P4 cancel-in-progress for pull requests only")
 group = re.search(r"^concurrency:\n  group: (.*)$", wf, re.M)
 say(group is not None and group.group(1).rstrip().endswith("|| github.event_name == 'push' && 'ci-push-trunk' || format('ci-{0}-{1}', github.event_name, github.run_id) }}"),
     "P4 trunk pushes share one group, never cancelled in progress (the running one and the newest pending one run); the nightly and a dispatch each have a group of their own run id")
-cov = re.search(r"^      - name: what this head already has green \(tools/ci-covered\)\n        id: covered\n        if: github\.event_name == 'push'(?: \|\| github\.event_name == 'schedule')?\n((?:        .*\n)+)", blocks["plan"], re.M)
+cov = re.search(r"^      - name: what this head already has green \(tools/ci-covered\)\n        id: covered\n        if: github\.event_name == 'push' \|\| github\.event_name == 'schedule' \|\| github\.event\.label\.name == 'full-matrix'\n((?:        .*\n)+)", blocks["plan"], re.M)
 say(cov is not None and "run: tools/ci-covered --github-output \"$GITHUB_OUTPUT\"" in cov.group(1)
-    and "GH_TOKEN: ${{ github.token }}" in cov.group(1) and "SHA: ${{ github.sha }}" in cov.group(1)
+    and "GH_TOKEN: ${{ github.token }}" in cov.group(1) and "SHA: ${{ github.event.pull_request.head.sha || github.sha }}" in cov.group(1)
     and "          COVERED: ${{ steps.covered.outputs.covered }}\n" in blocks["plan"]
     and blocks["plan"].index("tools/ci-covered") < blocks["plan"].index("tools/ci-plan --github-output"),
-    "P4 a push's plan reads what its head already has (tools/ci-covered) before it plans")
+    "P4 a push's plan, and the label's own, read what their head already has (tools/ci-covered) before they plan")
 pperm = re.search(r"^    permissions:\n((?:      .*\n)+)", blocks["plan"], re.M)
 say(pperm is not None and sorted(pperm.group(1).split()) == sorted(["contents:", "read", "checks:", "read"]),
     "P4 the plan job may read contents and check runs, nothing else")
 say(re.search(r"^  push:\n    branches: \[trunk\]", wf, re.M) is not None, "P4 a push to trunk runs")
 say(re.search(r"^  schedule:\n(\s+#.*\n)*\s+- cron: ", wf, re.M) is not None, "P4 the nightly runs")
 say(('    - cron: "%s"\n' % WEEKLY) in wf and "          SCHEDULE: ${{ github.event.schedule }}\n" in blocks["plan"]
-    and "        if: github.event_name == 'push' || github.event_name == 'schedule'\n" in blocks["plan"],
+    and "        if: github.event_name == 'push' || github.event_name == 'schedule' ||" in blocks["plan"],
     "P4 the weekly schedule is in the workflow, the plan reads which schedule ran, and the nightly reads its head's green runs too")
 say("types: [opened, synchronize, reopened, labeled]" in wf, "P4 adding a label starts a run")
 say(re.search(r'^      tier:\n        description: .*\n        type: choice\n        options: \[all, full, pr\]\n        default: all\n', wf, re.M) is not None
@@ -1546,6 +1569,15 @@ rc, got, calls = covered(full_runs=[check_run("tier full")])
 say(rc == 0 and got.get("covered") == "full", "P8 a green tier full alone: covered=full (%s)" % got)
 rc, got, calls = covered(all_runs=[check_run("tier all", conclusion="failure")], full_runs=[check_run("tier full", status="in_progress", conclusion=None)])
 say(rc == 0 and got.get("covered") == "none", "P8 a red tier all and a tier full still running: covered=none (%s)" % got)
+# A cancelled run leaves a verdict that is skipped or cancelled, under a tier's name or the job's unfilled one: never green.
+odd = []
+for conclusion in ("skipped", "cancelled", "neutral", "stale", "timed_out", "action_required", None):
+    rc, got, calls = covered(all_runs=[check_run("tier all", conclusion=conclusion)], full_runs=[check_run("tier full", conclusion=conclusion)])
+    odd += ["%s: exit %d, %s" % (conclusion, rc, got)] if rc != 0 or got.get("covered") != "none" else []
+RAW_NAME = (re.search(r"^    name: (tier .*)$", wf, re.M) or [None, "tier"])[1]
+rc, got, calls = covered(all_runs=[check_run(RAW_NAME)], full_runs=[check_run(RAW_NAME), check_run("tier not run")])
+odd += ["the unfilled name: exit %d, %s" % (rc, got)] if rc != 0 or got.get("covered") != "none" else []
+row(not odd, "verdict/skipped-is-not-green", "; ".join(odd) or "only a successful check named tier all or tier full is green")
 rc, got, calls = covered(all_runs=[check_run("tier all", app="someone-else")])
 say(rc == 0 and got.get("covered") == "none", "P8 a check run of another app is no evidence: covered=none (%s)" % got)
 rc, got, calls = covered(all_runs=[check_run("tier all")], rc=1)
@@ -2052,6 +2084,143 @@ runner_case("pull-request", runner_paid, [("pull_request", "refs/pull/42/merge",
 runner_case("untrusted-ref", runner_paid, [(ev, "refs/heads/topic", False) for ev, _, _ in runner_events]
             + [("workflow_dispatch", "refs/tags/trunk", False), ("workflow_dispatch", "", False)],
             runner_std, "untrusted event or ref")
+
+# --- P20 one live run a pull request, P21 the warm-up only on a miss -----------------------------
+class Unfilled(Exception):
+    """fromJSON of an empty output: GitHub stops the expression there."""
+
+
+def gh_eval(text, context, cancelled=False, failed=False, succeeded=True):
+    """The value of a `${{ }}` expression of ci.yml, with the operators and functions ci.yml uses: && and || hand on
+    an operand, as in Python; a missing property is empty."""
+    def look(path):
+        v = context
+        for part in path.split("."):
+            if part == "*":
+                continue
+            v = [x.get(part) for x in v] if isinstance(v, list) else (v or {}).get(part)
+        return "" if v is None else v
+
+    def from_json(s):
+        if not s:
+            raise Unfilled()
+        return json.loads(s)
+    names = {"fmt": lambda f, *a: f.format(*a), "contains": lambda a, b: b in a, "from_json": from_json, "look": look,
+             "is_cancelled": lambda: cancelled, "has_failed": lambda: failed, "always": lambda: True,
+             "success": lambda: succeeded and not cancelled}
+    out = []
+    for part in re.split(r"('(?:[^']|'')*')", re.fullmatch(r"\$\{\{ (.*) \}\}", text)[1]):
+        if part.startswith("'"):
+            out.append(repr(part[1:-1]))
+            continue
+        part = part.replace("&&", " and ").replace("||", " or ")
+        part = re.sub(r"!(?!=)", " not ", part)
+        part = re.sub(r"\b(?:github|needs|inputs)(?:\.[\w*-]+)+", lambda m: 'look("%s")' % m[0], part)
+        for a, b in (("format(", "fmt("), ("fromJSON(", "from_json("), ("cancelled(", "is_cancelled("), ("failure(", "has_failed(")):
+            part = part.replace(a, b)
+        out.append(part)
+    return eval("".join(out).strip(), {"__builtins__": {}}, names)
+
+
+GROUP = re.search(r"^concurrency:\n  group: (.*)\n  cancel-in-progress: (.*)$", wf, re.M)
+
+
+def survivors(events, path):
+    """The pull-request runs left when each event of (action, label, labels then, number, branch) starts a run and
+    a run cancels the one still going in its group: [(number, its tier, its index)], planned by the planner."""
+    live = {}
+    for i, (action, label, labels, number, branch) in enumerate(events):
+        ctx = {"github": {"event_name": "pull_request", "run_id": 9000 + i, "head_ref": branch, "event": {
+            "action": action, "label": {"name": label} if label else None,
+            "pull_request": {"number": number, "labels": [{"name": x} for x in labels]}}}}
+        if not gh_eval(GROUP[2], ctx):
+            return [("no cancel", "", i)]
+        live[gh_eval(GROUP[1], ctx)] = (number, plan([path], event="pull_request", action=action, **(
+            dict(label=label, labels=",".join(labels)) if label else dict(labels=",".join(labels))))["tier"], i)
+    return sorted(live.values(), key=lambda r: r[2])
+
+
+OPEN, PUSH = ("opened", "", []), ("synchronize", "", [])
+FM, BUG = "full-matrix", "bug"
+NARROW, CI_OWN, PIN = "kernel/tcp/tcp.lu", ".github/workflows/ci.yml", "kernel/wolf.pin"
+one_live = [
+    ("label-after-open", [OPEN, ("labeled", FM, [FM])], {NARROW: "full", CI_OWN: "full", PIN: "all"}),
+    ("other-label-after", [OPEN, ("labeled", FM, [FM]), ("labeled", BUG, [FM, BUG])], {NARROW: "full", CI_OWN: "full", PIN: "all"}),
+    ("other-label-between", [OPEN, ("labeled", BUG, [BUG]), ("labeled", FM, [BUG, FM])], {NARROW: "full", CI_OWN: "full", PIN: "all"}),
+    ("other-label-alone", [OPEN, ("labeled", BUG, [BUG]), ("labeled", "docs", [BUG, "docs"])], {NARROW: "pr", CI_OWN: "full", PIN: "all"}),
+    ("push-again", [OPEN, PUSH], {NARROW: "pr", CI_OWN: "full", PIN: "all"}),
+    ("push-after-label", [OPEN, ("labeled", FM, [FM]), ("synchronize", "", [FM])], {NARROW: "full", CI_OWN: "full", PIN: "all"}),
+    ("label-pushes-and-labels", [OPEN, ("labeled", FM, [FM]), ("labeled", BUG, [FM, BUG]), ("synchronize", "", [FM, BUG]),
+                                 ("labeled", "docs", [FM, BUG, "docs"])], {NARROW: "full", CI_OWN: "full", PIN: "all"}),
+]
+for name, events, wants in one_live:
+    bad = []
+    for path, want in wants.items():
+        left = survivors([e + (7, "topic") for e in events], path)
+        real = [r for r in left if r[1] != "noop"]
+        others = [i for i, e in enumerate(events) if e[0] == "labeled" and e[1] != FM]
+        if [r[1] for r in real] != [want] or [r[2] for r in left if r[1] == "noop"] != others:
+            bad.append("%s leaves %s, wanted one %s" % (path, ", ".join("run %d %s" % (r[2], r[1]) for r in left), want))
+    row(not bad, "one-run/" + name, "; ".join(bad) or "one run with suites is left: " + ", ".join("%s %s" % kv for kv in wants.items()))
+left = survivors([OPEN + (7, "patch-1"), OPEN + (8, "patch-1")], NARROW)
+row([r[0] for r in left] == [7, 8], "one-run/two-requests", "two pull requests from branches of one name do not cancel each other (left: %s)"
+    % " ".join(str(r[0]) for r in left))
+
+job_if = {j: (re.search(r"^    if: (.*)$", blocks[j], re.M) or [None, ""])[1] for j in JOBS}
+
+
+def starts(job, result, warm, chosen, cancelled=False, packages="yes", event="pull_request", others="success"):
+    """Whether GitHub starts the job: an `if:` that names no status function also wants every job behind it, and
+    behind those, to have succeeded."""
+    outs = {"suites": json.dumps([job] if chosen else ["another"]), "packages": packages, "tier": "pr"} if result == "success" else {}
+    ctx = {"github": {"event_name": event}, "needs": {"plan": {"result": result, "outputs": outs},
+                                                     "runner-packages": {"result": warm}, "proof": {"result": others}}}
+    behind = [result] + ([] if job in ("census", cp.PACKAGE_JOB) else [warm]) + ([others] if job in ("macos-run", "tier") else [])
+    text = job_if[job]
+    try:
+        value = gh_eval(text if text.startswith("${{") else "${{ %s }}" % (text or "1 == 1"), ctx, cancelled,
+                        "failure" in behind, all(r == "success" for r in behind))
+    except Unfilled:
+        value = "an error"
+    if re.search(r"\b(?:always|cancelled|failure|success)\(\)", text):
+        return value
+    return not cancelled and all(r == "success" for r in behind) and value
+
+
+DONE = ("success", "failure", "cancelled", "skipped")
+bad = []
+for j in SUITES:
+    for result in DONE:
+        for warm in DONE:
+            if result != "success" and warm != "skipped":
+                continue
+            for chosen in (True, False):
+                want = result == "success" and chosen and (j == "census" or warm in ("success", "skipped"))
+                proof = "success" if starts("proof", result, warm, chosen) is True else "skipped"
+                got = starts(j, result, warm, chosen, others=proof)
+                if got is not want:
+                    bad.append("%s, plan %s, warm-up %s, %schosen: %r" % (j, result, warm, "" if chosen else "not ", got))
+bad += ["macos-run after a proof that %s: started" % r for r in DONE[1:] if starts("macos-run", "success", "skipped", True, others=r)]
+row(not bad, "warm/suites-start", "%s%s" % ("; ".join(bad[:3]), " (%d)" % len(bad) if bad else
+    "every suite starts after a warm-up that succeeded or was not needed, and after nothing else"))
+going = [j for j in JOBS if job_if[j] and starts(j, "success", "success", True, cancelled=True) and j != "nightly-red"]
+row(not going, "cancel/frees-the-group", "a cancelled run starts no further job%s" % (": but " + " ".join(going) if going else ""))
+late = [r for r in DONE if not starts("tier", r, "skipped", True, others="skipped")]
+row(not late, "verdict/after-every-plan", "the verdict runs after a plan that ended in any way, the run not cancelled%s"
+    % (": not after " + " ".join(late) if late else ""))
+
+cached = {(e, c): plan(["tests/mpx1"], event=e, action="synchronize", packages_cached=c).get("packages")
+          for e in ("pull_request", "push", "workflow_dispatch", "schedule") for c in ("true", "false", "", "TRUE", "yes")}
+odd = ["%s, lookup %r: packages=%s" % (e, c, got) for (e, c), got in cached.items()
+       if got != ("no" if c == "true" and e != "schedule" else "yes")]
+row(not odd, "warm/only-on-a-miss", "; ".join(odd[:3]) or "a hit skips the warm-up but on a schedule; a miss or no answer runs it")
+LOOKUP = ("      - uses: actions/cache/restore@v4\n        id: runner-debs\n        continue-on-error: true\n"
+          "        timeout-minutes: 2\n        with:\n          path: .pax-runner-debs\n"
+          "          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}\n          lookup-only: true\n")
+pb = blocks["plan"]
+row(pb.count(LOOKUP) == 1 and pb.find(LOOKUP) < pb.find("      - name: the plan\n")
+    and "          PACKAGES_CACHED: ${{ steps.runner-debs.outputs.cache-hit }}\n" in pb.partition("      - name: the plan\n")[2],
+    "warm/lookup", "the plan job asks for the key, downloads nothing, and a cache that does not answer is a miss")
 
 print("ci-plan: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 sys.exit(1 if fails else 0)
