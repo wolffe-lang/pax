@@ -33,7 +33,9 @@
 //!   under a rule of `ALL`, the command as it was found. argv[0] is the
 //!   path that runs, and so are `SUDO_COMMAND` and the log's `COMMAND=`.
 //! - The command gets descriptors 0, 1 and 2, never a closed one
-//!   (/dev/null stands in), and nothing above.
+//!   (/dev/null stands in), and nothing above; and the caller's umask with
+//!   022 added (077 stays 077, as Ubuntu's measured). sudo's own files are
+//!   made under 022.
 //! - `-i` and `-s`: the target's login shell (or `$SHELL` for `-s`), given
 //!   `-c` and the words with every character but letters, digits, `_`, `-`
 //!   and `$` escaped; `-i` also enters the target's home directory.
@@ -113,6 +115,7 @@ const TS_DEFAULT_MS: int = 300000
 const TRIES: int = 3
 const FAIL_DELAY_MS: int = 2000
 const EBADF: int = 9
+const WORK_UMASK: int = 0o022
 
 /// One command of one rule: who may, as whom, with which tags.
 struct Entry {
@@ -169,6 +172,7 @@ fn main() -> int {
         eprint("sudo: unable to set up the standard descriptors")
         return 1
     }
+    let mask = os_umask(WORK_UMASK) else 0
     let a = parse(env_args())
     if a.error.len > 0 {
         eprint("sudo: {a.error}")
@@ -505,6 +509,7 @@ fn main() -> int {
             return 1
         }
     }
+    let _m = os_umask(mask | WORK_UMASK) else 0
     var row = ""
     var status = 1
     os_exec(path, argv, env, std_map) else |e| match e {
