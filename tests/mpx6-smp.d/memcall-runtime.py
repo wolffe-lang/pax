@@ -6,12 +6,14 @@ row says nothing and is red.
 MEM-BACK-SIGNAL (`rp3b`, the permit's test image): with nothing owed a memory call goes straight back; with a signal raised
 after the call looked for one and before it committed, it ends under the lock, its work is done once, and the handler
 has run when it returns.
-MEM-SAME: every answer, refusal and byte is Linux's.  memcall-runtime.py --selftest | --linux LOG (a run of `smpprobe
+MEM-SAME: every answer, refusal and byte is Linux's, and again while a blocked signal waits, when every call ends under the lock.
+MEM-SYS-TIME: a loop of memory calls is charged what it took, most of it as system time, by both ways out.
+   memcall-runtime.py --selftest | --linux LOG (a run of `smpprobe
 memsame` on Linux holds the table itself)"""
 import re
 import sys
 
-ROWS = ('MEM-NO-RETAKE', 'MEM-SAME')
+ROWS = ('MEM-NO-RETAKE', 'MEM-SAME', 'MEM-SYS-TIME')
 BACK = 'MEM-BACK-SIGNAL'
 ROUNDS = 200
 CALLS = 3000
@@ -45,13 +47,39 @@ def window(text):
     return got['after'][1] - got['before'][1], got['after'][0] - got['before'][0], int(done[0][1])
 
 
-def same(text):
-    got = re.findall(r'^SMP-MEMSAME (\S+) (-?\d+)$', text, re.M)
-    why = [] if text.splitlines().count('SMP-MEMSAME done') == 1 else ['no `SMP-MEMSAME done` line, or more than one']
+def same(text, tag='SMP-MEMSAME'):
+    got = re.findall(rf'^{tag} (\S+) (-?\d+)$', text, re.M)
+    why = [] if text.splitlines().count(f'{tag} done') == 1 else [f'no `{tag} done` line, or more than one']
     if [g[0] for g in got] != [n for n, _ in SAME]:
         why.append(f'{len(got)} answers printed, the {len(SAME)} of the table wanted, each once and in order')
     want = dict(SAME)
     return why + [f'{n}: {v}, {want[n]} wanted' for n, v in got if n in want and int(v) != want[n]]
+
+
+def owed(text, tag):
+    """A blocked signal raised before a window: not taken in it, and taken once when unblocked."""
+    got = re.findall(rf'^SMP-MEMOWED {tag} early (\d+) taken (\d+)$', text, re.M)
+    return [] if got == [('0', '1')] else [f'the signal owed over `{tag}`: {got or "no line"}, none early and one taken wanted']
+
+
+def systime(text):
+    got = re.findall(r'^SMP-MEMTIME (\w+) calls (\d+) retake (-?\d+) wall (\d+) user (\d+) sys (\d+)$', text, re.M)
+    if [g[0] for g in got] != ['free', 'owed']:
+        return ['the two loops, each once and in order, wanted'], 'time not read'
+    why, said = owed(text, 'time'), []
+    for name, *v in got:
+        calls, retake, wall, user, system = map(int, v)
+        if not wall:
+            return [f'{name}: no time passed'], 'time not read'
+        whole, part = (user + system) * 100 // wall, system * 100 // wall
+        said.append(f'{name} {whole}% of the clock charged, {part}% of it system')
+        if not 90 <= whole <= 110:
+            why.append(f'{name}: {user + system} us charged for {wall} us, within a tenth wanted')
+        if part < 50:
+            why.append(f'{name}: {system} us of {wall} charged as system time, at least half wanted')
+        if name == 'owed' and retake < calls:
+            why.append(f'owed: {retake} second takes of the kernel lock for {calls} calls, one each wanted')
+    return why, ', '.join(said)
 
 
 def evaluate(text):
@@ -64,7 +92,8 @@ def evaluate(text):
             why.append(f'{w[0]} second takes of the kernel lock for {CALLS} memory calls, at most {MOST} wanted')
         elif w[0] < 0:
             why.append('the count of second takes went back')
-    return {ROWS[0]: why, ROWS[1]: same(text)}
+    again = [f'with a signal owed: {w}' for w in same(text, 'SMP-MEMSAME-OWED')] + owed(text, 'same')
+    return {ROWS[0]: why, ROWS[1]: same(text) + again, ROWS[2]: systime(text)[0]}
 
 
 def info(text):
@@ -72,7 +101,7 @@ def info(text):
     first = 'not read' if isinstance(w, str) else f'{w[0]} second takes and {w[1]} first takes for {CALLS} memory calls'
     right = dict(SAME)
     got = re.findall(r'^SMP-MEMSAME (\S+) (-?\d+)$', text, re.M)
-    return f'{first}; {sum(right.get(n) == int(v) for n, v in got)} of {len(SAME)} answers, refusals and bytes as on Linux'
+    return f'{first}; {sum(right.get(n) == int(v) for n, v in got)} of {len(SAME)} answers, refusals and bytes as on Linux; {systime(text)[1]}'
 
 
 def back(text):
@@ -107,14 +136,17 @@ def back_fixture(quiet=0, signal=ROUNDS, wrong=0, taken=ROUNDS, late=0, idle=0, 
             f'SMP-MEMBACK signal rounds {ROUNDS} retake {signal + 187} under {signal} wrong {wrong} sent {sent} taken {taken} late {late}\nSMP-MEMBACK done\n')
 
 
-def fixture(retake=0, memory=CALLS, right=CALLS, edit=None, base=(700, 900)):
+def fixture(retake=0, memory=CALLS, right=CALLS, edit=None, base=(700, 900), again=None, free=(30, 960), slow=(30, 960), takes=40000, taken=1, early=0):
     t = f'SMP-MEMCALL before memory {base[0]} retake {base[1]}\nSMP-MEMCALL after memory {base[0] + memory} retake {base[1] + retake}\n'
     t += f'SMP-MEMCALL done calls {CALLS} right {right}\n'
-    return t + ''.join(f'SMP-MEMSAME {n} {(edit or {}).get(n, v)}\n' for n, v in SAME) + 'SMP-MEMSAME done\n'
+    return t + ''.join(f'SMP-MEMSAME {n} {(edit or {}).get(n, v)}\n' for n, v in SAME) + 'SMP-MEMSAME done\n' + \
+        ''.join(f'SMP-MEMSAME-OWED {n} {(again or {}).get(n, v)}\n' for n, v in SAME) + f'SMP-MEMSAME-OWED done\nSMP-MEMOWED same early {early} taken {taken}\n' + \
+        f'SMP-MEMTIME free calls 40000 retake 0 wall 1000 user {free[0]} sys {free[1]}\n' + \
+        f'SMP-MEMTIME owed calls 40000 retake {takes} wall 1000 user {slow[0]} sys {slow[1]}\nSMP-MEMOWED time early 0 taken 1\n'
 
 
 def selftest():
-    good, a, b = fixture(), ROWS[0], ROWS[1]
+    good = fixture()
     cases = [('no second take', good, None, None), ('sixty', fixture(MOST), None, None), ('sixty-one', fixture(MOST + 1), '61 second takes', None),
              ('one each, as before', fixture(CALLS), '3000 second takes', None), ('no first take either', fixture(memory=0), None, None),
              ('calls that failed take the lock once', fixture(right=2999), '2999 of 3000 calls served', None),
@@ -125,11 +157,17 @@ def selftest():
              ('a stale byte', fixture(edit={'byte-above-new': 9}), None, 'byte-above-new: 9, 0 wanted'),
              ('a refusal lost', fixture(edit={'mprotect-hole': 0}), None, 'mprotect-hole: 0, -12 wanted'),
              ('an answer missing', good.replace('SMP-MEMSAME byte-kept 80\n', ''), None, '41 answers printed'),
-             ('cut short', good.replace('SMP-MEMSAME done\n', ''), None, 'no `SMP-MEMSAME done`'), ('nothing', '', 'read 0 times', '0 answers printed')]
+             ('cut short', good.replace('SMP-MEMSAME done\n', ''), None, 'no `SMP-MEMSAME done`'), ('nothing', '', 'read 0 times', '0 answers printed', 'the two loops'),
+             ('an answer that differs when refused the way back', fixture(again={'brk-up': 0}), None, 'with a signal owed: brk-up: 0, 8192 wanted', None),
+             ('the owed signal lost', fixture(taken=0), None, 'none early and one taken', None), ('the owed signal taken early', fixture(early=1), None, 'none early and one taken', None),
+             ('the time of the way back lost', fixture(free=(30, 10)), None, None, 'free: 40 us charged for 1000'),
+             ('the time charged to the program', fixture(free=(960, 30)), None, None, 'free: 30 us of 1000 charged as system'),
+             ('the time charged twice', fixture(free=(30, 1900)), None, None, 'free: 1930 us charged'),
+             ('the owed loop not refused', fixture(takes=3), None, None, 'owed: 3 second takes')]
     bad = []
     for name, text, *wants in cases:
         got = evaluate(text)
-        for row, want in zip((a, b), wants):
+        for row, want in zip(ROWS, wants):
             why = got[row]
             if (want is None) != (not why) or (want and not any(want in w for w in why)):
                 bad.append(f'{name}: {row} {why}')

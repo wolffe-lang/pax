@@ -4219,6 +4219,8 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_fcount(); /* the count of its waiters */
             row_memcall(); /* a memory call's second take of the kernel lock, and what each call answers */
             row_memsame();
+            row_memsame_owed();
+            row_memtime(); /* a memory call's system time, by both ways out */
         } else if (same(mode, "trace")) {
             G = shared_page();
             row_trace_exit(10);

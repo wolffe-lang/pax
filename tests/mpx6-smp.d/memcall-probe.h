@@ -4,7 +4,7 @@
    and the break up or down a page. `right` counts the calls that were served.
    MEM-SAME: each call's answers and refusals, and the bytes it leaves, one line each (`SMP-MEMSAME name value`): an errno
    negative, an address as its distance from the block the step works in, a byte or a child's wait status as it is. The
-   judge holds them to Linux's; `smpprobe memsame` prints them there too. */
+   judge holds them to Linux's, and asks them all again with a signal owed (`SMP-MEMSAME-OWED`); `smpprobe memsame` prints them there too. */
 #define MC_ROUNDS 500
 static void mc_takes(const char *tag) {
     L n = readfile("/proc/pax-held", cl_buf, sizeof cl_buf);
@@ -99,9 +99,52 @@ static void row_memback(void) {
     if (wait_for(p, &st, 10000) == p && st == 0) say("SMP-MEMBACK done");
 }
 
+/* A signal owed and not taken: SIGUSR1 blocked and raised here. Every call's way out then finds it, so each memory call
+   ends under the kernel lock, as all did before. `mo_end` unblocks it and prints how often its handler ran. */
+static volatile U mo_taken;
+__attribute__((force_align_arg_pointer)) static void mo_handler(int s) { (void)s; mo_taken++; }
+static void mo_begin(void) {
+    U bit = 1ul << (SIGUSR1 - 1);
+    on(SIGUSR1, mo_handler);
+    sc6(14, 0, (L)&bit, 0, 8, 0, 0); /* rt_sigprocmask, SIG_BLOCK */
+    sc(NR_TGKILL, getpid(), sc(186, 0, 0, 0), SIGUSR1); /* gettid */
+}
+static void mo_end(const char *tag) {
+    U bit = 1ul << (SIGUSR1 - 1), early = mo_taken;
+    sc6(14, 1, (L)&bit, 0, 8, 0, 0); /* SIG_UNBLOCK */
+    struct ln l = {0};
+    ls(&l, "SMP-MEMOWED "); ls(&l, tag); ls(&l, " early "); ld(&l, early); ls(&l, " taken "); ld(&l, mo_taken); le(&l);
+    mo_taken = 0;
+}
+
+/* MEM-SYS-TIME: the same 20,000 mmap and munmap pairs twice, with nothing owed and with a signal owed, and what each loop
+   cost: microseconds by the clock, and this thread's user and system time (getrusage). */
+#define MT_ROUNDS 20000
+static void mt_loop(const char *tag) {
+    struct { U us, uus, ss, sus; L rest[14]; } a = {0}, b = {0};
+    L k0 = mb_retakes();
+    sc(NR_GETRUSAGE, 1, &a, 0); /* RUSAGE_THREAD */
+    U t0 = mono_ns();
+    for (int i = 0; i < MT_ROUNDS; i++) sc(NR_MUNMAP, sc6(NR_MMAP, 0, 16384, PROT_RW, MAP_PRIVATE_ANON, -1, 0), 16384, 0);
+    U t1 = mono_ns();
+    sc(NR_GETRUSAGE, 1, &b, 0);
+    L k1 = mb_retakes();
+    struct ln l = {0};
+    ls(&l, "SMP-MEMTIME "); ls(&l, tag); ls(&l, " calls "); ld(&l, 2 * MT_ROUNDS); ls(&l, " retake "); lsd(&l, k0 < 0 || k1 < 0 ? -1 : k1 - k0);
+    ls(&l, " wall "); ld(&l, (t1 - t0) / 1000); ls(&l, " user "); ld(&l, (b.us - a.us) * 1000000 + b.uus - a.uus);
+    ls(&l, " sys "); ld(&l, (b.ss - a.ss) * 1000000 + b.sus - a.sus); le(&l);
+}
+static void row_memtime(void) {
+    mt_loop("free");
+    mo_begin();
+    mt_loop("owed");
+    mo_end("time");
+}
+
+static const char *ms_tag = "SMP-MEMSAME ";
 static void ms_say(const char *what, L v) {
     struct ln l = {0};
-    ls(&l, "SMP-MEMSAME "); ls(&l, what); lc(&l, ' '); lsd(&l, v); le(&l);
+    ls(&l, ms_tag); ls(&l, what); lc(&l, ' '); lsd(&l, v); le(&l);
 }
 /* the wait status of a child that reads (how 0) or writes (1) the byte at `p`: 0x700 when it may, 0xb00 when its SIGSEGV
    handler ran (a child killed by the signal would leave a kernel line that the suite takes for a fault) */
@@ -167,5 +210,12 @@ static void row_memsame(void) {
     ms_say("brk-up-again", sc(12, k0 + 8192, 0, 0) - (L)k0);
     ms_say("byte-above-new", ((volatile unsigned char *)k0)[4096]);
     sc(12, k, 0, 0);
-    say("SMP-MEMSAME done");
+    struct ln l = {0};
+    ls(&l, ms_tag); ls(&l, "done"); le(&l);
+}
+static void row_memsame_owed(void) { /* every answer again, each call refused its way straight back */
+    ms_tag = "SMP-MEMSAME-OWED ";
+    mo_begin();
+    row_memsame();
+    mo_end("same");
 }
