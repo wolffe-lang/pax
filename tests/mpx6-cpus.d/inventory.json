@@ -3010,6 +3010,13 @@
     "unsafe { pax_invlpg(first + k * PAGE) }"
   ],
   [
+    "mapping-change",
+    "kernel/tree/tree.lu",
+    720,
+    "table_unmap",
+    "let pa = paging.unmap(paging.live(), va) else 0"
+  ],
+  [
     "lock",
     "kernel/udp/udp.lu",
     351,
@@ -4398,14 +4405,7 @@
   [
     "assembly-state",
     "boot/tree.S",
-    156,
-    "pax_tree_bars",
-    ".section .bss"
-  ],
-  [
-    "assembly-state",
-    "boot/tree.S",
-    160,
+    155,
     "pax_scratch",
     ".section .bss"
   ],
