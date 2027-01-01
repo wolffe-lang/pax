@@ -6756,6 +6756,15 @@ pub fn checked(d: u64, blk: u64, bsize: u64) -> bool {
     s != NB && hw(s, H_FLAGS) & (B_VALID | B_CHECKED) == (B_VALID | B_CHECKED)
 }
 
+/// Slot `s`'s block and its address when it is one of disk `d` marked so, else (0, 0): for a test's look at each.
+pub fn checked_in(s: u64, d: u64) -> (u64, u64) {
+    if s >= st(S_MADE) || hw(s, H_KEY) == 0 || hw(s, H_FLAGS) & (B_VALID | B_CHECKED) != (B_VALID | B_CHECKED) {
+        return (0, 0)
+    }
+    let (dev, blk, _bsize) = parts(s)
+    if dev == d { (blk, hw(s, H_PA) + hh()) } else { (0, 0) }
+}
+
 /// Block `blk` of disk `d`, in the cache, is a tree block each entry of which its volume has just checked (`on`), or
 /// whose next use must check it whole again.
 pub fn note_checked(d: u64, blk: u64, bsize: u64, on: bool) {

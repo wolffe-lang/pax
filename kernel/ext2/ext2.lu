@@ -217,6 +217,7 @@ use frames
 use journal
 use log
 use scratch
+use testwords
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
@@ -6216,6 +6217,34 @@ fn xw_check(v: u64, ino: u64, node: u64, leaf: bool, from: u64, to: u64) -> u64 
     0
 }
 
+/// The first wrong entry of node `node` + 1, 0 when each is right. Nothing is said or counted: a test's look.
+fn xw_first_wrong(v: u64, node: u64) -> u64 {
+    let n = r16(node + 2)
+    let leaf = r16(node + 6) == 0
+    var i: u64 = 0
+    while i < n {
+        if (if leaf { xw_leaf_wrong(v, node, i) != 0 } else { xw_index_wrong(v, node, i) }) {
+            return i + 1
+        }
+        i += 1
+    }
+    0
+}
+
+/// Every tree block of volume `v` the cache holds as checked, looked at whole: the block of the first that has a wrong entry,
+/// 0 when none has. For kernel/kmain_journal_wx, after each write and cut: a store that the cache was not told of.
+pub fn checked_wrong(v: u64) -> u64 {
+    var s: u64 = 0
+    while s < block.NB {
+        let (blk, node) = block.checked_in(s, vw(v, V_DEV))
+        if node != 0 && xw_first_wrong(v, node) != 0 {
+            return blk
+        }
+        s += 1
+    }
+    0
+}
+
 /// The first of node `node`'s `n` entries whose key is past `f`, `n` when none is: by halves, for a node in order.
 fn xw_past(v: u64, node: u64, n: u64, f: u64) -> u64 {
     var lo: u64 = 0
@@ -6283,6 +6312,7 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
                 block.note_checked(vw(v, V_DEV), blk, bs(v), true)
             }
         }
+        if known && testwords.walks_on() { testwords.walks_compare(ino, blk, xw_first_wrong(v, node)) }
         let past = xw_past(v, node, n, f)
         if known {
             let from = if past > 1 { past - 2 } else { 0 }
