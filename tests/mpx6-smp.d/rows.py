@@ -2280,11 +2280,11 @@ elif a.kind == 'clock':
     shown = cl['printed'](text, N, UNTIMED)
     for row, why in cl['evaluate'](text, N, UNTIMED).items():
         if why is None:
-            not_asked([row], 'one processor: no sibling unmaps the page beside the reader')
+            not_asked([row], 'one processor: no sibling unmaps the page beside the reader or writer')
             continue
         if not a.halted or bad_lines():
             why.append('timeout or unexpected kernel diagnostic')
-        say(row, why, shown.get(row, []) + [cl['info'](text)])
+        say(row, why, shown.get(row, []) + [cl['number_info'](text, row) if row.startswith('USER') else cl['info'](text)])
     # the wake answer, after them in the same boot (tests/mpx6-smp.d/fwake-runtime.py)
     fw = runpy.run_path(str(pathlib.Path(__file__).with_name('fwake-runtime.py')))
     for row, why in fw['evaluate'](text, N).items():

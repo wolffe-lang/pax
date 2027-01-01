@@ -39,12 +39,20 @@ CLOCK-FAST-UNMAP   (2 or more processors) A's answers into P each 0 or -EFAULT; 
                    run's timed bounds are printed, not gated (TCG, or more processors than host CPUs), floors met past
                    the 20 s bound are printed with the seconds' rounds, not red; every floor is still required. An
                    older probe's line (no `floors-ms`, stopped at its 20 s bound) is read by its `bound` alone
+USER-NUMBER-EDGE   (number-probe.h) `fstat` into every place around a page end, and a signal mask read and written there: the
+                   answer as in a plain buffer, -EFAULT and nothing written where the next page is gone or read-only,
+                   and no byte beside the buffer changed
+USER-NUMBER-RACE   (2 or more processors) `fstat` into a page that another thread unmaps and maps, or makes read-only and
+                   writable: 0 or -EFAULT each time, no number half written, no other byte of the page changed, and the
+                   race met: 500 rounds, 500 answers, 50 refusals
 A missing, duplicate or malformed line is red by name; missing never counts as zero."""
 import re
 import sys
 
 ROWS = ('CLOCK-FAST-TAKEN', 'CLOCK-FAST-FORKED', 'CLOCK-FAST-AGREE', 'CLOCK-FAST-BACKED', 'CLOCK-FAST-COW', 'CLOCK-FAST-FILE',
-        'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP')
+        'CLOCK-FAST-CROSS', 'CLOCK-FAST-REFUSE', 'CLOCK-FAST-MONO', 'CLOCK-FAST-UNMAP', 'USER-NUMBER-EDGE', 'USER-NUMBER-RACE')
+EDGES = {'whole': 9, 'cross': 143, 'read-only': 143, 'gone': 143, 'mask': 14, 'small': 26}  # number-probe.h's cases and their calls
+RACE_ROUNDS, RACE_ZERO, RACE_EFAULT = 500, 500, 50  # number-probe.h's floors
 NS = 10_000_000  # kernel/timer's PERIOD_NS
 CASES = {
     'CLOCK-FAST-BACKED': ('backed-1', 'backed-2'),
@@ -179,6 +187,41 @@ def printed(text, n_cpus, untimed=''):
         f'{u["answers"]} answers ({untimed})']}
 
 
+def numbers(text, n_cpus, out):
+    w = out['USER-NUMBER-EDGE']
+    for name, calls in EDGES.items():
+        got = re.findall(rf'^SMP-NUMBER edge {name} (.*)$', text, re.M)
+        d = kv(got[0]) if len(got) == 1 else {}
+        if not need(d, ('calls', 'bad-answers', 'bad-bytes', 'beside-changed'), w, f'edge {name}'):
+            continue
+        if d['calls'] != calls:
+            w.append(f'edge {name}: {d["calls"]} calls, {calls} wanted')
+        for k, what in (('bad-answers', 'wrong answers'), ('bad-bytes', 'wrong bytes in the buffer'), ('beside-changed', 'bytes changed beside it')):
+            if d[k]:
+                w.append(f'edge {name}: {d[k]} {what}')
+    w = out['USER-NUMBER-RACE']
+    if n_cpus < 2:
+        if not re.search(r'^SMP-NUMBER race not-asked one processor$', text, re.M):
+            w.append('no `race not-asked` line at one processor')
+        else:
+            out['USER-NUMBER-RACE'] = None
+        return
+    got = re.findall(r'^SMP-NUMBER race (.*)$', text, re.M)
+    d = kv(got[0]) if len(got) == 1 else {}
+    if not need(d, ('rounds', 'zero', 'efault', 'other', 'torn', 'outside', 'part', 'b-bad', 'bound'), w, 'race'):
+        return
+    for k, what in (('other', 'answers neither 0 nor -EFAULT'), ('torn', 'numbers half written'), ('outside', 'bytes changed beside the buffer'),
+                    ('b-bad', 'maps or protections refused')):
+        if d[k]:
+            w.append(f'race: {d[k]} {what}')
+    if d['bound'] or d['rounds'] < RACE_ROUNDS or d['zero'] < RACE_ZERO or d['efault'] < RACE_EFAULT:
+        w.append(f'race not met: {d["rounds"]} rounds of {RACE_ROUNDS}, {d["zero"]} answers of {RACE_ZERO}, {d["efault"]} refusals of {RACE_EFAULT}')
+
+
+def number_info(text, row):
+    return '; '.join(re.findall(r'^SMP-NUMBER (' + ('edge' if row.endswith('EDGE') else 'race') + r' .*)$', text, re.M)) or 'no line'
+
+
 def evaluate(text, n_cpus, untimed=''):
     out = {r: [] for r in ROWS}
     if not re.search(r'^SMP-CLOCK done$', text, re.M):
@@ -279,6 +322,7 @@ def evaluate(text, n_cpus, untimed=''):
             w.append(f'the wall clock moved: offset {m["epoch-before"]} before, {m["epoch-after"]} after')
         if m['answers'] < m['fast-reads'] // 2:
             w.append(f'answered {m["answers"]} of {m["fast-reads"]} fast-shaped reads before the lock')
+    numbers(text, n_cpus, out)
     w = out['CLOCK-FAST-UNMAP']
     if n_cpus < 2:
         if not re.search(r'^SMP-CLOCK unmap not-asked one processor$', text, re.M):
@@ -364,6 +408,10 @@ def fixture(n_cpus=4, **edit):
         out.append('SMP-CLOCK unmap-persec 4400 4550')
     else:
         out.append('SMP-CLOCK unmap not-asked one processor')
+    for name, calls in EDGES.items():
+        out.append(f'SMP-NUMBER edge {name} calls {calls} bad-answers 0 bad-bytes 0 beside-changed 0')
+    out.append('SMP-NUMBER race rounds 812 calls 40000 zero 21000 efault 19000 other 0 torn 0 outside 0 part 31 b-bad 0 bound 0'
+               if n_cpus >= 2 else 'SMP-NUMBER race not-asked one processor')
     out.append('SMP-CLOCK done')
     text = '\n'.join(out) + '\n'
     for old, new in edit.values():
@@ -412,7 +460,15 @@ def selftest():
     cases = [
         ('green', fixture(), set()),
         ('green at one processor', fixture(1), {'CLOCK-FAST-UNMAP'} - {'CLOCK-FAST-UNMAP'}),
-        ('the parent: every row red by its exposure', parent_fixture(), set(ROWS)),
+        ('the parent: every row of the clock answer red by its exposure', parent_fixture(), {r for r in ROWS if r.startswith('CLOCK')}),
+        ('edge: bytes past the page end lost', fixture(a=('edge cross calls 143 bad-answers 0 bad-bytes 0', 'edge cross calls 143 bad-answers 0 bad-bytes 900')), {'USER-NUMBER-EDGE'}),
+        ('edge: a refused buffer written', fixture(a=('edge gone calls 143 bad-answers 0 bad-bytes 0', 'edge gone calls 143 bad-answers 0 bad-bytes 8')), {'USER-NUMBER-EDGE'}),
+        ('edge: a neighbor written', fixture(a=('edge whole calls 9 bad-answers 0 bad-bytes 0 beside-changed 0', 'edge whole calls 9 bad-answers 0 bad-bytes 0 beside-changed 4')), {'USER-NUMBER-EDGE'}),
+        ('edge: a case missing', fixture(a=('SMP-NUMBER edge mask', 'SMP-NUMBER edges mask')), {'USER-NUMBER-EDGE'}),
+        ('race: a number half written', fixture(a=('torn 0', 'torn 1')), {'USER-NUMBER-RACE'}),
+        ('race: a byte beside the buffer', fixture(a=('outside 0', 'outside 2')), {'USER-NUMBER-RACE'}),
+        ('race: another answer', fixture(a=('efault 19000 other 0', 'efault 19000 other 1')), {'USER-NUMBER-RACE'}),
+        ('race: not met', fixture(a=('efault 19000', 'efault 3')), {'USER-NUMBER-RACE'}),
         ('taken: the lock taken', fixture(a=('other 3 answers 159990', 'other 160000 answers 159990')), {'CLOCK-FAST-TAKEN'}),
         ('taken: few answered', fixture(a=('other 3 answers 159990', 'other 3 answers 100')), {'CLOCK-FAST-TAKEN'}),
         ('taken: a call failed', fixture(a=('taken calls 160000 bad 0', 'taken calls 160000 bad 2')), {'CLOCK-FAST-TAKEN'}),

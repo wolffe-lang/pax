@@ -601,6 +601,7 @@ static void cl_unmap(void) {
     le(&l);
 }
 
+#include "number-probe.h"
 static void row_clock(void) {
     cl_ctl = cl_page(1);
     cl_taken();
@@ -613,5 +614,6 @@ static void row_clock(void) {
     cl_refuse();
     cl_mono();
     cl_unmap();
+    nu_all();
     say("SMP-CLOCK done");
 }
