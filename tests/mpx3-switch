@@ -4,6 +4,7 @@
 # each session wrote, and every byte each terminal gave (tests/mpx3-switch.d/session.py names the rows).
 #
 #   tests/mpx3-switch [--kernels DIR] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg]
+#                     [--boots 'usb ps2 cold fault calls']
 #
 # --kernels DIR: DIR/TIER/kmain_console.elf, built already (mpx3-console-extent's directory). The boots: one a keyboard;
 # one of terminals nobody has opened; one of Linux's file of the shown terminal and its calls (vtprobe.c, with what Linux
@@ -12,13 +13,14 @@
 # Exit 0 when every row passes, 1 otherwise.
 set -euo pipefail
 . "$(dirname "$0")/../tools/lib.sh"
-kernels= legs=both tiers=both accel=auto
+kernels= legs=both tiers=both accel=auto wanted='usb ps2 cold fault calls'
 while [ $# -gt 0 ]; do
     case $1 in
         --kernels) kernels=$2; shift 2;;
         --firmware) legs=$2; shift 2;;
         --tier) tiers=$2; shift 2;;
         --accel) accel=$2; shift 2;;
+        --boots) wanted=$2; shift 2;;
         *) die "usage: mpx3-switch [--kernels DIR] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg]";;
     esac
 done
@@ -55,8 +57,9 @@ for tier in $tiers; do
     image keys "$elf" "$work/$tier-keys.iso" '' ''
     image cold "$elf" "$work/$tier-cold.iso" cold ''
     image calls "$elf" "$work/$tier-calls.iso" vtprobe ''
-    boots='usb ps2 cold'
-    if [ "$tier" = native ]; then
+    boots=
+    for boot in usb ps2 cold; do case " $wanted " in *" $boot "*) boots+=" $boot" ;; esac; done
+    if [ "$tier" = native ] && [[ " $wanted " = *' fault '* ]]; then
         elf=$("$PAX_ROOT/tools/build-kernel" --test-words --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/words" | tail -n 1)
         image fault "$elf" "$work/$tier-fault.iso" fault pax.displaypanic=fail
         boots+=' fault'
@@ -74,6 +77,7 @@ for tier in $tiers; do
             python3 -I "$D/session.py" --image "$iso" --output "$PAX_BUILD/switch-$tier-$leg-$boot" --firmware "$leg" \
                 --accel "$accel" "${args[@]}" < /dev/null || fail=1
         done
+        [[ " $wanted " = *' calls '* ]] || continue
         # Linux's file of the shown terminal and its calls: one program's answers beside its answers there.
         out=$PAX_BUILD/switch-$tier-$leg-calls; mkdir -p "$out"
         "$PAX_ROOT/tools/qemu-halt" --accel "$accel" --firmware "$leg" --serial "$out/serial.log" --timeout 120 --elf "$shipped" \
