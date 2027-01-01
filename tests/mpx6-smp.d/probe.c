@@ -4246,6 +4246,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "rp3b")) {
             row_worder(); /* the orders the wake answer rests on, forced */
             row_rp3b(); /* px259 (Car 3b): the return permit */
+            row_memback(); /* a memory call's end, with a signal raised inside it */
         } else if (same(mode, "readoff")) {
             row_readoff(0); /* a read with no kernel lock held, against what could pull its file away */
         } else if (same(mode, "readfast")) {

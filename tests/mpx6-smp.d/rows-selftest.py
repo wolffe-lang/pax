@@ -4250,7 +4250,8 @@ for name, body, fails, why in (
 # RPERMIT-COUNTS alone by the dispatch's refusals counted one cause off (the control) and by a probe without the counts
 RP = runpy.run_path(str(HERE / 'rp3b-runtime.py'))
 WO = runpy.run_path(str(HERE / 'worder-runtime.py'))
-wogood = WO['fixture']()
+MB = runpy.run_path(str(HERE / 'memcall-runtime.py'))
+wogood = WO['fixture']() + MB['back_fixture']()
 for name, body, fails, why in (
         ('the permit arbitrated', RP['fixture'](), set(), None),
         ('no dispatch (the rows commit)', 'SMP-RP3B absent: the kernel answered ENOSYS\n', set(RP['ROWS']),
@@ -4288,14 +4289,23 @@ for name, body, fails, why in (
     for n in (4, 16):
         serial = head('rp3b') + SMPDEBUG + block('start', proc(n)) + active_line(n) + wogood + body + block('end', proc(n)) + tail()
         case(f'rp3b at {n}: ' + name, serial, ['--kind', 'rp3b', '--smp', str(n), '--lockled'],
-             (set(RP['ROWS']) - fails) | {'WAKE-ORDER', 'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails,
+             (set(RP['ROWS']) - fails) | {'WAKE-ORDER', 'MEM-BACK-SIGNAL', 'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, fails,
              why=why.replace('smp=N', f'smp={n}') if why else None)
 for name, body, why in (
         ('no wake answered (the rows commit)', WO['fixture'](first=(10, 0, 10, 0, 0, 0)), r'^FAIL WAKE-ORDER smp=4 rp3b: first: 0 of 10 rounds held'),
         ('no barrier before the count is read (the control)', WO['fixture'](after=(10, 10, 0, 0, 10, 0)),
          r'^FAIL WAKE-ORDER smp=4 rp3b: after: 10 of 10 waiters slept through the wake, come in after the wake read the count')):
-    serial = head('rp3b') + SMPDEBUG + block('start', proc(4)) + active_line(4) + body + RP['fixture']() + block('end', proc(4)) + tail()
-    case('rp3b: ' + name, serial, ['--kind', 'rp3b', '--smp', '4', '--lockled'], set(RP['ROWS']) | {'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {'WAKE-ORDER'}, why=why)
+    serial = head('rp3b') + SMPDEBUG + block('start', proc(4)) + active_line(4) + body + MB['back_fixture']() + RP['fixture']() + block('end', proc(4)) + tail()
+    case('rp3b: ' + name, serial, ['--kind', 'rp3b', '--smp', '4', '--lockled'], set(RP['ROWS']) | {'MEM-BACK-SIGNAL', 'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {'WAKE-ORDER'}, why=why)
+# a memory call's end with a signal raised inside it: red while every call ends under the lock, and by a commit not asked
+for name, body, why in (
+        ('every memory call takes the lock again (the rows commit)', MB['back_fixture'](800, 200, idle=200),
+         r'^FAIL MEM-BACK-SIGNAL smp=4 rp3b: quiet: 800 second takes of the kernel lock for 800 memory calls, at most 40 wanted'),
+        ('a commit that is not asked (the control)', MB['back_fixture'](signal=0),
+         r'^FAIL MEM-BACK-SIGNAL smp=4 rp3b: signal: 0 of the 200 calls with a signal raised inside ended under the lock')):
+    serial = head('rp3b') + SMPDEBUG + block('start', proc(4)) + active_line(4) + WO['fixture']() + body + RP['fixture']() + block('end', proc(4)) + tail()
+    case('rp3b: ' + name, serial, ['--kind', 'rp3b', '--smp', '4', '--lockled'],
+         set(RP['ROWS']) | {'WAKE-ORDER', 'SMP-ACTIVE', 'LOCK-RANK-CLEAN'}, {'MEM-BACK-SIGNAL'}, why=why)
 
 # the clock answer's rows through the parser (tests/mpx6-smp.d/clock-runtime.py): green, every row red by its exposure
 # before the answer exists (the rows commit), red by the read-only control's store, and red by a forked process's

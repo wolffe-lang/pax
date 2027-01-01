@@ -3,12 +3,17 @@
 MEM-NO-RETAKE: 3,000 memory calls that succeed take the kernel lock a second time (/proc/pax-held's `retake`) for at most
 one in fifty of them. A call that is over goes straight back to its program. Every call must have been served, or the
 row says nothing and is red.
+MEM-BACK-SIGNAL (`rp3b`, the permit's test image): with nothing owed a memory call goes straight back; with a signal raised
+after the call looked for one and before it committed, it ends under the lock, its work is done once, and the handler
+has run when it returns.
 MEM-SAME: every answer, refusal and byte is Linux's.  memcall-runtime.py --selftest | --linux LOG (a run of `smpprobe
 memsame` on Linux holds the table itself)"""
 import re
 import sys
 
 ROWS = ('MEM-NO-RETAKE', 'MEM-SAME')
+BACK = 'MEM-BACK-SIGNAL'
+ROUNDS = 200
 CALLS = 3000
 MOST = CALLS // 50
 EINVAL, ENOMEM, EFAULT, DIES, LIVES, PAGE = -22, -12, -14, 0xb00, 0x700, 4096
@@ -70,6 +75,38 @@ def info(text):
     return f'{first}; {sum(right.get(n) == int(v) for n, v in got)} of {len(SAME)} answers, refusals and bytes as on Linux'
 
 
+def back(text):
+    """MEM-BACK-SIGNAL's reasons and its line, from row_memback's two windows."""
+    got = {m[0]: [int(x) for x in m[1:]] for m in re.findall(
+        r'^SMP-MEMBACK (quiet|signal) rounds (\d+) retake (-?\d+) under (\d+) wrong (\d+) sent (\d+) taken (\d+) late (\d+)$', text, re.M)}
+    if sorted(got) != ['quiet', 'signal'] or text.count('SMP-MEMBACK ') != 3 or 'SMP-MEMBACK done' not in text.splitlines():
+        return ['the two windows and the end, each once, wanted'], 'not read'
+    why, (q, s) = [], (got['quiet'], got['signal'])
+    for name, v in (('quiet', q), ('signal', s)):
+        if v[0] != ROUNDS:
+            why.append(f'{name}: {v[0]} rounds, {ROUNDS} wanted')
+        if v[1] < 0:
+            why.append(f'{name}: no `klock-held takes` line in /proc/pax-held')
+        if v[3]:
+            why.append(f'{name}: {v[3]} rounds in which the unmapping went wrong')
+    if q[1] > ROUNDS * 4 // 20:
+        why.append(f'quiet: {q[1]} second takes of the kernel lock for {ROUNDS * 4} memory calls, at most {ROUNDS * 4 // 20} wanted')
+    if q[2] > ROUNDS // 20:
+        why.append(f'quiet: {q[2]} of {ROUNDS} calls with nothing owed ended under the lock, at most {ROUNDS // 20} wanted')
+    if s[4] < ROUNDS * 3 // 4 or s[5] != s[4]:
+        why.append(f'signal: {s[4]} sent inside a hold and {s[5]} taken, {ROUNDS * 3 // 4} or more and as many wanted')
+    if s[2] * 20 < s[4] * 19 or not s[2]:
+        why.append(f'signal: {s[2]} of the {s[4]} calls with a signal raised inside ended under the lock, 19 in 20 wanted')
+    if s[6]:
+        why.append(f'signal: {s[6]} calls returned before the handler had run')
+    return why, f'quiet {q[1]} second takes for {ROUNDS * 4} calls; signalled {s[2]} of {s[4]} ended under the lock, {s[5]} signals taken, {s[6]} late'
+
+
+def back_fixture(quiet=0, signal=ROUNDS, wrong=0, taken=ROUNDS, late=0, idle=0, sent=ROUNDS):
+    return (f'SMP-MEMBACK quiet rounds {ROUNDS} retake {quiet} under {idle} wrong 0 sent 0 taken 0 late 0\n'
+            f'SMP-MEMBACK signal rounds {ROUNDS} retake {signal + 187} under {signal} wrong {wrong} sent {sent} taken {taken} late {late}\nSMP-MEMBACK done\n')
+
+
 def fixture(retake=0, memory=CALLS, right=CALLS, edit=None, base=(700, 900)):
     t = f'SMP-MEMCALL before memory {base[0]} retake {base[1]}\nSMP-MEMCALL after memory {base[0] + memory} retake {base[1] + retake}\n'
     t += f'SMP-MEMCALL done calls {CALLS} right {right}\n'
@@ -96,6 +133,18 @@ def selftest():
             why = got[row]
             if (want is None) != (not why) or (want and not any(want in w for w in why)):
                 bad.append(f'{name}: {row} {why}')
+    backs = [('as wanted', back_fixture(), None), ('the bound', back_fixture(40, 143, idle=10, sent=150, taken=150), None), ('one under the floor', back_fixture(signal=189), '189 of the 200 calls'),
+             ('too few met', back_fixture(sent=149, taken=149, signal=149), '149 sent inside a hold'),
+             ('calls with nothing owed', back_fixture(idle=11), 'quiet: 11 of 200 calls'),
+             ('every call takes the lock again', back_fixture(800, 200, idle=200), 'quiet: 800 second takes'), ('a commit that is not asked', back_fixture(signal=0), '0 of the 200 calls with a signal'),
+             ('the work done twice', back_fixture(wrong=3), '3 rounds in which the unmapping went wrong'), ('a signal lost', back_fixture(taken=199), '200 sent inside a hold and 199 taken'),
+             ('a signal late', back_fixture(late=1), '1 calls returned before the handler'), ('no line', '', 'the two windows'),
+             ('twice', back_fixture() * 2, 'the two windows'), ('no count in the kernel', back_fixture(quiet=-1), 'no `klock-held takes` line')]
+    for name, text, want in backs:
+        why, _ = back(text)
+        if (want is None) != (not why) or (want and not any(want in w for w in why)):
+            bad.append(f'{name}: {BACK} {why}')
+    cases += backs
     print(('FAIL' if bad else 'PASS') + f' MEMCALL-RUNTIME-SELFTEST: {len(cases)} cases' + ''.join('; ' + x for x in bad))
     return 1 if bad else 0
 

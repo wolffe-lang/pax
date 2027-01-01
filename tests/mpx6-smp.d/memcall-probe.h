@@ -32,6 +32,73 @@ static void row_memcall(void) {
     ls(&l, "SMP-MEMCALL done calls "); ld(&l, 6 * MC_ROUNDS); ls(&l, " right "); ld(&l, right); le(&l);
 }
 
+/* MEM-BACK-SIGNAL (`rp3b`, the permit's test image): what a memory call owes as it ends. The holder, a child on processor 1, unmaps
+   four pages by a marked munmap, which that image, when the call found nothing owed, counts and then holds MB_SPIN cycles
+   before its commit. 200 rounds quiet, then 200 in which this process, on processor 2, waits for the count to move and then
+   sends the holder SIGUSR1: so it arrives inside the hold, however long the machine takes to get there. `sent`: those; a
+   round whose call found something owed has no hold and no signal. Two processes: a
+   thread of the holder's own that sends while the munmap still works waits for their space's mm word, off the lock, and
+   its second take would be counted as the call's. `under`: the marked
+   calls that took the lock a second time, the holder's own count just before and just after each. `retake`: all second
+   takes meanwhile, four memory calls a round. `wrong`: the call did not answer 0, or its pages
+   were still there, or a page mapped there again was not zero. `late`: the handler had not run when the call returned. */
+#define MB_ROUNDS 200
+#define MB_SPIN 12000000UL
+#define MB_MARK 0x5105fd29L
+static volatile U *mb; /* shared by the two */
+enum { MB_GO, MB_IN, MB_OUT, MB_TAKEN, MB_OWED, MB_WRONG, MB_LATE, MB_UNDER };
+__attribute__((force_align_arg_pointer)) static void mb_handler(int s) { (void)s; mb[MB_TAKEN]++; }
+static L mb_retakes(void) {
+    L n = readfile("/proc/pax-held", cl_buf, sizeof cl_buf);
+    return n > 0 ? cl_num(cl_buf, n, "klock-held takes", " retake ") : -1;
+}
+static void mb_holder(void) {
+    rp_pin(1);
+    on(SIGUSR1, mb_handler);
+    for (U i = 1; i <= 2 * MB_ROUNDS; i++) {
+        while (mb[MB_GO] < i) {}
+        L m = sc6(NR_MMAP, 0, 16384, PROT_RW, MAP_PRIVATE_ANON, -1, 0);
+        *(volatile unsigned char *)m = 7;
+        L k = mb_retakes(); /* the other process spins meanwhile, or is to send */
+        mb[MB_IN] = i;
+        L r = sc6(NR_MUNMAP, m, 16384, 0, MB_MARK, (L)MB_SPIN, 0);
+        if (mb[MB_TAKEN] < mb[MB_OWED]) mb[MB_LATE]++;
+        if (mb_retakes() != k) mb[MB_UNDER]++;
+        L g = sc6(NR_MMAP, m, 16384, PROT_RW, MAP_PRIVATE_ANON | 0x100000, -1, 0); /* MAP_FIXED_NOREPLACE */
+        if (r || g != m || *(volatile unsigned char *)m) mb[MB_WRONG]++;
+        if (g > 0) sc(NR_MUNMAP, g, 16384, 0);
+        mb[MB_OUT] = i;
+    }
+}
+static void row_memback(void) {
+    mb = shared_page();
+    L p = fork();
+    if (!p) { mb_holder(); exit_group(0); }
+    rp_pin(2);
+    for (int signals = 0; signals < 2; signals++) {
+        U sent = 0, wrong = mb[MB_WRONG], taken = mb[MB_TAKEN], late = mb[MB_LATE], under = mb[MB_UNDER];
+        L before = mb_retakes();
+        for (U i = 1 + signals * MB_ROUNDS; i <= (U)(signals + 1) * MB_ROUNDS; i++) {
+            L stood = sc(NR_GETPPID, 0x5105fd2aL, 0, 0);
+            mb[MB_GO] = i;
+            while (mb[MB_IN] < i) {}
+            if (signals) {
+                while (sc(NR_GETPPID, 0x5105fd2aL, 0, 0) == stood && mb[MB_OUT] < i) {}
+                if (mb[MB_OUT] < i && sc(NR_TGKILL, p, p, SIGUSR1) == 0) sent++;
+                mb[MB_OWED] = sent;
+            }
+            while (mb[MB_OUT] < i) {}
+        }
+        L after = mb_retakes();
+        struct ln l = {0};
+        ls(&l, signals ? "SMP-MEMBACK signal" : "SMP-MEMBACK quiet"); ls(&l, " rounds "); ld(&l, MB_ROUNDS);
+        ls(&l, " retake "); lsd(&l, before < 0 || after < 0 ? -1 : after - before); ls(&l, " under "); ld(&l, mb[MB_UNDER] - under); ls(&l, " wrong "); ld(&l, mb[MB_WRONG] - wrong);
+        ls(&l, " sent "); ld(&l, sent); ls(&l, " taken "); ld(&l, mb[MB_TAKEN] - taken); ls(&l, " late "); ld(&l, mb[MB_LATE] - late); le(&l);
+    }
+    int st = -1;
+    if (wait_for(p, &st, 10000) == p && st == 0) say("SMP-MEMBACK done");
+}
+
 static void ms_say(const char *what, L v) {
     struct ln l = {0};
     ls(&l, "SMP-MEMSAME "); ls(&l, what); lc(&l, ' '); lsd(&l, v); le(&l);

@@ -2272,6 +2272,11 @@ elif a.kind == 'rp3b':
         if not a.halted or bad_lines():
             why.append('timeout or unexpected kernel diagnostic')
         say(row, why, [rp['info'](text)])
+    mc = runpy.run_path(str(pathlib.Path(__file__).with_name('memcall-runtime.py')))
+    why, what = mc['back'](text)
+    if not a.halted or bad_lines():
+        why.append('timeout or unexpected kernel diagnostic')
+    say(mc['BACK'], why, [what])
     wo = runpy.run_path(str(pathlib.Path(__file__).with_name('worder-runtime.py')))
     for row, why in wo['evaluate'](text).items():
         if not a.halted or bad_lines():

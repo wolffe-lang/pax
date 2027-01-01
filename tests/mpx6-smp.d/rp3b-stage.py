@@ -7,6 +7,7 @@ permit's test answer. kernel/fastcall's `pick` (NONE for every call as shipped) 
 and getppid marks (the locked path) read and steer the test words' order counters:
   0x5105fd25 (i)     counter i (tests/mpx6-smp.d/testwords.lu's RP_*)
   0x5105fd26         watch the calling thread's slot: its duty writes are stamped, its tries counted; those counters reset
+  0x5105fd2a         how many marked munmaps have stood in their hold so far (MEM-BACK-SIGNAL)
   0x5105fd27 (b)     (Car 3c) set the journal veto (kernel/jdue) to b; -ENOSYS in a tree without kernel/jdue
 A try the dispatch refuses or revokes reaches the locked getppid, which answers 0x5105fd24 with the same 0.
 RPERMIT-RACE's witness (the test words' counters 12..18): kernel/fastcall's `answer` notes the watched slot's duty
@@ -107,6 +108,21 @@ def look_hook(out):
         f.write(pathlib.Path(__file__).with_name('worder.lu').read_text())
 
 
+STAND = '''
+// --- MEM-BACK-SIGNAL (tests/mpx6-smp.d/rp3b-stage.py) ---
+var mb_stands: u64 = 0
+/// A marked munmap stands between its look for a duty and its commit: counted first, for the sender to see, then held.
+pub fn mb_stand(n: u64) {
+    // # Safety: a test counter; the one marked call at a time writes it, interrupts off.
+    unsafe { mb_stands = mb_stands + 1 }
+    rp_spin(n)
+}
+pub fn mb_stood() -> u64 {
+    // # Safety: as above; one aligned word.
+    unsafe { mb_stands }
+}
+'''
+MEMBACK = '    let cause = sched.permit_refusal(word(f, W_RFLAGS))\n'
 VETO = '\n        if a0 == 0x5105fd27 { jdue.set(a1); return 0 }'
 VETO_ABSENT = '\n        if a0 == 0x5105fd27 { return 0xffffffffffffffda }'
 
@@ -135,6 +151,16 @@ def stage(src, out):
     text = text.replace(anchor, anchor + (MARKS if has else ABSENT) + (VETO if veto and has else VETO_ABSENT))
     if veto and has:
         text = text.replace('\nuse sched\n', '\nuse sched\nuse jdue\n', 1)
+    # MEM-BACK-SIGNAL (memcall-probe.h): a marked munmap that found nothing owed is counted, then held, %r8 cycles, before its commit. A kernel
+    # whose memory calls always end under the lock has no such place and no hook.
+    looks = text.count(MEMBACK)
+    if looks > 1:
+        raise ValueError(f'user: expected one {MEMBACK!r} at most, found {looks}')
+    text = text.replace(MEMBACK, MEMBACK + '    if word(f, W_RAX) == 11 && word(f, W_R10) == 0x5105fd29 && cause == 0 { testwords.mb_stand(word(f, W_R8)) } // rp3b-stage.py\n')
+    text = text.replace(anchor, anchor + '\n        if a0 == 0x5105fd2a { return testwords.mb_stood() }')
+    with (out / 'kernel/testwords/testwords.lu').open('a') as f:
+        f.write(STAND)
+    print(f'rp3b-stage: a memory call\'s commit held when marked: {looks}')
     user.write_text(text)
     print(f'rp3b-stage: {"the test answer in the dispatch" if has else "no dispatch in this tree: the marks answer -ENOSYS"}')
 

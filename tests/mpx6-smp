@@ -171,6 +171,8 @@
 #   - memory calls on one processor (tests/mpx6-smp.d/memcall-probe.h, memcall-runtime.py; the one, nosmp, cap1 and detail
 #     kinds): MEM-NO-RETAKE (of 3,000 brk, mmap, munmap, mprotect and mremap calls at most one in fifty takes the kernel lock
 #     again when its work is done) and MEM-SAME (42 answers, refusals and bytes as on Linux);
+#     and in the rp3b kind MEM-BACK-SIGNAL: a signal raised between a munmap's look for a duty and its commit sends the call
+#     back under the lock, its work done once and the handler run by its return;
 #   - px259 (Car 3a): the acct kind (`acct`, a staged test image, tests/mpx6-smp.d/acct-stage.py, at 4 and 16): a fast
 #     return's deferred charge (fake returns charged through kernel/sched's fast_charge, the lock given back):
 #     ACCT-DEFER-SELF (getrusage's system time rises by the charge, once), ACCT-DEFER-REMOTE (a sibling's task and group
