@@ -40,11 +40,19 @@ fn runtime_state(path: str) -> bool {
         path == "/Trash" || // trash: root's ~/Trash (root's home is /), what was trashed at the stick
         path.starts_with("/.") || // root's home is / (/etc/passwd, the console's HOME): pelt's history, lope's store, any dotfile of root's
         path.starts_with("/var/run/") || // /var/run's contents: sudo's timestamps, burrowd's pid; the directory is carried
+        path.starts_with("/run/") || // /run's contents, a fresh tmpfs at every boot; the directory is carried
         path == "/etc/burrowd/ssh_host_ed25519_key" || // burrowd: its host key, each machine's own
         path == "/etc/burrowd/ssh_host_ed25519_key.pub" ||
         path == "/var/log/burrowd.log" || // burrowd: a line for each connection
         logs_state(path) // px133: logd's and the login records', and every rotated log
 }
+
+// What only the install stick has: the sudo rule that lets its graphical
+// installer start an install. No installed system may get it, so neither an
+// install nor an upgrade copies it or lists it in a manifest. It is left out
+// here alone and not in manifest.lu's `listed`: where an installed system has
+// the file, as a manifest of its own says, an upgrade removes it.
+fn stick_only(path: str) -> bool { path == "/etc/sudoers.d/pax-setup" }
 
 // px133: what logd and the login records write while a system runs (user/logd, user/auth/utmp.lu):
 // the kernel's log and its rotations, the login records (wtmp, btmp and their rotations; utmp is
@@ -97,6 +105,10 @@ fn hash_file(path: str) -> str ! {io} {
     sha2.to_hex(sha2.final256(take hash))
 }
 
+/// What a path's row says, where that is not simply what the source has.
+/// /run's directory: no times, size or count of its own. Whatever runs on the
+/// stick makes and removes directories in it, and that is no change of the source.
+///
 /// The package client's two copies and the recovery copy's directory are root's and 0755 on every root, whatever the
 /// source has: PID 1 and the client refuse one that another account may write. What stages the source, what records it in
 /// the manifest and what plans an upgrade all read these rows, so all agree.
@@ -107,6 +119,10 @@ fn installed_meta(path: str, st: List[int]) -> List[int] {
         m[4] = (st[4] >> 12 << 12) | 0o755
         m[6] = 0
         m[7] = 0
+    }
+    if path == "/run" && st[0] == 1 {
+        for i in [1, 5, 13, 15, 17] { m[i] = 0 }
+        for i in [12, 14, 16] { m[i] = INSTALL_EPOCH }
     }
     m
 }
@@ -119,7 +135,7 @@ fn source_walk(
     depth: int,
 ) -> () ! {io, invalid, source_changed, recovered_files} {
     if depth > 128 || rows.len > 100000 { return invalid }
-    if runtime_state(path) { return }
+    if runtime_state(path) || stick_only(path) { return }
     // Distribution images carry runnable demo games, but installation's
     // games yes/no choice must come only from the verified payload. This
     // explicit build marker never changes an unmarked/custom source tree.
@@ -148,7 +164,7 @@ fn source_walk(
         link = str_from_utf8(bytes) else |_| { return invalid }
     }
     let again = fs_lstat(host) else |_| { return source_changed }
-    if !metadata_equal(st, again) { return source_changed }
+    if !metadata_equal(installed_meta(path, st), installed_meta(path, again)) { return source_changed }
     (mut rows).push(Entry {
         path: path,
         meta: installed_meta(path, st),
