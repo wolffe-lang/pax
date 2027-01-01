@@ -396,6 +396,10 @@ class Rows:
                     text = serial.read_text(errors="replace").replace("\r", "") if serial.exists() else ""
                     if "JF DONE" in text:
                         break
+                    if re.search(r"^PANIC .*\n", text, re.M):  # it will not go on: what it said is the row's end
+                        time.sleep(1)
+                        text = serial.read_text(errors="replace").replace("\r", "")
+                        break
                     time.sleep(0.05)
                 if "JF DONE" not in text:
                     raise RuntimeError(f"guest did not reach DONE: {work}\n{text[-3000:]}")
