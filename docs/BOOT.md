@@ -1840,6 +1840,20 @@ fsck.ext2 -fn /dev/vda2     # counts them and writes nothing
 fsck.ext2 -fy /dev/vda2     # gives the space back
 ```
 
+Each command reads every inode table, so its time grows with the volume. Measured on PAX in a virtual machine, on volumes
+with few files:
+
+| Volume | Inodes | `-fn` | `-fy` | Memory |
+|---|---|---|---|---|
+| 100 GiB | 6.6 million | 23 s | 22 s | 12 MiB |
+| 500 GB | 30.5 million | 1 min 50 s | 1 min 48 s | 24 MiB |
+| 1 TB | 61 million | 3 min 31 s | 3 min 29 s | 39 MiB |
+
+The 1 TB times were the same with the disk held to 150 MiB/s and to 500 MiB/s. A full volume takes longer: the tables of
+every group that holds files are read a second time, so allow at least twice the time. Its memory grows by 3 bytes for each
+inode in such a group, about 215 MiB for a 1 TB volume with files in every group, and by the lists of its directories'
+blocks. These two figures are calculated, not measured. Each pass prints a line when it begins; the first is the longest.
+
 A volume whose orphan list is not empty is repaired too: what is deleted on it is freed, and a damaged list is emptied. A
 file on it that waits to be cut to its size is refused by name; mounting the volume once finishes it.
 
