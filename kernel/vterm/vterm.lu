@@ -24,12 +24,12 @@ use tlb
 
 extern "c" let pax_con_state: *u64
 
-// Two words in the boot console's unused tail (128 words; devices end at 95).
+// Three words of the boot console's 128 that kernel/console does not use (tests/mpx3-switch.d/words.py).
 const HEAD: u64 = 96
 
 const COUNT: u64 = 97
 
-const WATCHERS: u64 = 98 // how many of root's open files are the shown terminal's (kernel/files)
+const WATCHERS: u64 = 103 // how many of root's open files are the shown terminal's (kernel/files)
 
 // In a state frame: 128 words of line discipline, then the screen's 96
 // words. The directory and lifetime occupy the tail.
