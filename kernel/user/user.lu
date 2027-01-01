@@ -2752,10 +2752,10 @@ fn tree_lines() {
 /// px27: the tree's line after a kernel's frames line: `tree: frames
 /// <h> (<b> when made), <t> (<b>) of them the inode table's, inodes <i>
 /// (<b>), cap <c>, refusals <n>`: what it holds now and held when the
-/// initramfs was in. The inode table's frames grow with the most
-/// inodes there have been and are never given back; every other frame
-/// is, so a session that removed what it made shows the same count of
-/// those, and the same inodes.
+/// initramfs was in. The inode table's frames go back with the files
+/// too, but for one empty page and the page tables of the most there
+/// have been; every other frame does, so a session that removed what it
+/// made shows the same count of those, and the same inodes.
 pub fn tree_report() {
     log.put("tree: frames ")
     log.dec(tree.held() as int)
