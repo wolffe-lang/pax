@@ -22,6 +22,8 @@ extern "c" let pax_load: *u64
 
 extern "c" let pax_sched_state: *u64
 
+extern "c" fn pax_rdtsc() -> u64
+
 const NOW: u64 = 1 // the threads that count
 
 const SUM: u64 = 4 // ZERO plus the stops less the starts
@@ -41,6 +43,17 @@ const MEANS: u64 = 4 // the three averages
 const PERIOD: u64 = 500 // ticks
 
 const ONE: u64 = 1048576 // 1.0 in an average
+
+// kernel/sched's states that matter here: no thread, and a parent its vfork child suspends
+const FREE: u64 = 0
+
+const VFORK: u64 = 8
+
+/// The states that count, a bit each: kernel/sched's READY (1), RUNNING (2) and VFORK.
+const COUNTS: u64 = 1 << 1 | 1 << 2 | 1 << VFORK
+
+/// The states whose threads are counted apart.
+const APART: u64 = 1 << FREE | 1 << VFORK
 
 fn word(i: u64) -> u64 {
     // # Safety: i < 8: inside boot/sched.S's table; the caller holds the kernel lock.
@@ -63,8 +76,21 @@ fn put_hot(i: u64, v: u64) {
     unsafe { ((pax_sched_state as u64 + i * 8) as *u64).write_volatile(v) }
 }
 
+/// A thread's state goes from `old` to `v`, each below 64. Here and not in kernel/sched's `put_field`, which the compiler
+/// copies into its 330 uses only while it is small: most writes are of other words, and most changes of a state are
+/// between two that count, or two that do not, and cost the tests alone.
+pub fn changes(old: u64, v: u64) {
+    if (COUNTS >> old ^ COUNTS >> v) & 1 != 0 {
+        // # Safety: boot/fpu.S's RDTSC, which every x86-64 CPU has.
+        moves(COUNTS >> v & 1 != 0, unsafe { pax_rdtsc() })
+    }
+    if (APART >> old | APART >> v) & 1 != 0 {
+        counted(old == FREE, v == FREE, old == VFORK, v == VFORK)
+    }
+}
+
 /// A thread begins (`on`) or stops to count, at `now`.
-pub fn moves(on: bool, now: u64) {
+fn moves(on: bool, now: u64) {
     let from = word(FROM)
     let t = if from != 0 && now > from { now - from } else { 0 }
     if on {
@@ -77,7 +103,7 @@ pub fn moves(on: bool, now: u64) {
 }
 
 /// A thread's state changed from or to one counted apart: no thread, or a vfork parent's.
-pub fn counted(was_none: bool, none: bool, was_held: bool, held: bool) {
+fn counted(was_none: bool, none: bool, was_held: bool, held: bool) {
     if was_none && !none { put(THREADS, word(THREADS) + 1) }
     if none && !was_none { put(THREADS, word(THREADS) - 1) }
     if held && !was_held { put(SUSPENDED, word(SUSPENDED) + 1) }

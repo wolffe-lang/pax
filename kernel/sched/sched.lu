@@ -618,29 +618,12 @@ fn put_field(s: u64, off: int, v: u64) {
     if off == offset_of(Thread, state) && v != FUTEX && field(s, off) == FUTEX {
         futex_detach(s)
     }
-    if off == offset_of(Thread, state) {
-        count_state(s, field(s, off), v)
+    if off == offset_of(Thread, state) && s != IDLE {
+        load.changes(field(s, off), v)
     }
     store_field(s, off, v)
     revoke_written(s, off) // px259 (Car 3b): a return duty voids an open return permit
 }
-
-/// Slot `s`'s state is about to go from `old` to `v`: what kernel/load counts of it. Apart from `put_field`, which the
-/// compiler copies to each of its uses only while it is small.
-fn count_state(s: u64, old: u64, v: u64) {
-    if (LOADED >> old ^ LOADED >> v) & 1 != 0 && s != IDLE {
-        load.moves(LOADED >> v & 1 != 0, tsc())
-    }
-    if (COUNTED >> old | COUNTED >> v) & 1 != 0 && s != IDLE {
-        load.counted(old == FREE, v == FREE, old == VFORK, v == VFORK)
-    }
-}
-
-/// The states that count to the load average (kernel/load), a bit each: READY, RUNNING and VFORK. Most changes are between
-/// two of them or none, and cost the test alone.
-const LOADED: u64 = 1 << READY | 1 << RUNNING | 1 << VFORK
-/// The states whose threads kernel/load counts apart, on a colder line: FREE (no thread) and VFORK.
-const COUNTED: u64 = 1 << FREE | 1 << VFORK
 
 /// px259 (Car 3b): after put_field's store of a return duty (a duty the locked return does) to another thread than the running one -
 /// its state, pend or tracer - the permit open for it on its processor is revoked; a gpend, the group's word on its
