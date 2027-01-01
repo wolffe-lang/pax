@@ -3,9 +3,9 @@
 //! Each processor tiles its own time. FROM is the TSC at which its last slice ended; at every boundary kernel/sched
 //! names what the slice was (`close`) and the cycles since FROM go to that one kind, so the kinds of a processor sum
 //! to the time it has run, with nothing counted twice and nothing lost. The boundaries are the ones the scheduler
-//! already takes a time at: a switch, a tick, a system call's end, a disk wait's start and end; an idle processor's
-//! own tick closes its slice, so a reader is never more than a tick behind and never subtracts one processor's TSC
-//! from another's.
+//! already takes a time at: a switch, a tick, a disk wait's start and end. A system call's end is none: it only notes
+//! the call's cycles (`in_system`). An idle processor's own tick closes its slice, so a reader is never more than a
+//! tick behind and never subtracts one processor's TSC from another's.
 //!
 //!   USER, NICE  a program's own code, by its nice value (above 0: NICE)
 //!   SYSTEM      system calls (`in_system`: the part of a program's slice kernel/sched measured inside them), and
@@ -60,9 +60,9 @@ pub fn close(k: u64, now: u64) {
     }
 }
 
-/// The slice was a program's (`nice`: its nice value is above 0), `calls` cycles of it a system call's, beside those
-/// `in_system` noted: that part goes to SYSTEM and the rest to USER or NICE.
-pub fn close_program(nice: bool, now: u64, calls: u64) {
+/// The slice was a program's (`nice`: its nice value is above 0), and ends at `now`: the system calls' part of it, as
+/// `in_system` noted it, goes to SYSTEM and the rest to USER or NICE.
+pub fn close_program(nice: bool, now: u64) {
     let i = percpu.index()
     let from = word(i, FROM)
     let noted = word(i, CALLS)
@@ -74,7 +74,7 @@ pub fn close_program(nice: bool, now: u64, calls: u64) {
         return
     }
     let run = now - from
-    let system = if calls + noted < run { calls + noted } else { run }
+    let system = if noted < run { noted } else { run }
     put(i, SYSTEM, word(i, SYSTEM) + system)
     if run != system {
         let k = if nice { NICE } else { USER }

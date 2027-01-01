@@ -1871,7 +1871,9 @@ pub fn preempt(f: u64) -> u64 {
     // A lone spinner may never switch. Publish its running slice on
     // every local tick, after the disk-gap return, before either fast exit.
     if !go && !idle(c) && field(c, offset_of(Thread, tgid)) != 0 {
-        checkpoint(c, proc_area(c), tsc())
+        let now = tsc()
+        checkpoint(c, proc_area(c), now)
+        close_slice(proc_area(c), now)
     }
     // #598: the queue's head is read after wake_sleepers wrote it.
     // px166: on an application processor, a thread of a process.
@@ -6593,18 +6595,22 @@ fn checkpoint(c: u64, a: u64, now: u64) {
         ru_add(a, RU_CPU, now - was)
     }
     let si = field(c, offset_of(Thread, sysin))
-    var calls: u64 = 0
     if si > 1 {
         if now > si {
-            calls = now - si
-            put_field(c, offset_of(Thread, sys), field(c, offset_of(Thread, sys)) + calls)
-            ru_add(a, RU_SYS, calls)
+            put_field(c, offset_of(Thread, sys), field(c, offset_of(Thread, sys)) + (now - si))
+            ru_add(a, RU_SYS, now - si)
+            times.in_system(now - si)
         }
         put_field(c, offset_of(Thread, sysin), now)
     }
+}
+
+/// The running program's slice, the process's area at `a`, ends at `now`, just after its `checkpoint`: at a switch, a tick
+/// or a disk wait, never at a system call's end, which only notes the call's time.
+fn close_slice(a: u64, now: u64) {
     // # Safety: the process area's scheduling word, as `ru_get`'s.
     let nice = unsafe { ((a + A_NICE * 8) as *u64).read_volatile() }
-    times.close_program(nice != 0 && nice < 20, now, calls)
+    times.close_program(nice != 0 && nice < 20, now)
 }
 
 /// This processor's tick, before it chooses: an idle context's time and a disk wait's (`pause_charge`) end no slice of
@@ -6627,7 +6633,9 @@ pub fn pause_charge() {
         times.close(times.SYSTEM, tsc()) // a kernel thread's work ends here, its disk wait begins
         return
     }
-    checkpoint(c, proc_area(c), tsc())
+    let now = tsc()
+    checkpoint(c, proc_area(c), now)
+    close_slice(proc_area(c), now)
     percpu.put(percpu.mine(), percpu.ACCT_FROM, NEVER)
 }
 
@@ -6772,6 +6780,7 @@ fn account(from: u64, to: u64) {
         }
         let a = proc_area(from)
         checkpoint(from, a, now)
+        close_slice(a, now)
         if to != from {
             if field(from, offset_of(Thread, sysin)) > 1 {
                 put_field(from, offset_of(Thread, sysin), 1)
