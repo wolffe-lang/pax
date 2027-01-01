@@ -619,16 +619,15 @@ fn put_field(s: u64, off: int, v: u64) {
         futex_detach(s)
     }
     if off == offset_of(Thread, state) {
-        count_state(s, v)
+        count_state(s, field(s, off), v)
     }
     store_field(s, off, v)
     revoke_written(s, off) // px259 (Car 3b): a return duty voids an open return permit
 }
 
-/// Slot `s`'s state is about to become `v`: what kernel/load counts of it. Apart from `put_field`, whose every other use
-/// would carry it.
-fn count_state(s: u64, v: u64) {
-    let old = field(s, offset_of(Thread, state))
+/// Slot `s`'s state is about to go from `old` to `v`: what kernel/load counts of it. Apart from `put_field`, which the
+/// compiler copies to each of its uses only while it is small.
+fn count_state(s: u64, old: u64, v: u64) {
     if (LOADED >> old ^ LOADED >> v) & 1 != 0 && s != IDLE {
         load.moves(LOADED >> v & 1 != 0, tsc())
     }
