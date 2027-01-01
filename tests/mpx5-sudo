@@ -23,6 +23,12 @@
 #   tests/mpx5-sudo.d/sudo.pax: PAX's own rows (the same program holds the
 #   Ubuntu-sudo comparison by `--only linux`, below).
 #
+#   rule (sid.c's `sudorule` rows): narrow rules, with a password and
+#   without. The program the rule names runs, by the rule's own path,
+#   whatever name of it was given; it gets 0, 1 and 2 open and nothing
+#   above, the caller's umask with 022 added, and every signal's default
+#   but for HUP, INT and QUIT. Held to tests/mpx5-sudo.d/rule.pax (PAX's own).
+#
 #   sid (user/elf/sid.c): the driver, run as root, makes copies of itself
 #   with set-ID modes and owners, scripts that name them, and a nosuid
 #   tmpfs; each case becomes an actor (root, 1000:1000, with or without a
@@ -193,7 +199,7 @@ if [ -z "$only" ]; then
     "$here/mpx5-sudo.d/build-errors" || exit 1
 fi
 
-SESSIONS="sid sudo text"
+SESSIONS="sid sudo text rule"
 TYPED="pw login login-max login-first admin login-trap"
 PROBED="sudotty echotty"
 # echotty's rows, one a program (tests/mpx5-sudo.d/echotty.pax)
@@ -217,7 +223,7 @@ enc = lambda x: ''.join(a[(x >> (6 * i)) & 63] for i in range(5))
 print('$7$' + a[v['N_LOG2']] + enc(v['R']) + enc(v['P']))
 PY
 }
-run_of() { case $1 in sid) echo "/bin/sid /t/sid" ;; sudo) echo "/bin/sid sudo" ;; text) echo "/bin/sid sudotext" ;; esac; }
+run_of() { case $1 in sid) echo "/bin/sid /t/sid" ;; sudo) echo "/bin/sid sudo" ;; text) echo "/bin/sid sudotext" ;; rule) echo "/bin/sid sudorule" ;; esac; }
 init_of() { echo sid; }
 
 static_ok() {
@@ -478,6 +484,11 @@ if [ -z "$images" ]; then
                 "/etc/sudoers=$work/sudoers:440" "/etc/sudoers.d/:755" "/var/:755" "/home/pax/:755:1000:1000" "/srv/lobo/:750:990:990" "/t/:777")
             [ "$s" != text ] || files+=("/bin/sh=$work/bin/pelt:755" "/bin/cat=$work/bin/cat:755" "/bin/su=$work/bin/su:4755"
                 "/bin/passwd=$work/bin/passwd:4755" "/etc/login.defs=$pw/login.defs.utf8:644")
+            # narrow rules, the typed sessions' accounts, and bob's password where only root reads it
+            [ "$s" != rule ] || files=("/bin/sid=$work/bin/sid:755" "/bin/other=$work/bin/sid:755" "/bin/sid2->/bin/sid" "/bin/sudo=$work/bin/sudo:4755"
+                "/etc/passwd=$pw/passwd:644" "/etc/group=$pw/group:644" "/etc/shadow=$pw/shadow.txt:600" "/etc/sudoers=$here/mpx5-sudo.d/sudoers.rule:440"
+                "/etc/sudoers.d/:755" "/var/:755" "/root/:700" "/root/passwords.txt=$pw/sudotty-pw.txt:600" "/home/:755" "/home/pax/:750:1000:1000"
+                "/home/bob/:750:1001:1001" "/t/:777" "/t/d/:755" "/t/d/prog=$work/bin/sid:755")
         fi
         if "$PAX_ROOT/tools/mkinitramfs" "$work/$s.cpio" "${files[@]}" "/etc/pax-run=$work/$s.run:644" > "$work/$s.initramfs.txt"; then
             say "  initramfs $s: $(tail -n 1 "$work/$s.initramfs.txt")"
