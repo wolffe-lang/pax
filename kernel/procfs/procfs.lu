@@ -207,9 +207,9 @@ var gen_failed: u64 = 0
 var text_refused: u64 = 0
 
 /// How many entries there are; also `NONE`'s value.
-pub const ENTRIES: u64 = 77
+pub const ENTRIES: u64 = 80
 /// No entry.
-pub const NONE: u64 = 77
+pub const NONE: u64 = 80
 /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
 /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
 const PROTECTED: u64 = 22
@@ -309,6 +309,14 @@ pub const HOSTNAME: u64 = 73
 const OSTYPE: u64 = 74
 const OSRELEASE: u64 = 75
 const OSVERSION: u64 = 76
+/// `/sys/class/tty/tty0/active`: the text terminal on the screen, `ttyN` and a newline (Linux's
+/// Documentation/ABI/testing/sysfs-tty; what it answers, tests/mpx3-switch.d/vtprobe.txt). Each read makes the text
+/// anew, and a poll tells of a change (kernel/files' `active_poll`).
+const SYSCLASSTTY: u64 = 77
+
+const SYSCLASSTTY0: u64 = 78
+
+pub const ACTIVE: u64 = 79
 /// px146: `/proc/pax-security` (`paxsec`: each protection between PAX and a
 /// security boundary, and its state now), in `/proc`, read-only.
 pub const PAXSEC: u64 = 63
@@ -416,6 +424,9 @@ const G_PAXCPUS: u64 = 34
 const G_PAXIO: u64 = 41 // px261
 const G_PAXREADY: u64 = 45 // pax#1092 (42 to 44 are test builds')
 const G_UTS: u64 = 46
+
+const G_ACTIVE: u64 = 47
+
 const G_PAXSEC: u64 = 35 // px146
 const G_JBD2INFO: u64 = 36 // px162
 const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
@@ -548,6 +559,7 @@ pub fn set(r: u64, v: u64) -> bool {
 /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
 /// and its `core_pattern`.
 pub fn fixed(e: u64) -> bool {
+    if e >= SYSCLASSTTY && e <= ACTIVE { return true }
     e < PIDDIR || uts_file(e) || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
 }
 
@@ -854,6 +866,9 @@ pub fn name(e: u64) -> str {
     if e == SMOUNTINFO || e == PMOUNTINFO { return "mountinfo" }
     if e == SYSBLOCK || e == SYSCLASSBLOCK { return "block" } // px79
     if e == SYSCLASS { return "class" }
+    if e == SYSCLASSTTY { return "tty" }
+    if e == SYSCLASSTTY0 { return "tty0" }
+    if e == ACTIVE { return "active" }
     if e == BATTR + A_DEV { return "dev" }
     if e == BATTR + A_SIZE { return "size" }
     if e == BATTR + A_RO { return "ro" }
@@ -991,7 +1006,9 @@ pub fn parent(r: u64) -> u64 {
     if e == JVOL { return JBD2 }
     if e == JINFO { return dev_ref(dev_of(r), JVOL) }
     if e == DEVLINK { return SYSDEVBLOCK }
-    if e == SYSCLASSBLOCK { return SYSCLASS }
+    if e == SYSCLASSBLOCK || e == SYSCLASSTTY { return SYSCLASS }
+    if e == SYSCLASSTTY0 { return SYSCLASSTTY }
+    if e == ACTIVE { return SYSCLASSTTY0 }
     if e == PMEM || e == PTASK { return pid_dir(pid_of(r)) }
     if e == PTID { return (pid_of(r) << 16) | PTASK }
     if e == TMEM || e == TSTATUS || e == TSTAT { return (r & !EMASK) | PTID }
@@ -1044,6 +1061,7 @@ fn gen(r: u64) -> u64 {
     if e == SENVIRON || e == PENVIRON { return G_ENVIRON }
     if e == SSTAT || e == PSTAT || e == TSTAT { return G_STAT }
     if uts_file(e) { return G_UTS }
+    if e == ACTIVE { return G_ACTIVE }
     if e == CORE_PATTERN { return G_CORE_PATTERN } // px55
     if e == PTYNR { return G_PTYNR } // px111
     if e == PTYMAX { return G_PTYMAX }
@@ -1174,7 +1192,7 @@ pub fn size(r: u64) -> u64 {
     if entry(r) == DEVLINK {
         return link_len(r) // px162
     }
-    if entry(r) == 15 || gen(r) == G_BATTR { 4096 } else { 0 } // px79: a block device's attribute too
+    if entry(r) == 15 || entry(r) == ACTIVE || gen(r) == G_BATTR { 4096 } else { 0 } // px79: a block device's attribute too
 }
 
 /// Which file system reference `r` is in: 0 `/proc`, 1 `/sys`.
@@ -1184,6 +1202,7 @@ pub fn fs(r: u64) -> u64 {
         return 1 // px79: /sys's
     }
     if e == SYSDEV || e == SYSDEVBLOCK || e == DEVLINK { return 1 } // px162
+    if e >= SYSCLASSTTY && e <= ACTIVE { return 1 }
     if e == PROCFSDIR || e == JBD2 || e == JVOL || e == JINFO { return 0 }
     if e <= 6 || e >= 16 { 0 } else { 1 } // px45's entries (26 and up) are /proc's
 }
@@ -1301,6 +1320,13 @@ pub fn child_at(d: u64, k: u64) -> u64 {
         p = sched.proc_after(p)
     }
     NONE
+}
+
+/// `/sys/class/tty/tty0/active`'s text at `base`: its length.
+pub fn active(base: u64) -> u64 {
+    var n = put_s(base, 0, "tty")
+    n = put_dec(base, n, vterm.shown())
+    put_b(base, n, 10)
 }
 
 /// px162: `/proc/fs/jbd2/<device>-<inode>/info`'s text at `base`: its
@@ -3616,6 +3642,8 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
         n = block.partitions_len()
     } else if g == G_BATTR {
         n = battr(base, r) // px79
+    } else if g == G_ACTIVE {
+        n = active(base)
     } else if g == G_JBD2INFO {
         n = jbd2info(base, r) // px162
     } else if g == G_PAXBOOT {
