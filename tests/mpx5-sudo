@@ -25,7 +25,8 @@
 #
 #   rule (sid.c's `sudorule` rows): narrow rules, with a password and
 #   without. The program the rule names runs, by the rule's own path,
-#   whatever name of it was given; it gets 0, 1 and 2 open and nothing
+#   when it is given by another path with the same last component; a second
+#   name of the file is not that program. It gets 0, 1 and 2 open and nothing
 #   above, the caller's umask with 022 added, and every signal's default
 #   but for HUP, INT and QUIT. Held to tests/mpx5-sudo.d/rule.pax (PAX's own).
 #
@@ -485,7 +486,7 @@ if [ -z "$images" ]; then
             [ "$s" != text ] || files+=("/bin/sh=$work/bin/pelt:755" "/bin/cat=$work/bin/cat:755" "/bin/su=$work/bin/su:4755"
                 "/bin/passwd=$work/bin/passwd:4755" "/etc/login.defs=$pw/login.defs.utf8:644")
             # narrow rules, the typed sessions' accounts, and bob's password where only root reads it
-            [ "$s" != rule ] || files=("/bin/sid=$work/bin/sid:755" "/bin/other=$work/bin/sid:755" "/bin/sid2->/bin/sid" "/bin/sudo=$work/bin/sudo:4755"
+            [ "$s" != rule ] || files=("/bin/sid=$work/bin/sid:755" "/bin/other=$work/bin/sid:755" "/bin/sid2->/bin/sid" "/bin/sid3->/bin/sid" "/bin/sudo=$work/bin/sudo:4755"
                 "/etc/passwd=$pw/passwd:644" "/etc/group=$pw/group:644" "/etc/shadow=$pw/shadow.txt:600" "/etc/sudoers=$here/mpx5-sudo.d/sudoers.rule:440"
                 "/etc/sudoers.d/:755" "/var/:755" "/root/:700" "/root/passwords.txt=$pw/sudotty-pw.txt:600" "/home/:755" "/home/pax/:750:1000:1000"
                 "/home/bob/:750:1001:1001" "/t/:777" "/t/d/:755" "/t/d/prog=$work/bin/sid:755")

@@ -5,8 +5,13 @@ ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /
 ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 open 2 open | above 2: none | umask 022 | ignored: none
 --- status 0
 === pax: a second name of the rule's program
-ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 open 2 open | above 2: none | umask 022 | ignored: none
---- status 0
+sudo: a password is required
+nothing ran
+--- status 1
+=== pax: a second name with its own rule, which asks a password
+sudo: a password is required
+nothing ran
+--- status 1
 === pax: -s, SHELL a link to the rule's program
 ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid -c probe | SHELL /bin/sid | 0 open 1 open 2 open | above 2: none | umask 022 | ignored: none
 --- status 0
@@ -74,7 +79,10 @@ ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /
 === log (root's, 0600): 600 0:0
 log: bob : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
 log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
-log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : command not allowed ; PWD=/ ; USER=root ;
+log:     COMMAND=/bin/sid2 probe
+log: pax : a password is required ; PWD=/ ; USER=root ;
+log:     COMMAND=/bin/sid3 probe
 log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid -c probe
 log: root : PWD=/ ; USER=root ; COMMAND=/home/pax/sid probe
 log: pax : command not allowed ; PWD=/ ; USER=root ;

@@ -91,7 +91,7 @@
 //! `#uid` and `%group` specs with the host `ALL`; `(users[:groups])`
 //! run-as lists of `ALL`, names and `#ids`; `NOPASSWD:`, `PASSWD:`,
 //! `SETENV:` and `NOSETENV:` tags; commands that are `ALL` or a plain absolute
-//! path (matched by the path, or by the real file it leads to); `#includedir`. **Anything else is a
+//! path (matched by the path, or by the real file it leads to and the same last component); `#includedir`. **Anything else is a
 //! parse error naming the file and line, and every command is denied**
 //! (Linux reports a syntax error with a caret and goes on). Options the
 //! subset has no use for (`-A -b -B -C -D -e -H -P -R -r -T -t`, long
@@ -1263,10 +1263,15 @@ fn runas_matches(e: Entry, target: users.User, tgid: int, gname: str, explicit_g
 }
 
 /// A rule's command names the file `path` is: the same path, or (as Linux
-/// compares them, by the file) the same real path.
+/// compares them, by the file) the same real path under the same last
+/// component. Another name of the file is another command: a program may
+/// act by the name it is called by, and that name may have its own rule.
 fn cmd_matches(cmd: str, path: str) -> bool {
     if cmd == "ALL" || cmd == path {
         return true
+    }
+    if base_name(cmd) != base_name(path) {
+        return false
     }
     let a = fs_realpath(cmd) else ""
     let b = fs_realpath(path) else ""
