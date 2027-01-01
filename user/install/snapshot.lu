@@ -66,9 +66,23 @@ fn logs_state(path: str) -> bool {
         path == "/var/log/pax-upgrade.log.1"
 }
 
-fn metadata_equal(a: List[int], b: List[int]) -> bool {
+// The directories in which something that is left out may appear or go while
+// the source is copied: those above every path of excluded, runtime_state and
+// stick_only. Such a directory has another size, count and times then. They
+// say nothing more here: each path that is carried is compared by itself, and
+// one that came or went changes the list.
+fn holds_left_out(path: str) -> bool {
+    for dir in ["/", "/etc", "/etc/burrowd", "/etc/sudoers.d", "/run", "/tmp", "/var", "/var/lib", "/var/log", "/var/run"] {
+        if path == dir { return true }
+    }
+    false
+}
+
+fn metadata_equal(path: str, a: List[int], b: List[int]) -> bool {
+    let changes = a[0] == 1 && holds_left_out(path)
     // Reads can advance atime; all other identity/change fields must agree.
     for i in [0, 1, 4, 5, 6, 7, 9, 10, 14, 15, 16, 17] {
+        if changes && (i == 1 || i == 5 || i >= 14) { continue }
         if a[i] != b[i] { return false }
     }
     true
@@ -105,10 +119,6 @@ fn hash_file(path: str) -> str ! {io} {
     sha2.to_hex(sha2.final256(take hash))
 }
 
-/// What a path's row says, where that is not simply what the source has.
-/// /run's directory: no times, size or count of its own. Whatever runs on the
-/// stick makes and removes directories in it, and that is no change of the source.
-///
 /// The package client's two copies and the recovery copy's directory are root's and 0755 on every root, whatever the
 /// source has: PID 1 and the client refuse one that another account may write. What stages the source, what records it in
 /// the manifest and what plans an upgrade all read these rows, so all agree.
@@ -119,10 +129,6 @@ fn installed_meta(path: str, st: List[int]) -> List[int] {
         m[4] = (st[4] >> 12 << 12) | 0o755
         m[6] = 0
         m[7] = 0
-    }
-    if path == "/run" && st[0] == 1 {
-        for i in [1, 5, 13, 15, 17] { m[i] = 0 }
-        for i in [12, 14, 16] { m[i] = INSTALL_EPOCH }
     }
     m
 }
@@ -164,7 +170,7 @@ fn source_walk(
         link = str_from_utf8(bytes) else |_| { return invalid }
     }
     let again = fs_lstat(host) else |_| { return source_changed }
-    if !metadata_equal(installed_meta(path, st), installed_meta(path, again)) { return source_changed }
+    if !metadata_equal(path, st, again) { return source_changed }
     (mut rows).push(Entry {
         path: path,
         meta: installed_meta(path, st),
@@ -206,7 +212,7 @@ fn same_snapshot(a: List[Entry], b: List[Entry]) -> bool {
             a[i].digest != b[i].digest ||
             a[i].link != b[i].link ||
             a[i].primary != b[i].primary ||
-            !metadata_equal(a[i].meta, b[i].meta) {
+            !metadata_equal(a[i].path, a[i].meta, b[i].meta) {
             eprint("pax-install: source changed at {a[i].path} (next walk: {b[i].path})")
             return false
         }
