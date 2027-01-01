@@ -53,8 +53,11 @@ The KVM figures are the CPU's alone (QEMU's framebuffer is host memory); a slowe
 adds to what each cell drawn costs, which is what the rows hold down. Under TCG the CPU's unit is
 the host's own speed (a chain of multiplies translates to one) while the kernel's memory accesses go
 through QEMU's software TLB, so the rows against the unit (C2, C3, C4's first, C7) are SKIPPED by
-name, and so is `same` (the parse of its 29 KB is most of both figures there); the rest hold with
-TCG's own bounds: scroll10 <= 4 x scroll1, clear and cursor <= 1.4 x plain.
+name, and so is `same` (the parse of its 29 KB is most of both figures there). So are C5 and C6's
+cursor: `clear`, `cursor` and `plain` run at different moments, and another program on the host
+during one of them moved the quotient from 1.28 to 1.52 in two boots whose instruction counts
+differ by less than two percent; counts.py (C13) holds the three to a count there. C4's second row
+holds with TCG's own bound: scroll10 <= 4 x scroll1.
 
 Prints `PASS Cn …`, `FAIL Cn …` or `SKIP Cn reason=…` a row; exit 0 when no row fails, 1
 otherwise, 2 on a usage error.
@@ -103,8 +106,8 @@ def check(text, grid, accel, out, uart=False, line=""):
 
     kvm = accel == "kvm"
 
-    def skip(row_name, what):
-        out.append(f"SKIP {row_name} reason=tcg: {what}: its bound is stated under KVM")
+    def skip(row_name, what, held=""):
+        out.append(f"SKIP {row_name} reason=tcg: {what}: its bound is stated under KVM{held}")
 
     nb = rows["bytes"]["bytes"]
     rate = least["bytes"] / nb if nb > 0 else None  # ms a byte, at the bytes test's
@@ -125,7 +128,7 @@ def check(text, grid, accel, out, uart=False, line=""):
 
     def times(t, base, bound, row_name, what):
         if bound is None:
-            skip(row_name, what)
+            skip(row_name, what, "" if t == "same" else "; C13 counts its instructions")
             return
         v = least[t] / least[base] if least[base] > 0 else float("inf")
         row(row_name, v <= bound, f"{what}: {t} {least[t]:.3f} ms least, {v:.2f} x {base} {least[base]:.3f} ms (bound {bound})")
@@ -134,8 +137,8 @@ def check(text, grid, accel, out, uart=False, line=""):
     units("sgr", 5, "C3", "(b) an SGR before every cell")
     units("scroll1", 2.8, "C4", "(c) one line scrolled from a full screen")
     times("scroll10", "scroll1", 3 if kvm else 4, "C4", "(c) ten lines in one write")
-    times("clear", "plain", 1.3 if kvm else 1.4, "C5", "(d) a clear and a repaint in one write")
-    times("cursor", "plain", 1.3 if kvm else 1.4, "C6", "the cursor shown through a repaint")
+    times("clear", "plain", 1.3 if kvm else None, "C5", "(d) a clear and a repaint in one write")
+    times("cursor", "plain", 1.3 if kvm else None, "C6", "the cursor shown through a repaint")
     times("same", "plain", 0.7 if kvm else None, "C6", "the same screen written again")
     units("fussopen", 2.3, "C7", "(e) yew's F mode opening")
     units("cub", 2.3, "C7", "(e) cub's step")

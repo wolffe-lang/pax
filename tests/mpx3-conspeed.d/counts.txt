@@ -1,7 +1,9 @@
 # Millions of guest instructions a frame, the least of a test's frames, as conspeed prints them on one processor whose
-# clock counts instructions (screen-run.py --count; QEMU 8.2.2, release kernel, 2560 x 1440). Measured at kernel 7d815ea,
-# before there were numbered terminals. counts.py holds the tests below to these.
-bytes 6.330
-same 11.827
-clear 39.979
-cub 31.373
+# clock counts instructions (screen-run.py --count; QEMU 8.2.2, 2560 x 1440), for a native and for a release kernel.
+# Measured at kernel 7d815ea, before there were numbered terminals. counts.py holds the tests below to these.
+release bytes 6.330
+release same 11.827
+release plain 38.191
+release clear 39.979
+release cursor 39.866
+release cub 31.373
