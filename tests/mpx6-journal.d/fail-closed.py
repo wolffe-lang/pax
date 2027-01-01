@@ -197,6 +197,12 @@ def covers(event, sector):
     return event[1] <= sector < event[1] + max(event[2], 1)
 
 
+def wrote(event, *sectors):
+    """Whether the device took a write of any of `sectors`: a request may hold many blocks that lie in a row (the journal's
+    superblock and its log), so where it begins says nothing."""
+    return event[0] == "write" and event[3] == 0 and any(covers(event, s) for s in sectors)
+
+
 def value(text, name):
     m = re.search(r"^JF " + re.escape(name) + r" rc=(-?\d+) errno=(\d+)$", text, re.M)
     return tuple(map(int, m.groups())) if m else None
@@ -286,36 +292,37 @@ class Rows:
         if valid:
             index, event = errors[0]
             detail += f" request={event[0]} sector={event[1]} status={event[3]}"
-            valid = event[0] == kind and event[3] == 1 and (sector is None or event[1] == sector)
+            valid = event[0] == kind and event[3] == 1 and (sector is None or covers(event, sector))
+            hit = event[1] if sector is None else sector
             _, journal = geometry(disk)
             commit_sectors = {(journal + j) * 8 for j in range(1, 64)
                               if at(disk, (journal + j) * 4096, 12) == struct.pack(">III", 0xC03B3998, 2, sequence)}
             before = events[:index]
-            commits = [i for i, e in enumerate(before) if e[0] == "write" and e[1] in commit_sectors and e[3] == 0]
+            commits = [i for i, e in enumerate(before) if wrote(e, *commit_sectors)]
             descriptor_sector = (journal + (1 if descriptor is None else descriptor)) * 8
-            descriptors = [i for i, e in enumerate(before) if e[0] == "write" and e[1] == descriptor_sector and e[3] == 0]
+            descriptors = [i for i, e in enumerate(before) if wrote(e, descriptor_sector)]
             if prior_sequence is not None:
                 prior = {(journal + j) * 8 for j in range(1, 64)
                          if at(disk, (journal + j) * 4096, 12) == struct.pack(">III", 0xC03B3998, 2, prior_sequence)}
-                preceding = [i for i, e in enumerate(before) if e[0] == "write" and e[1] in prior and e[3] == 0]
+                preceding = [i for i, e in enumerate(before) if wrote(e, *prior)]
                 durable = bool(preceding) and any(e[0] == "flush" and e[3] == 0 for e in before[preceding[-1] + 1:])
                 detail += f" earlier-commit-durable={durable}"
                 valid = valid and durable
             if stage in ("pre-mount", "remount-barrier"):
-                valid = valid and any(e[0] == "write" and e[1] == 64 * 1024 * 1024 // 512 and e[3] == 0 for e in before)
+                valid = valid and any(wrote(e, 64 * 1024 * 1024 // 512) for e in before)
                 valid = valid and not any(e[0] == "write" and e[1] < 64 * 1024 * 1024 // 512 for e in before)
             elif stage in ("mount-state", "mount-write"):
                 valid = valid and not descriptors and not commits
                 if stage == "mount-state":
-                    valid = valid and any(e[0] == "write" and e[1] == 0 and e[3] == 0 for e in before)
+                    valid = valid and any(wrote(e, 0) for e in before)
             elif stage in ("late-superblock", "late-final-barrier"):
-                clears = [i for i, e in enumerate(before) if e[0] == "write" and e[1] == journal * 8 and e[3] == 0]
-                superblocks = [i for i, e in enumerate(before) if e[0] == "write" and e[1] == 0 and e[3] == 0]
+                clears = [i for i, e in enumerate(before) if wrote(e, journal * 8)]
+                superblocks = [i for i, e in enumerate(before) if wrote(e, 0)]
                 closed = bool(clears) and any(e[0] == "flush" and e[3] == 0 for e in before[clears[-1] + 1:])
                 valid = valid and closed and not descriptors and bool(superblocks)
                 if stage == "late-final-barrier":
                     valid = valid and len(superblocks) >= 2 and clears[-1] < superblocks[-1]
-                    valid = valid and bool(before) and before[-1][0:2] == ("write", 0)
+                    valid = valid and bool(before) and wrote(before[-1], 0)
                 detail += f" journal-close-barrier={closed}"
             elif stage == "remount-rw-state":
                 valid = valid and not any(e[0] == "write" for e in before)
@@ -326,8 +333,8 @@ class Rows:
                 # The mount finished (its mounted-state write), and this is the
                 # bitmap's first read since: the truncate's (boot and mount read it earlier).
                 valid = valid and not descriptors and not commits
-                mounted = [i for i, e in enumerate(before) if e[0] == "write" and e[1] == 0 and e[3] == 0]
-                valid = valid and bool(mounted) and not any(e[0] == "read" and e[1] == event[1]
+                mounted = [i for i, e in enumerate(before) if wrote(e, 0)]
+                valid = valid and bool(mounted) and not any(e[0] == "read" and covers(e, hit)
                                                             for e in before[mounted[0] + 1:])
             elif stage == "precommit":
                 valid = valid and bool(descriptors) and not commits
@@ -335,19 +342,19 @@ class Rows:
                 valid = valid and bool(commits)
                 if commits:
                     last = commits[-1]
-                    valid = valid and not any(e[0] == "write" and e[1] == journal * 8 for e in before[last + 1:])
+                    valid = valid and not any(e[0] == "write" and covers(e, journal * 8) for e in before[last + 1:])
                     if kind == "flush":
                         valid = valid and any(e[0] == "write" and not journal * 8 <= e[1] < (journal + 64) * 8
                                               and e[3] == 0 for e in before[last + 1:])
                 if stage == "cache-home":
-                    retries = sum(e[0] == "write" and e[1] == event[1] and e[3] == 0 for e in events[index + 1:])
+                    retries = sum(wrote(e, hit) for e in events[index + 1:])
                     detail += f" successful-retries={retries}"
                     valid = valid and retries > 0
             elif stage != "descriptor":
                 raise RuntimeError("unknown fault stage")
             if stage in ("late-superblock", "remount-rw-state") and kind == "write":
                 # The call's own sync retried the failed superblock write successfully.
-                retries = sum(e[0] == "write" and e[1] == event[1] and e[3] == 0 for e in events[index + 1:])
+                retries = sum(wrote(e, hit) for e in events[index + 1:])
                 detail += f" successful-retries={retries}"
                 valid = valid and retries > 0
         detail += " stage=" + stage + " verified=" + str(bool(valid))
@@ -541,8 +548,8 @@ class Rows:
         if not layout:
             raise RuntimeError("no measured two-transaction layout for incomplete-log rows")
         descriptor, commit = descriptors[0], commits[0]
-        dindex = next(i for i, e in enumerate(events) if e[0] == "write" and e[1] == (journal + descriptor) * 8)
-        cindex = next(i for i, e in enumerate(events) if e[0] == "write" and e[1] == (journal + commit) * 8)
+        dindex = next(i for i, e in enumerate(events) if e[0] == "write" and covers(e, (journal + descriptor) * 8))
+        cindex = next(i for i, e in enumerate(events) if e[0] == "write" and covers(e, (journal + commit) * 8))
         barriers = [i for i in range(dindex + 1, cindex) if events[i][0] == "flush"]
         if len(barriers) != 1:
             raise RuntimeError("the measured second transaction has no unique precommit barrier")
@@ -1029,7 +1036,7 @@ class Rows:
         events = self.requests("overwrite-control")
         check = process(["e2fsck", "-fn", str(control)], capture_output=True, text=True)
         (self.out / "overwrite-control.fsck.txt").write_text(check.stdout + check.stderr)
-        data = [e[1] for e in events if e[0] == "write" and e[1] in sectors]
+        data = [x for e in events for x in sectors if e[0] == "write" and covers(e, x)]
         self.row("JF-overwrite-control", value(text, "overwrite-write") == (8192, 0)
                  and value(text, "overwrite-sync") == (0, 0) and value(text, "unmount") == (0, 0)
                  and data[:2] == sectors and all(at(control, b * 4096, 4096) == b"N" * 4096 for b in blocks)
@@ -1061,7 +1068,7 @@ class Rows:
         events = self.requests("punch-control")
         check = process(["e2fsck", "-fn", str(control)], capture_output=True, text=True)
         (self.out / "punch-control.fsck.txt").write_text(check.stdout + check.stderr)
-        data = [e[1] for e in events if e[0] == "write" and e[1] in sectors]
+        data = [x for e in events for x in sectors if e[0] == "write" and covers(e, x)]
         self.row("JF-punch-control", value(text, "punch") == (0, 0)
                  and value(text, "punch-sync") == (0, 0) and value(text, "unmount") == (0, 0)
                  and data[:2] == sectors and all(at(control, b * 4096, 4096) == bytes(4096) for b in blocks)
@@ -1120,7 +1127,7 @@ class Rows:
         fault_ok = self.fault(name, disk, "write", sectors[1], "data-overwrite")
         events = self.requests(name)
         failed = [i for i, e in enumerate(events) if e[3] != 0]
-        first = bool(failed) and any(e[0] == "write" and e[1] == sectors[0] and e[3] == 0 for e in events[:failed[0]])
+        first = bool(failed) and any(wrote(e, sectors[0]) for e in events[:failed[0]])
         self.row(name, fault_ok and first and flag(text, "punchmap-cached")
                  and value(text, "punchmap-punch") == (-1, 5) and value(text, "punchmap-read") == (8192, 0)
                  and all(flag(text, "punchmap-" + k) for k in ("read-first-zero", "map-first-zero",
@@ -1138,7 +1145,7 @@ class Rows:
         (self.out / "otrunc-control.fsck.txt").write_text(check.stdout + check.stderr)
         # Boot and mount read the bitmap's block too; the truncate's read is the
         # first after the mount's mounted-state write. Measure its read ordinal.
-        mounted = [i for i, e in enumerate(events) if e[0] == "write" and e[1] == 0]
+        mounted = [i for i, e in enumerate(events) if e[0] == "write" and covers(e, 0)]
         bitmap = [i for i, e in enumerate(events) if e[0] == "read" and e[1] == bb * 8
                   and mounted and i > mounted[0]]
         opened = value(text, "otrunc-open")
