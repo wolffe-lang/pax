@@ -104,6 +104,7 @@ static void obey(int in, int out) {
         if (c == 'b') r = chdir(TOP "/b");
         if (c == 'c') r = chdir(TOP "/c");
         if (c == '/') r = chdir("/");
+        if (c == 'p') r = chdir("/proc/self");
         if (c == 'u') r = setgid(USER) || setuid(USER);
         if (c == 'd') r = prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
         if (c == 'q') _exit(0);
@@ -236,6 +237,9 @@ static void facts(const char *me) {
     runs("run-removed-exe", at(k.p, "exe"));
     tell(k, '/');
     text("root-cwd", at(k.p, "cwd"));
+    tell(k, 'p');
+    same("self-seen-from-outside", at(k.p, "cwd"), at(k.p, ""));
+    tell(k, '/');
 
     /* who may look: ptrace(2)'s read access, by the file-system ids */
     struct child u = start(0), v = start(0);

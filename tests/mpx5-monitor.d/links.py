@@ -25,6 +25,7 @@ ROWS = {
     'LINK-LISTED': {'listed': 'cwd 1 exe 1 root 1'},
     'LINK-FOLLOW': {'follow-cwd': 'same', 'follow-exe': 'same', 'follow-root': 'same', 'nofollow': 'errno 40',
                     'under-exe': 'errno 20'},
+    'LINK-SELF-DIR': {'self-seen-from-outside': 'same'},
     'LINK-THROUGH': {'through-cwd': NOTE, 'through-root': NOTE, 'open-exe': ELF, 'opened-exe': T + '/prog', 'opened-cwd': T + '/b', 'run-exe': 'exit 7', 'make-through': 'ok', 'made': 'ok',
                      'enter': 'ok', 'entered': T + '/b'},
     'LINK-MOVES': {'moved-cwd': T + '/c', 'renamed-cwd': T + '/d', 'removed-cwd': T + '/d (deleted)',
