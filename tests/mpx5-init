@@ -8,7 +8,7 @@
 #
 #   tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both]
 #                   [--tier native|release|both] [--accel auto|kvm|tcg]
-#                   [--rows all|lifecycle|hook|services|seat]
+#                   [--rows all|lifecycle|hook|services|seat|second]
 #
 # I14, I15 and I16 use a boot each: an observed adopted child must be reaped
 # within 5000 guest milliseconds, before any logout; a literal exec /bin/login
@@ -27,7 +27,7 @@
 # installer's text), with /bin/init beside it (tools/mkinit), so login as pid 1
 # execs init as on an installed system; login and sudo (tools/mkauth; sudo
 # set-user-ID root, its shipped policy), su (root drops to pax for I17), pelt as /bin/sh,
-# boreutils' cat chmod cut id kill ls mkdir rm sleep stat stty touch tr (chmod, mkdir and rm set up
+# boreutils' cat chmod cut id kill ls mkdir rm sleep stat stty touch tr tty (chmod, mkdir and rm set up
 # I18-I21's files at root's prompt), reboot and poweroff (tools/mkdiskprobe),
 # last (tools/mklogd: I16 reads the login records with it), /bin/alpha (tools/mkalpha),
 # user/elf/detach.c (a process that calls setsid and lives on) and
@@ -40,6 +40,7 @@
 # piece the tree cannot build is named at P0 and left out, so the rows that
 # need it fail by name.
 #
+# --rows second runs the second login alone: a login at a text terminal's key (tests/mpx5-init.d/second.py).
 # --rows seat runs the login display rows alone (tests/mpx5-init.d/seat.py).
 # The rows (tests/mpx5-init.d/rows.py's header has each), on every tier and
 # firmware asked: I1-I12 and I22 (COLORTERM through the login) on the image booted from an ISO (the tree in memory),
@@ -64,14 +65,14 @@ while [ $# -gt 0 ]; do
         --tier)     tiers=$2; shift 2 ;;
         --accel)    accel=$2; shift 2 ;;
         --rows)     rows=$2; shift 2 ;;
-        *)          die "usage: tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg] [--rows all|lifecycle|hook|services|seat]" ;;
+        *)          die "usage: tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg] [--rows all|lifecycle|hook|services|seat|second]" ;;
     esac
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $rows in all|lifecycle|hook|services|seat) ;; *) die "--rows takes all, lifecycle, hook or services" ;; esac
+case $rows in all|lifecycle|hook|services|seat|second) ;; *) die "--rows takes all, lifecycle, hook, services, seat or second" ;; esac
 
-BORE="cat chmod cut id kill ls mkdir rm sleep stat stty touch tr"
+BORE="cat chmod cut id kill ls mkdir rm sleep stat stty touch tr tty"
 work=$PAX_BUILD/mpx5-init
 fail=0
 need python3 readelf strip
@@ -189,6 +190,7 @@ fi
 python3 -I -B "$here/mpx5-init.d/gate-term.py" || { say "FAIL gate-term: password terminal binding"; fail=1; }
 python3 -I -B "$here/mpx5-init.d/gate-unit.py" || { say "FAIL gate-unit: invalid boot receipt accepted"; fail=1; }
 python3 -I -B "$here/mpx5-init.d/hook-selftest.py" || { say "FAIL hook-selftest: the hook rows do not read as written"; fail=1; }
+python3 -I -B "$here/mpx5-init.d/second.py" --selftest || { say "FAIL second-selftest: the second login's rows do not read as written"; fail=1; }
 python3 -I -B "$here/mpx5-init.d/services-selftest.py" || { say "FAIL services-selftest: the service rows do not read as written"; fail=1; }
 
 out=$PAX_BUILD/mpx5-init-runs

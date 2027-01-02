@@ -87,6 +87,9 @@ the boot.
       or `login:` within 20 s. Never a kill or a trap: if the console does not
       give way, the row is red and says what the console showed.
 
+The second login, two boots (--rows second runs them alone): a login at a text terminal's key, typed at the keyboard and
+read off the screen. tests/mpx5-init.d/second.py has the rows and their header.
+
 The service boots, a boot a case (--rows services runs them alone): which boots start alpha, how init keeps it and
 what init still does while it waits, I30-I44. tests/mpx5-init.d/services.py has the rows and their header.
 
@@ -948,7 +951,7 @@ def main():
     a = argparse.ArgumentParser()
     for k in ('images', 'elf', 'tier', 'leg', 'accel', 'out'):
         a.add_argument('--' + k, required=True)
-    a.add_argument('--rows', choices=('all', 'most', 'lifecycle', 'hook', 'services', 'seat'), default='all')
+    a.add_argument('--rows', choices=('all', 'most', 'lifecycle', 'hook', 'services', 'seat', 'second'), default='all')
     ARGS = a.parse_args()
     ARGS.images = pathlib.Path(ARGS.images)
     ARGS.out = pathlib.Path(ARGS.out)
@@ -967,6 +970,11 @@ def main():
         seat = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(seat)
         seat.boots(sys.modules[__name__], work)
+    if ARGS.rows in ('all', 'most', 'second'):
+        spec = importlib.util.spec_from_file_location('second', HERE / 'second.py')
+        second = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(second)
+        second.boots(sys.modules[__name__], work)
     if ARGS.rows in ('all', 'most', 'lifecycle'):
         lifecycle_boots(the_iso)
     if ARGS.rows in ('all', 'most', 'hook'):

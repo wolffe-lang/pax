@@ -1,0 +1,374 @@
+"""tests/mpx5-init.d/second.py: a login on a text terminal's first use, keys pressed and text read off the screen.
+
+rows.py runs these (`--rows second`, or with every other row). Root stays logged in on terminal 1 and is spoken to
+through COM1, which is terminal 1's alone; everything on another terminal is typed at the keyboard and read from a
+picture of the screen.
+
+  login-second  Ctrl+Alt+F2, a name and a password give a shell on /dev/tty2: a session of its own, pid 1 its parent, the
+                terminal its account's, 0600; terminal 1's shell is the same one.
+  login-two     another account on terminal 3 can neither read nor write the first one's terminal, nor signal its shell.
+  login-secret  half a password on terminal 4, away and back, the other half: it logs in, and no picture shows either.
+  login-out     a logout on the terminal shown gives a new prompt there; on a hidden one nothing is started, and the key
+                brings a prompt again. Terminal 1's shell is the same one throughout.
+  login-off     `pax.vts=1`: the key does nothing, and there is one login.
+
+`second.py --selftest` plays the rows against a model of a machine that serves the terminals and one that does not.
+"""
+import re
+import runpy
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+R = None  # rows.py's own module
+SEAT = runpy.run_path(str(Path(__file__).with_name('seat.py')))
+SCREEN = runpy.run_path(str(ROOT / 'tests/mpx3-conspeed.d/screen-run.py'))
+ROWS = ('login-second', 'login-two', 'login-secret', 'login-out', 'login-off')
+SHIFTED = dict(zip('>&$"|:_(){}?*~!', ('dot', '7', '4', 'apostrophe', 'backslash', 'semicolon', 'minus', '9', '0',
+                                     'bracket_left', 'bracket_right', 'slash', '8', 'grave_accent', '1')))
+PLAIN = {' ': 'spc', '/': 'slash', '-': 'minus', '.': 'dot', ';': 'semicolon', '=': 'equal', ',': 'comma'}
+TTY = 4 << 8  # /proc/PID/stat's terminal number: major 4, the minor the terminal's
+WAIT = 30
+
+
+def codes(text):
+    out = []
+    for ch in text:
+        if ch in SHIFTED:
+            out.append(['shift', SHIFTED[ch]])
+        elif ch.isupper():
+            out.append(['shift', ch.lower()])
+        else:
+            out.append([PLAIN.get(ch, ch)])
+    return out
+
+
+class Guest:
+    """One boot: COM1, the keyboard and the screen."""
+
+    def __init__(self, con):
+        self.con, self.mon, self.n, self.shots = con, SEAT['Monitor'](con), 500, 0
+        self.glyphs = SCREEN['load_font'](ROOT / 'font/spleen-8x16.bdf')
+        self.seen = ''
+
+    def key(self, n):
+        self.mon.keys([['ctrl', 'alt', 'f%d' % n]])
+
+    def type(self, text, enter=True):
+        self.mon.keys(codes(text) + ([['ret']] if enter else []))
+
+    def text(self):
+        path = (self.con.out / 'second.ppm').resolve()
+        self.mon.call('screendump', filename=str(path))
+        self.shots += 1
+        text = SCREEN['screen_text'](path, self.glyphs)
+        self.seen += text
+        return text
+
+    def see(self, pattern, seconds=WAIT):
+        """The screen's text once `pattern` is in it, or None."""
+        end = time.monotonic() + seconds
+        while True:
+            self.con.pump(0)
+            text = self.text()
+            if re.search(pattern, text, re.M):
+                return text
+            if time.monotonic() >= end or not self.con.running():
+                return None
+            time.sleep(.2)
+
+    def root(self, line):
+        self.n += 1
+        got = self.con.command(line, self.n)
+        if got is None:
+            raise ValueError('root\'s shell on terminal 1 did not answer %r: %r' % (line, self.con.text(300)))
+        return got
+
+    def sleep(self, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.con.pump(.1)
+
+
+def processes(g):
+    """{pid: (name, state, parent, session, terminal)}, as root reads them."""
+    text = g.root('for d in /proc/[0-9]*; do if read l < "$d/stat"; then echo "$l"; fi; done 2> /dev/null; echo LISTED')
+    lines = text.splitlines()
+    if not lines or lines[-1] != 'LISTED':
+        raise ValueError('no whole listing of /proc: %r' % text[-200:])
+    out = {}
+    for line in lines[:-1]:
+        m = re.match(r'(\d+) \((.*)\) (\S) (\d+) \d+ (\d+) (-?\d+) ', line)
+        if not m:
+            raise ValueError('not a process: %r' % line)
+        out[int(m[1])] = (m[2], m[3], int(m[4]), int(m[5]), int(m[6]))
+    if out.get(1, ('',))[0] != 'init':
+        raise ValueError('the listing has no init: %r' % text[:200])
+    return out
+
+
+def on(g, n):
+    """The processes whose terminal is n."""
+    return {p: v for p, v in processes(g).items() if v[4] == TTY + n and v[1] != 'Z'}
+
+
+def leader(g, n):
+    found = [p for p, v in on(g, n).items() if v[3] == p]
+    return found[0] if len(found) == 1 else None
+
+
+def prompt(g, n):
+    g.key(n)
+    if not g.see(r'login:$'):
+        raise ValueError('terminal %d shows no login prompt: %r' % (n, g.text()[-200:]))
+
+
+def login(g, who, halves=None):
+    """A name and a password at the prompt on the screen; `halves` is played between the password's two halves."""
+    word = R.PASSWORDS[who]
+    g.type(who)
+    if not g.see(r'login: %s\nPassword:$' % who):
+        raise ValueError('no password prompt: %r' % g.text()[-200:])
+    half = len(word) // 2
+    g.type(word[:half], enter=False)
+    if halves:
+        halves()
+    g.type(word[half:])
+    if not g.see(r'\$$', 60):
+        raise ValueError('%s did not log in: %r' % (who, g.text()[-200:]))
+
+
+def first(g, state):
+    prompt(g, 2)
+    login(g, 'pax')
+    g.type('tty')
+    why = []
+    if not g.see(r'^/dev/tty2$'):
+        why.append('`tty` did not say /dev/tty2: %r' % g.text()[-200:])
+    pid = leader(g, 2)
+    if pid is None:
+        raise ValueError('terminal 2 has no one session: %r' % on(g, 2))
+    name, _, parent, session, _ = processes(g)[pid]
+    if parent != 1 or name == 'login':
+        why.append('its leader is %s, parent %d' % (name, parent))
+    at = g.root('stat -c "%u %a" /dev/tty2')
+    if at != '1000 600\n':
+        why.append('/dev/tty2 is %r, not 1000 600' % at)
+    if g.root('echo $$') != state['shell']:
+        why.append('terminal 1 has another shell')
+    state['pax'] = pid
+    return why, 'a shell on /dev/tty2, pid %d, its own session, the terminal the account\'s' % pid
+
+
+def two(g, state):
+    prompt(g, 3)
+    login(g, 'bob')
+    why = []
+    for what, line in (('read', 'cat /dev/tty2'), ('write', 'echo no > /dev/tty2'), ('signal', 'kill -9 %d' % state['pax'])):
+        g.type('%s; echo %s=$?' % (line, what))
+        text = g.see(r'^%s=\d+$' % what)
+        if not text or re.search(r'^%s=0$' % what, text, re.M):
+            why.append('%s: %r' % (what, (text or g.text())[-160:]))
+    if leader(g, 2) != state['pax']:
+        why.append('terminal 2\'s shell is gone')
+    return why, 'bob on terminal 3 was refused to read, write and signal'
+
+
+def secret(g, state):
+    prompt(g, 4)
+
+    def away():
+        g.key(1)
+        g.sleep(1)
+        g.key(4)
+        if not g.see(r'Password:$'):
+            raise ValueError('the password prompt was not there after coming back')
+    login(g, 'pax', away)
+    word = R.PASSWORDS['pax']
+    why = ['a picture shows half the password'] if word[:len(word) // 2] in g.seen or word[len(word) // 2:] in g.seen else []
+    return why, 'half typed, away and back, the other half: logged in; %d pictures show neither' % g.shots
+
+
+def out(g, state):
+    prompt(g, 5)
+    login(g, 'pax')
+    was = leader(g, 5)
+    g.type('exit')
+    why = []
+    if not g.see(r'^\S+ login:$') or leader(g, 5) in (None, was):
+        why.append('no new prompt on the terminal shown')
+    login(g, 'pax')
+    g.type('sleep 3; exit')
+    g.key(1)
+    g.sleep(8)
+    left = on(g, 5)
+    if left:
+        why.append('a hidden terminal whose session ended has %r' % left)
+    prompt(g, 5)
+    if g.root('echo $$') != state['shell']:
+        why.append('terminal 1 has another shell')
+    return why, 'a prompt at once where shown, no process where hidden, and a prompt again at the key'
+
+
+def play(g, rows):
+    state = {}
+    for row, check in rows:
+        try:
+            if 'shell' not in state:
+                state['shell'] = g.root('echo $$')
+            why, said = check(g, state)
+        except Exception as e:
+            why, said = ['%s: %s' % (type(e).__name__, e)], ''
+        if why:
+            R.bad(row, '; '.join(why))
+        else:
+            R.ok(row, said)
+
+
+def off(g, state):
+    before = g.text()
+    g.key(2)
+    g.sleep(3)
+    why = [] if g.text() == before else ['the key changed the screen']
+    logins = [p for p, v in processes(g).items() if v[0] == 'login' or v[3] == p and v[2] == 1 and v[4] > 0]
+    if len(logins) != 1:
+        why.append('%d sessions on terminals, not 1' % len(logins))
+    return why, 'one session, and the key does nothing'
+
+
+BOOTS = (('second', 'quiet', (('login-second', first), ('login-two', two), ('login-secret', secret), ('login-out', out))),
+         ('second-off', 'quiet pax.vts=1', (('login-off', off),)))
+
+
+def boots(module, work):
+    global R
+    R = module
+    for name, cmdline, rows in BOOTS:
+        con = g = None
+        try:
+            con = R.Console(R.ARGS.out / ('boot-' + name), R.iso(work, name, cmdline), seat=True)
+            before = len(R.FAILS)
+            if not R.login(con, 'root', rows[0][0]):
+                del R.FAILS[before:]
+                raise ValueError('root did not log in on terminal 1')
+            g = Guest(con)
+            play(g, rows)
+        except Exception as e:
+            for row, _ in rows:
+                R.bad(row, '%s: %s' % (type(e).__name__, e))
+        finally:
+            if g:
+                g.mon.close()
+            if con:
+                con.quit()
+
+
+class Model:
+    """A machine with pid 1 as it should be (`head`), as it is with nobody serving the terminals (`today`), or with one
+    fault: `open` leaves a terminal open to all, `started` starts a login where nobody looks, `loud` echoes a password."""
+
+    def __init__(self, shape, vts=6):
+        self.shape, self.vts, self.now, self.shown, self.pid, self.shots, self.seen = shape, vts, 0, 1, 20, 0, ''
+        self.t = {1: {'text': ['pax login: root', 'Password:', '$'], 'who': 'root', 'pid': 7, 'at': 'shell', 'line': ''}}
+        self.last = []
+
+    def fresh(self, n):
+        self.pid += 1
+        self.t[n] = {'text': ['pax login:'], 'who': None, 'pid': self.pid, 'at': 'name', 'line': ''}
+
+    def key(self, n):
+        if n == 1:
+            self.shown = 1
+        elif self.shape != 'today' and n <= self.vts:
+            if n not in self.t:
+                self.fresh(n)
+            self.shown = n
+
+    def end(self, n):
+        if n == self.shown or self.shape == 'started':
+            self.fresh(n)
+        else:
+            del self.t[n]
+
+    def type(self, text, enter=True):
+        t = self.t[self.shown]
+        t['line'] += text
+        if t['at'] != 'password' or self.shape == 'loud':
+            t['text'][-1] += (' ' if t['at'] != 'password' and not t['text'][-1].count(' root') else '') + text
+        if not enter:
+            return
+        line, t['line'] = t['line'], ''
+        if t['at'] == 'name':
+            t.update(at='password', name=line)
+            t['text'].append('Password:')
+        elif t['at'] == 'password':
+            good = line == R.PASSWORDS[t['name']]
+            t.update(at='shell' if good else 'name', who=t['name'] if good else None)
+            t['text'] += ['$'] if good else ['', 'Login incorrect', 'pax login:']
+        elif line == 'exit':
+            self.end(self.shown)
+        elif line == 'sleep 3; exit':
+            self.last.append((self.now + 3, self.shown))
+        elif line == 'tty':
+            t['text'] += ['/dev/tty%d' % self.shown, '$']
+        else:
+            m = re.match(r'(.*); echo (\w+)=\$\?$', line)
+            assert m, line
+            ok = self.shape == 'open' and m[2] != 'signal'
+            t['text'] += ['%s=%d' % (m[2], 0 if ok else 1), '$']
+
+    def text(self):
+        self.shots += 1
+        text = '\n'.join(self.t[self.shown]['text']) + '\n'
+        self.seen += text
+        return text
+
+    def see(self, pattern, seconds=WAIT):
+        text = self.text()
+        return text if re.search(pattern, text, re.M) else None
+
+    def sleep(self, seconds):
+        self.now += seconds
+        for when, n in [x for x in self.last if x[0] <= self.now]:
+            self.end(n)
+        self.last = [x for x in self.last if x[0] > self.now]
+
+    def root(self, line):
+        if line == 'echo $$':
+            return '7\n'
+        if line.startswith('stat -c'):
+            return '1000 600\n' if self.shape != 'open' else '1000 622\n'
+        assert line.startswith('for d in /proc/'), line
+        return '1 (init) S 0 1 1 0 -1 \n' + ''.join('%d (%s) S 1 %d %d %d -1 \n' % (
+            t['pid'], 'sh' if t['who'] else 'login', t['pid'], t['pid'], 1088 if n == 1 else TTY + n)
+            for n, t in self.t.items()) + 'LISTED\n'
+
+
+def selftest():
+    global R
+    fails, want = [], {'head': set(), 'today': set(ROWS) - {'login-off'}, 'open': {'login-second', 'login-two'},
+                       'started': {'login-out'}, 'loud': {'login-secret'}}
+
+    class Rows:
+        PASSWORDS = {'root': 'r', 'pax': 'aB-c_dEfGh12', 'bob': 'Zz9_-xYw0000'}
+        ok = staticmethod(lambda row, why: None)
+        bad = staticmethod(lambda row, why: fails.append((row, why)))
+    R, bad = Rows, 0
+    for shape in want:
+        fails.clear()
+        play(Model(shape), BOOTS[0][2])
+        play(Model(shape, 1), BOOTS[1][2])
+        got = {row for row, _ in fails}
+        bad += got != want[shape]
+        print('%s SECOND-SELFTEST %s: red %s' % ('PASS' if got == want[shape] else 'FAIL', shape, ' '.join(sorted(got)) or 'none'))
+        if got != want[shape] or '-v' in sys.argv:
+            for row, why in fails:
+                print('  | %s: %s' % (row, why))
+    for word in Rows.PASSWORDS.values():
+        codes(word)
+    return bad
+
+
+if __name__ == '__main__':
+    sys.exit(1 if selftest() else 0)
