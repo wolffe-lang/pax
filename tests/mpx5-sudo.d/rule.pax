@@ -1,0 +1,108 @@
+=== bob: the rule's program runs, whatever the name he gave leads to by then
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 open 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: a link to the rule's program
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 open 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: a second name of the rule's program
+sudo: a password is required
+nothing ran
+--- status 1
+=== pax: a second name with its own rule, which asks a password
+sudo: a password is required
+nothing ran
+--- status 1
+=== pax: -s, SHELL a link to the rule's program
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid -c probe | SHELL /bin/sid | 0 open 1 open 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== root: a link, the rule ALL
+ran /bin/sid as uid 0 | argv[0] /home/pax/sid | SUDO_COMMAND /home/pax/sid probe | SHELL /opt/pelt/sh | 0 open 1 open 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: a program in a directory that a rule names
+sudo: a password is required
+nothing ran
+--- status 1
+=== pax: descriptors 5 and 200 open
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 open 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== root: closed: 0
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 null 1 open 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== root: closed: 1
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 null 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== root: closed: 0 1
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 null 1 null 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== root: closed: 2
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 open 2 null | above 2: none | umask 022 | ignored: none
+--- status 0
+=== root: closed: 0 2
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 null 1 open 2 null | above 2: none | umask 022 | ignored: none
+--- status 0
+=== root: closed: 1 2
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 null 2 null | above 2: none | umask 022 | ignored: none
+--- status 0
+=== root: closed: 0 1 2
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 null 1 null 2 null | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: closed: 0
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 full 1 open 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: closed: 1
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 null 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: closed: 0 1
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 full 1 null 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: closed: 2
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 open 2 null | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: closed: 0 2
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 full 1 open 2 null | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: closed: 1 2
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 null 2 null | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: closed: 0 1 2
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 full 1 null 2 null | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: umask 000
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 open 2 open | above 2: none | umask 022 | ignored: none
+--- status 0
+=== pax: umask 077
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 open 2 open | above 2: none | umask 077 | ignored: none
+--- status 0
+=== pax: USR1, PIPE, TERM, CHLD, HUP, INT and QUIT ignored
+ran /bin/sid as uid 0 | argv[0] /bin/sid | SUDO_COMMAND /bin/sid probe | SHELL /opt/pelt/sh | 0 open 1 open 2 open | above 2: none | umask 022 | ignored: 1 2 3
+--- status 0
+=== log (root's, 0600): 600 0:0
+log: bob : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : command not allowed ; PWD=/ ; USER=root ;
+log:     COMMAND=/bin/sid2 probe
+log: pax : a password is required ; PWD=/ ; USER=root ;
+log:     COMMAND=/bin/sid3 probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid -c probe
+log: root : PWD=/ ; USER=root ; COMMAND=/home/pax/sid probe
+log: pax : command not allowed ; PWD=/ ; USER=root ;
+log:     COMMAND=/t/d/prog probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: root : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: root : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: root : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: root : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: root : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: root : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: root : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+log: pax : PWD=/ ; USER=root ; COMMAND=/bin/sid probe
+sid: done

@@ -7,6 +7,13 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **sudo runs the program the rule names.** When a rule allows one program, sudo runs it by the rule's own path, whatever other
+  path to it was typed, and that path is the program's `argv[0]`, `SUDO_COMMAND` and the command in the log. A rule of `ALL`
+  runs the command as it was found, as before. /bin/id still matches a rule for /usr/bin/id; another name of the
+  same file no longer does. The command now gets descriptors 0, 1 and 2, each open, and no other; the
+  caller's umask with 022 added; and every signal at its default, except that HUP, INT and QUIT stay ignored if they were, so
+  `nohup sudo` works. Signals that the caller has blocked stay blocked.
+
 - **Ctrl+Alt+F1 and on switch between text terminals.** So does Alt+F1 and on. Each keeps its own screen and typing; half a
   typed password never appears on another. A terminal has to be opened by a program first: none has a login yet.
 

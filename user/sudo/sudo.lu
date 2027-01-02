@@ -28,8 +28,15 @@
 //!   `env_reset` leaves: the variables `env_keep` and `env_check` allow, in
 //!   the caller's order, then `MAIL`, `PATH` when `secure_path` is set,
 //!   `LOGNAME`, `USER`, `HOME`, `SHELL`, `TERM=unknown` when none is kept,
-//!   and `SUDO_COMMAND`, `SUDO_USER`, `SUDO_UID` and `SUDO_GID`. argv[0] is
-//!   the command's resolved path.
+//!   and `SUDO_COMMAND`, `SUDO_USER`, `SUDO_UID` and `SUDO_GID`. **What runs
+//!   is the path the rule names**, whatever name of that file was given;
+//!   under a rule of `ALL`, the command as it was found. argv[0] is the
+//!   path that runs, and so are `SUDO_COMMAND` and the log's `COMMAND=`.
+//! - The command gets descriptors 0, 1 and 2, never a closed one
+//!   (/dev/null stands in), and nothing above; and the caller's umask with
+//!   022 added (077 stays 077, as Ubuntu's measured). sudo's own files are
+//!   made under 022. A signal the caller ignored is at its default in the
+//!   command, but for HUP, INT and QUIT, so `nohup sudo COMMAND` holds.
 //! - `-i` and `-s`: the target's login shell (or `$SHELL` for `-s`), given
 //!   `-c` and the words with every character but letters, digits, `_`, `-`
 //!   and `$` escaped; `-i` also enters the target's home directory.
@@ -84,7 +91,7 @@
 //! `#uid` and `%group` specs with the host `ALL`; `(users[:groups])`
 //! run-as lists of `ALL`, names and `#ids`; `NOPASSWD:`, `PASSWD:`,
 //! `SETENV:` and `NOSETENV:` tags; commands that are `ALL` or a plain absolute
-//! path (a symbolic link is matched by its own name, never followed); `#includedir`. **Anything else is a
+//! path (matched by the path, or by the real file it leads to and the same last component); `#includedir`. **Anything else is a
 //! parse error naming the file and line, and every command is denied**
 //! (Linux reports a syntax error with a caret and goes on). Options the
 //! subset has no use for (`-A -b -B -C -D -e -H -P -R -r -T -t`, long
@@ -108,6 +115,8 @@ const TS_DIR: str = "/var/run/sudo/ts"
 const TS_DEFAULT_MS: int = 300000
 const TRIES: int = 3
 const FAIL_DELAY_MS: int = 2000
+const EBADF: int = 9
+const WORK_UMASK: int = 0o022
 
 /// One command of one rule: who may, as whom, with which tags.
 struct Entry {
@@ -160,6 +169,11 @@ struct Args {
 }
 
 fn main() -> int {
+    let std_map = own_descriptors() else |_| {
+        eprint("sudo: unable to set up the standard descriptors")
+        return 1
+    }
+    let mask = os_umask(WORK_UMASK) else 0
     let a = parse(env_args())
     if a.error.len > 0 {
         eprint("sudo: {a.error}")
@@ -180,7 +194,7 @@ fn main() -> int {
         return 1
     }
     if a.version {
-        print("Sudo version 0.2 (PAX, px106)")
+        print("Sudo version 0.3 (PAX)")
         print("PAX's sudo reads a subset of sudoers(5), asks for the caller's password (scrypt,")
         print("ruling R1) and is enforced for honest programs; not a boundary against an attacker")
         print("(ruling R6).")
@@ -372,6 +386,7 @@ fn main() -> int {
     var hit = false
     var best = Entry { who: "", users: List[str](), groups: List[str](), has_groups: false, nopasswd: false, explicit: false, setenv: false, cmd: "", file: "", line: 0 }
     var named = false
+    var spelled = false // a rule that applies names this very path
     for e in pol.entries {
         if !who_matches(e.who, me, my_groups, group_text) {
             continue
@@ -382,10 +397,11 @@ fn main() -> int {
         }
         if cmd_matches(e.cmd, path) {
             hit = true
+            spelled = spelled || e.cmd == path
             best = e
         }
     }
-    let shown_log = if a.login || a.shell then shown.replace("\\", "\\\\") else shown_log_cmd
+    var shown_log = if a.login || a.shell then shown.replace("\\", "\\\\") else shown_log_cmd
     // px106: the caller's password first, as Linux's sudo asks it before it says no: for anyone but
     // root, unless the rule that allows the command says NOPASSWD or the target is the caller with
     // no -g or with one of the caller's own groups (measured: `-u pax -g pack` as pax, a PASSWD
@@ -434,6 +450,21 @@ fn main() -> int {
         return 1
     }
 
+    // What runs is a path that a rule names, not another name of its file: argv[0], SUDO_COMMAND,
+    // $SHELL for a shell, and the log follow it.
+    if best.cmd != "ALL" && !spelled {
+        let given = path
+        path = best.cmd
+        argv[0] = if a.login then "-" + base_name(path) else path
+        shown = "{path}{shown[given.len..]}"
+        if a.login || a.shell {
+            shell = path
+            shown_log = shown.replace("\\", "\\\\")
+        } else {
+            shown_log = "{path}{shown_log[given.len..]}"
+        }
+    }
+
     // The environment and the ids.
     var env = build_env(pol, a, me, target, shell, shown)
     var groups = users.groups_of(group_text, target.name, target.gid)
@@ -479,9 +510,11 @@ fn main() -> int {
             return 1
         }
     }
+    default_signals()
+    let _m = os_umask(mask | WORK_UMASK) else 0
     var row = ""
     var status = 1
-    os_exec(path, argv, env, List[int]()) else |e| match e {
+    os_exec(path, argv, env, std_map) else |e| match e {
         not_found => {
             row = "No such file or directory"
             status = 127
@@ -505,6 +538,52 @@ fn main() -> int {
     }
     eprint("sudo: unable to execute {path}: {row}")
     status
+}
+
+/// The descriptors sudo works with and hands on: 0, 1 and 2, nothing
+/// above. A closed one of the three is opened on /dev/null, before sudo
+/// opens any file of its own, which would take its number. The answer is
+/// `os_exec`'s map of the ones opened here (they are close-on-exec like
+/// every file wolf opens). Every inherited descriptor above 2 is closed;
+/// `fs_adopt` refuses the numbers that are not inherited.
+fn own_descriptors() -> List[int] ! {io} {
+    var map = List[int]()
+    for n in 0..3 {
+        let st = fs_fstat(n) else List[int]()
+        if st.len == 0 && os_error() == EBADF {
+            let h = fs_open_mode("/dev/null", 3) else |_| {
+                return io
+            }
+            (mut map).push(n)
+            (mut map).push(h)
+        }
+    }
+    let names = fs_read_dir("/proc/self/fd") else |_| {
+        return io
+    }
+    for name in names {
+        let n = name.to_int() else -1
+        if n > 2 {
+            let h = fs_adopt(n) else -1
+            if h >= 0 {
+                fs_close(h) else |_| {
+                }
+            }
+        }
+    }
+    map
+}
+
+/// Every signal back to its default but HUP, INT and QUIT, which a caller
+/// ignores on purpose (nohup, a shell's background command). Refused, and
+/// left: KILL and STOP, which cannot be ignored, and the C library's own.
+/// A signal the caller BLOCKED stays blocked: wolf has no call for the mask.
+fn default_signals() {
+    let last = os_signal_last() else 0
+    for n in 4..last + 1 {
+        os_signal_default_one(0 - n) else |_| {
+        }
+    }
 }
 
 /// The command line, as getopt_long reads it for `sudo`: options before
@@ -1184,10 +1263,15 @@ fn runas_matches(e: Entry, target: users.User, tgid: int, gname: str, explicit_g
 }
 
 /// A rule's command names the file `path` is: the same path, or (as Linux
-/// compares them, by the file) the same real path.
+/// compares them, by the file) the same real path under the same last
+/// component. Another name of the file is another command: a program may
+/// act by the name it is called by, and that name may have its own rule.
 fn cmd_matches(cmd: str, path: str) -> bool {
     if cmd == "ALL" || cmd == path {
         return true
+    }
+    if base_name(cmd) != base_name(path) {
+        return false
     }
     let a = fs_realpath(cmd) else ""
     let b = fs_realpath(path) else ""

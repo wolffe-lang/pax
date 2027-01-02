@@ -18,6 +18,11 @@
  *   sid sudotext  sudo's rows with words that are not ASCII and words that
  *                 hold a newline, a directory whose name holds one, and a
  *                 policy whose comments are not ASCII; then the log
+ *   sid sudorule  sudo's rows with narrow rules: which program runs, and
+ *                 what it is given besides its words: descriptors, umask
+ *                 and signals; then the log
+ *   sid ... probe what those rows run: one line in /t/probe (its standard
+ *                 descriptors may be closed), which the driver prints
  *   sid env       what a program run through sudo prints: argv and the
  *                 environment, in order, and its ids
  *   sid h:TAG     what a program run by the driver prints: its three
@@ -34,6 +39,7 @@
 #include <sys/auxv.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <sys/sysmacros.h>
 
 #ifndef PR_SET_NO_NEW_PRIVS
 #define PR_SET_NO_NEW_PRIVS 38
@@ -254,10 +260,178 @@ static void sudo_rows(void)
     sudo_log();
 }
 
+/* What a descriptor below 3 names: closed, null (1:3), full (1:7, which a
+ * static C library puts on a closed 0 of a set-ID program) or open. */
+static const char *std_name(int fd)
+{
+    struct stat s;
+    if (fstat(fd, &s) != 0) return "closed";
+    if (S_ISCHR(s.st_mode) && major(s.st_rdev) == 1 && minor(s.st_rdev) == 3) return "null";
+    if (S_ISCHR(s.st_mode) && major(s.st_rdev) == 1 && minor(s.st_rdev) == 7) return "full";
+    return "open";
+}
+
+/* `probe`: what sudo ran and what it was given, one line in /t/probe. */
+static int probe(char **argv)
+{
+    char exe[256] = "?", above[256] = "", ign[256] = "", b[2048];
+    const char *in = std_name(0), *out = std_name(1), *err = std_name(2);
+    size_t o = 0;
+    for (int fd = 3; fd < 1024; fd++)
+        if (fcntl(fd, F_GETFD) != -1 && o < sizeof above - 8) o += snprintf(above + o, sizeof above - o, " %d", fd);
+    o = 0;
+    for (int n = 1; n <= 64; n++) {
+        struct sigaction a;
+        if (sigaction(n, NULL, &a) == 0 && a.sa_handler == SIG_IGN && o < sizeof ign - 8) o += snprintf(ign + o, sizeof ign - o, " %d", n);
+    }
+    mode_t m = umask(022);
+    long k = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (k > 0) exe[k] = 0;
+    const char *c = getenv("SUDO_COMMAND"), *sh = getenv("SHELL");
+    int n = snprintf(b, sizeof b, "ran %s as uid %d | argv[0] %s | SUDO_COMMAND %s | SHELL %s | 0 %s 1 %s 2 %s | above 2:%s | umask %03o | ignored:%s\n",
+        exe, (int)geteuid(), argv[0], c ? c : "-", sh ? sh : "-", in, out, err, above[0] ? above : " none", m, ign[0] ? ign : " none");
+    int f = open("/t/probe", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (f < 0 || write(f, b, n) != n) return 97;
+    close(f);
+    return 0;
+}
+
+/* How a row's caller differs from a plain one. */
+struct caller {
+    const char *shell; /* $SHELL */
+    unsigned closed;   /* a bit for each of 0, 1, 2 */
+    int fds;           /* 5 and 200 open */
+    int mask;          /* umask, or -1 */
+    int ignore;        /* USR1, PIPE, TERM, CHLD and nohup's HUP, INT, QUIT ignored */
+};
+
+static const struct caller PLAIN = { NULL, 0, 0, -1, 0 };
+
+static void call_sudo(unsigned uid, char *const *args, const struct caller *c)
+{
+    char shell[300], *av[16] = { "/bin/sudo" };
+    char *ev[] = { "TERM=linux", "PATH=/bin", NULL, NULL };
+    int n = 1;
+    setsid(); /* no controlling terminal, as sudo_row */
+    for (char *const *a = args; *a && n < 15; a++) av[n++] = *a;
+    av[n] = NULL;
+    if (c->shell) { snprintf(shell, sizeof shell, "SHELL=%s", c->shell); ev[2] = shell; }
+    if (c->fds) { int f = open("/dev/null", O_RDONLY); dup2(f, 200); if (f != 5) { dup2(f, 5); close(f); } }
+    if (c->mask >= 0) umask(c->mask);
+    if (c->ignore) {
+        static const int S[] = { SIGUSR1, SIGPIPE, SIGTERM, SIGCHLD, SIGHUP, SIGINT, SIGQUIT };
+        for (unsigned i = 0; i < sizeof S / sizeof *S; i++) signal(S[i], SIG_IGN);
+    }
+    if (uid) become(uid, uid, 0, NULL);
+    for (int i = 0; i < 3; i++) if (c->closed & (1u << i)) close(i);
+    execve("/bin/sudo", av, ev);
+    _exit(98);
+}
+
+static void show_probe(int status)
+{
+    char b[2048];
+    int f = open("/t/probe", O_RDONLY);
+    long n = f >= 0 ? read(f, b, sizeof b - 1) : 0;
+    if (f >= 0) close(f);
+    b[n > 0 ? n : 0] = 0;
+    say("%s--- status %d\n", n > 0 ? b : "nothing ran\n", status);
+}
+
+static void rule_row(const char *title, unsigned uid, char *const *args, const struct caller *c)
+{
+    say("=== %s\n", title);
+    unlink("/t/probe");
+    pid_t p = fork();
+    if (p == 0) call_sudo(uid, args, c);
+    show_probe(reap(p));
+}
+
+/* What runs is the rule's program, by the rule's path. */
+static void asked_row(void)
+{
+    static char *args[] = { "-S", "/home/bob/sid", "probe", NULL };
+    char pw[160] = "", line[160], err[1024];
+    size_t n = 0;
+    FILE *f = fopen("/root/passwords.txt", "r");
+    while (f && fgets(line, sizeof line, f))
+        if (strncmp(line, "bob ", 4) == 0) snprintf(pw, sizeof pw, "%s", line + 4);
+    if (f) fclose(f);
+    say("=== bob: the rule's program runs, whatever the name he gave leads to by then\n");
+    if (!pw[0]) { say("! no password for bob\n"); return; }
+    if (symlink("/bin/sid", "/home/bob/sid") != 0 || symlink("/bin/other", "/home/bob/next") != 0) { say("! symlink: %d\n", errno); return; }
+    unlink("/t/probe");
+    int in[2], out[2];
+    if (pipe(in) != 0 || pipe(out) != 0) { say("! pipe: %d\n", errno); return; }
+    pid_t p = fork();
+    if (p == 0) {
+        dup2(in[0], 0); dup2(out[1], 2);
+        close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+        call_sudo(1001, args, &PLAIN);
+    }
+    close(in[0]); close(out[1]);
+    int asked = 0;
+    while (n < sizeof err - 1) {
+        long k = read(out[0], err + n, sizeof err - 1 - n);
+        if (k <= 0) break;
+        n += k;
+        err[n] = 0;
+        if (!asked && strstr(err, "password for bob: ")) {
+            asked = 1;
+            if (rename("/home/bob/next", "/home/bob/sid") != 0) say("! rename: %d\n", errno);
+            (void)!write(in[1], pw, strlen(pw));
+            close(in[1]);
+        }
+    }
+    if (!asked) { say("not asked\n"); close(in[1]); }
+    close(out[0]);
+    show_probe(reap(p));
+}
+
+static void sudo_rule_rows(void)
+{
+    static char *link_[] = { "-n", "/home/pax/sid", "probe", NULL };
+    static char *name2[] = { "-n", "/bin/sid2", "probe", NULL };
+    static char *name3[] = { "-n", "/bin/sid3", "probe", NULL };
+    static char *shell_[] = { "-n", "-s", "probe", NULL };
+    static char *indir[] = { "-n", "/t/d/prog", "probe", NULL };
+    static char *plain[] = { "-n", "/bin/sid", "probe", NULL };
+    struct caller c = PLAIN;
+    char title[96];
+    umask(022);
+    mkdir("/var/log", 0700);
+    if (symlink("/bin/sid", "/home/pax/sid") != 0) say("! symlink: %d\n", errno);
+    asked_row();
+    rule_row("pax: a link to the rule's program", 1000, link_, &PLAIN);
+    rule_row("pax: a second name of the rule's program", 1000, name2, &PLAIN);
+    rule_row("pax: a second name with its own rule, which asks a password", 1000, name3, &PLAIN);
+    c.shell = "/home/pax/sid";
+    rule_row("pax: -s, SHELL a link to the rule's program", 1000, shell_, &c);
+    rule_row("root: a link, the rule ALL", 0, link_, &PLAIN);
+    rule_row("pax: a program in a directory that a rule names", 1000, indir, &PLAIN);
+    c = PLAIN; c.fds = 1;
+    rule_row("pax: descriptors 5 and 200 open", 1000, plain, &c);
+    for (unsigned u = 0; u <= 1000; u += 1000)
+        for (unsigned m = 1; m < 8; m++) {
+            c = PLAIN; c.closed = m;
+            snprintf(title, sizeof title, "%s: closed:%s%s%s", u ? "pax" : "root", m & 1 ? " 0" : "", m & 2 ? " 1" : "", m & 4 ? " 2" : "");
+            rule_row(title, u, plain, &c);
+        }
+    c = PLAIN; c.mask = 0;
+    rule_row("pax: umask 000", 1000, plain, &c);
+    c.mask = 077;
+    rule_row("pax: umask 077", 1000, plain, &c);
+    c = PLAIN; c.ignore = 1;
+    rule_row("pax: USR1, PIPE, TERM, CHLD, HUP, INT and QUIT ignored", 1000, plain, &c);
+    sudo_log();
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "sudo") == 0) { sudo_rows(); return 0; }
     if (argc == 2 && strcmp(argv[1], "sudotext") == 0) { sudo_text_rows(); return 0; }
+    if (argc == 2 && strcmp(argv[1], "sudorule") == 0) { sudo_rule_rows(); return 0; }
+    if (argc >= 2 && strcmp(argv[argc - 1], "probe") == 0) return probe(argv);
     if (argc >= 2 && strcmp(argv[1], "env") == 0) {
         for (int i = 0; i < argc; i++) say("argv[%d]=%s\n", i, argv[i]);
         for (char **e = environ; *e; e++) say("env %s\n", *e);
