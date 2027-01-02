@@ -74,6 +74,26 @@ static void first_bytes(const char *name, const char *path) {
     printf("link %s: %zd bytes %02x%02x%02x%02x\n", name, n, b[0], b[1], b[2], b[3]);
 }
 
+/* What a descriptor open on PATH reads as. */
+static void opened(const char *name, const char *path) {
+    char b[64];
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) { printf("link %s: errno %d\n", name, errno); return; }
+    snprintf(b, sizeof b, "/proc/self/fd/%d", fd);
+    text(name, b);
+    close(fd);
+}
+
+/* The program PATH leads to, run: it ends with 7. */
+static void runs(const char *name, const char *path) {
+    int s = 0;
+    fflush(stdout);
+    pid_t p = fork();
+    if (p == 0) { execl(path, "seven", "seven", (char *)0); _exit(errno); }
+    waitpid(p, &s, 0);
+    printf("link %s: exit %d\n", name, WIFEXITED(s) ? WEXITSTATUS(s) : -1);
+}
+
 /* A child that does as it is told, one letter at a time, and answers each. */
 struct child { pid_t p; int to, from; };
 
@@ -189,6 +209,9 @@ static void facts(const char *me) {
     first_bytes("through-cwd", at(k.p, "cwd/note"));
     first_bytes("through-root", at(k.p, "root" TOP "/b/note"));
     first_bytes("open-exe", at(k.p, "exe"));
+    opened("opened-exe", at(k.p, "exe"));
+    opened("opened-cwd", at(k.p, "cwd"));
+    runs("run-exe", at(k.p, "exe"));
     said("nofollow", open(at(k.p, "cwd"), O_RDONLY | O_NOFOLLOW));
     said("under-exe", open(at(k.p, "exe/x"), O_RDONLY));
     said("make-through", mkdir(at(k.p, "cwd/made"), 0755));
@@ -203,11 +226,14 @@ static void facts(const char *me) {
     text("renamed-cwd", at(k.p, "cwd"));
     said("rmdir", rmdir(TOP "/d"));
     text("removed-cwd", at(k.p, "cwd"));
+    opened("opened-removed-cwd", at(k.p, "cwd"));
     said("rename-exe", rename(TOP "/prog", TOP "/gone"));
     text("renamed-exe", at(k.p, "exe"));
     said("unlink-exe", unlink(TOP "/gone"));
     text("removed-exe", at(k.p, "exe"));
     first_bytes("open-removed-exe", at(k.p, "exe"));
+    opened("opened-removed-exe", at(k.p, "exe"));
+    runs("run-removed-exe", at(k.p, "exe"));
     tell(k, '/');
     text("root-cwd", at(k.p, "cwd"));
 
@@ -277,12 +303,23 @@ static void cost(void) {
         }
         printf("count %s length %zd lowest %llu\n", path[i], r, (unsigned long long)best);
     }
+    /* a neighbour's name, which a walk compares with these three on its way */
+    uint64_t best = UINT64_MAX;
+    for (int k = 0; k < 401; k++) {
+        t0 = tsc();
+        int fd = open("/proc/self/stat", O_RDONLY);
+        uint64_t t = tsc() - t0;
+        close(fd);
+        if (t < best) best = t;
+    }
+    printf("count open-stat length 0 lowest %llu\n", (unsigned long long)best);
 }
 
 int main(int argc, char **argv) {
     int guest = getpid() == 1 && argc < 2;
     char line[1024] = "";
     if (argc > 1 && !strcmp(argv[1], "obey")) obey(IN, OUT);
+    if (argc > 1 && !strcmp(argv[1], "seven")) return 7;
     setvbuf(stdout, 0, _IONBF, 0);
     if (guest) {
         mkdir("/dev", 0755);
