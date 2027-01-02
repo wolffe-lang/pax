@@ -35,13 +35,13 @@
 # mode opening, cub's step and yew's keypress. A row against the unit holds the test's drawing:
 # its figure less its bytes at the same boot's `bytes` rate (a byte's parse and the unit scale
 # differently from host to host). Under TCG the rows against the CPU's unit, and `same`, are
-# SKIPPED by name (rows.py says why), the others hold with TCG's own bounds. A hosted CI runner's
+# SKIPPED by name, and so are C5 and C6's cursor, which C13 holds there (rows.py says why). A hosted CI runner's
 # /dev/kvm is not the job's to open, so every CI leg runs TCG: the rows against the unit are
 # held by local records under KVM only.
 #
 # C12 (tests/mpx3-conspeed.d/visible.py) reads the source: a byte to the terminal on the screen asks nothing about any other.
-# C13 (counts.py, counts.txt) holds four tests to a count of instructions, the same on every host: the release image booted
-# once more on one processor whose clock counts them (about half a minute; `--count no` leaves it out).
+# C13 (counts.py, counts.txt) holds six tests to a count of instructions, the same on every host: each tier's image booted
+# once more with each firmware on one processor whose clock counts them (about a minute each; `--count no` leaves it out).
 #
 # Prints `mpx3-conspeed: PASS …` or `FAIL …` a row; exit 0 when all pass, 1 otherwise, 2 on a
 # usage error.
@@ -167,13 +167,14 @@ for tier in $tiers; do
       done
     done
 done
-case $counted:$tiers in
-    yes:*release*)
-        out=$PAX_BUILD/mpx3-conspeed-release-count
-        python3 -I "$D/screen-run.py" --qemu-run "$PAX_ROOT/tools/qemu-run" --firmware bios --accel tcg --count --mode "$MODE" \
-            --iso "$images/release/conspeed.iso" --font "$PAX_ROOT/font/spleen-8x16.bdf" --out "$out" --timeout 1500 > "$out.run.txt" 2>&1 \
-            || bad "C13: init's end never on the screen ($out.run.txt)"
-        counts=$(python3 -I "$D/counts.py" "$out.txt" "$D/counts.txt") && say "$counts" || bad "${counts#FAIL }" ;;
-esac
+[ "$counted" = yes ] && for tier in $tiers; do
+    for leg in $legs; do
+        out=$PAX_BUILD/mpx3-conspeed-$tier-$leg-count
+        python3 -I "$D/screen-run.py" --qemu-run "$PAX_ROOT/tools/qemu-run" --firmware "$leg" --accel tcg --count --mode "$MODE" \
+            --iso "$images/$tier/conspeed.iso" --font "$PAX_ROOT/font/spleen-8x16.bdf" --out "$out" --timeout 1500 > "$out.run.txt" 2>&1 \
+            || { bad "C13 $tier $leg: init's end never on the screen ($out.run.txt)"; continue; }
+        counts=$(python3 -I "$D/counts.py" "$out.txt" "$tier" "$D/counts.txt") && say "$counts ($tier $leg)" || bad "${counts#FAIL } ($tier $leg)"
+    done
+done
 [ "$fail" = 0 ] && say "mpx3-conspeed: PASS" || say "mpx3-conspeed: FAIL"
 exit "$fail"
