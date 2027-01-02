@@ -1,0 +1,105 @@
+//! times — where each processor's time went, for /proc/stat and /proc/uptime (proc_stat(5), proc_uptime(5)).
+//!
+//! Each processor tiles its own time. FROM is the TSC at which its last slice ended; at every boundary kernel/sched
+//! names what the slice was (`close`) and the cycles since FROM go to that one kind, so the kinds of a processor sum
+//! to the time it has run, with nothing counted twice and nothing lost. The boundaries are the ones the scheduler
+//! already takes a time at: a switch, a tick, a disk wait's start and end. A system call's end is none: it only notes
+//! the call's cycles (`in_system`). An idle processor's own tick closes its slice, so a reader is never more than a
+//! tick behind and never subtracts one processor's TSC from another's.
+//!
+//!   USER, NICE  a program's own code, by its nice value (above 0: NICE)
+//!   SYSTEM      system calls (`in_system`: the part of a program's slice kernel/sched measured inside them), and
+//!               the kernel's own threads
+//!   IDLE        an idle context
+//!   DISK        a thread waiting on its processor for a disk's answer (kernel/block's `gap`): iowait
+//!
+//! An interrupt's time stays with what it interrupted: PAX does not time interrupts apart.
+//!
+//! The words are boot/sched.S's `pax_cpu_times`, a 64-byte line a processor, written by that processor alone with
+//! interrupts off and read by any. No region, no heap. Written from the manual pages named; no kernel's source.
+
+use percpu
+
+extern "c" let pax_cpu_times: *u64
+
+/// What a slice was.
+pub const USER: u64 = 1
+
+pub const NICE: u64 = 2
+
+pub const SYSTEM: u64 = 3
+
+pub const IDLE: u64 = 4
+
+pub const DISK: u64 = 5
+
+const FROM: u64 = 0
+
+const CALLS: u64 = 6 // cycles in system calls, not yet in a closed slice
+
+const SWITCHES: u64 = 7
+
+/// Word `k` of processor `i`'s line.
+fn word(i: u64, k: u64) -> u64 {
+    // # Safety: i < 64 (kernel/smp's MAX), k < 8: inside boot/sched.S's table.
+    unsafe { ((pax_cpu_times as u64 + i * 64 + k * 8) as *u64).read_volatile() }
+}
+
+fn put(i: u64, k: u64, v: u64) {
+    // # Safety: as `word`; its own processor's line.
+    unsafe { ((pax_cpu_times as u64 + i * 64 + k * 8) as *u64).write_volatile(v) }
+}
+
+/// The slice since this processor's last boundary was `k` (SYSTEM, IDLE or DISK), and ends at `now`.
+pub fn close(k: u64, now: u64) {
+    let i = percpu.index()
+    let from = word(i, FROM)
+    put(i, FROM, now)
+    if from != 0 && now > from {
+        put(i, k, word(i, k) + (now - from))
+    }
+}
+
+/// The slice was a program's (`nice`: its nice value is above 0), and ends at `now`: the system calls' part of it, as
+/// `in_system` noted it, goes to SYSTEM and the rest to USER or NICE.
+pub fn close_program(nice: bool, now: u64) {
+    let i = percpu.index()
+    let from = word(i, FROM)
+    let noted = word(i, CALLS)
+    put(i, FROM, now)
+    if noted != 0 {
+        put(i, CALLS, 0)
+    }
+    if from == 0 || now <= from {
+        return
+    }
+    let run = now - from
+    let system = if noted < run { noted } else { run }
+    put(i, SYSTEM, word(i, SYSTEM) + system)
+    if run != system {
+        let k = if nice { NICE } else { USER }
+        put(i, k, word(i, k) + (run - system))
+    }
+}
+
+/// `c` cycles of the open slice were a system call's.
+pub fn in_system(c: u64) {
+    let i = percpu.index()
+    put(i, CALLS, word(i, CALLS) + c)
+}
+
+/// This processor switched from one context to another.
+pub fn switched() {
+    let i = percpu.index()
+    put(i, SWITCHES, word(i, SWITCHES) + 1)
+}
+
+/// The cycles processor `i` has spent on `k`.
+pub fn spent(i: u64, k: u64) -> u64 {
+    word(i, k)
+}
+
+/// The switches processor `i` has made.
+pub fn switches(i: u64) -> u64 {
+    word(i, SWITCHES)
+}

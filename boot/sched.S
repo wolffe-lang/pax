@@ -279,6 +279,15 @@ pax_klock:
         .globl pax_sched_state
 pax_sched_state:
         .zero 256
+        /* kernel/times: where each processor's time went, a 64-byte line
+           for each of 64 processors, and the load's words. */
+        .p2align 6
+        .globl pax_cpu_times
+pax_cpu_times:
+        .zero 64 * 64
+        .globl pax_load
+pax_load:
+        .zero 64
         /* Urgent and queued flags: two bitmaps covering all 1024 slots. */
         .p2align 6
         .globl pax_sched_bits

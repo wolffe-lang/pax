@@ -1,0 +1,171 @@
+//! load — how many threads want a processor or wait where nothing can interrupt them, averaged over 1, 5 and 15
+//! minutes, for /proc/loadavg (proc_loadavg(5)), and the counts beside them.
+//!
+//! **What counts.** A thread that is running or queued (kernel/sched's RUNNING and READY; a disk wait keeps its
+//! thread RUNNING) and a parent suspended by its vfork child: states R and D of /proc/<pid>/stat. The kernel's own
+//! threads count as programs' do; the idle contexts never.
+//!
+//! **Nothing is sampled.** A look taken at the timer's tick falls just after the tick has woken the sleepers, and
+//! four workers that each run 2 ms in 20 read 4.00 for a true 0.44 (pax#459). So the count is summed over time. Over a
+//! period that began at FROM, the sum at time t is NOW * (t - FROM), less (e - FROM) for each thread that began to
+//! count at e, plus (e - FROM) for each that stopped at e: a change writes two words and multiplies nothing. Every five
+//! seconds CPU 0's tick (`tick`) takes the period's mean, the sum over its length, moves each average towards it by
+//! 1 - exp(-5/60), 1 - exp(-5/300) and 1 - exp(-5/900), and begins the next period.
+//!
+//! NOW and SUM are words 1 and 4 of boot/sched.S's `pax_sched_state`, on the line that every wait and wake writes
+//! already, so a change brings no other line from another processor. The rest is `pax_load`: FROM is read at each
+//! change and written once a period; the others move with a thread's birth or end, or a vfork. All are read and
+//! written holding the kernel lock. A change on one processor may read a TSC a little before FROM: it counts as FROM.
+//! No region, no heap. Written from the manual page named; no kernel's source.
+
+extern "c" let pax_load: *u64
+
+extern "c" let pax_sched_state: *u64
+
+extern "c" fn pax_rdtsc() -> u64
+
+const NOW: u64 = 1 // the threads that count
+
+const SUM: u64 = 4 // ZERO plus the stops less the starts
+
+const ZERO: u64 = 0x4000000000000000 // SUM's middle, so it never falls below 0
+
+const THREADS: u64 = 0
+
+const SUSPENDED: u64 = 1
+
+const FROM: u64 = 2 // the TSC the period began at; 0 before the first
+
+const NEXT: u64 = 3 // the tick it ends at
+
+const MEANS: u64 = 4 // the three averages
+
+const PERIOD: u64 = 500 // ticks
+
+const ONE: u64 = 1048576 // 1.0 in an average
+
+// kernel/sched's states that matter here: no thread, and a parent its vfork child suspends
+const FREE: u64 = 0
+
+const VFORK: u64 = 8
+
+const IDLE: u64 = 1 // its slot of the boot processor's idle context
+
+/// The states that count, a bit each: kernel/sched's READY (1), RUNNING (2) and VFORK.
+const COUNTS: u64 = 1 << 1 | 1 << 2 | 1 << VFORK
+
+/// The states whose threads are counted apart.
+const APART: u64 = 1 << FREE | 1 << VFORK
+
+fn word(i: u64) -> u64 {
+    // # Safety: i < 8: inside boot/sched.S's table; the caller holds the kernel lock.
+    unsafe { ((pax_load as u64 + i * 8) as *u64).read_volatile() }
+}
+
+fn put(i: u64, v: u64) {
+    // # Safety: as `word`.
+    unsafe { ((pax_load as u64 + i * 8) as *u64).write_volatile(v) }
+}
+
+/// NOW or SUM.
+fn hot(i: u64) -> u64 {
+    // # Safety: i is NOW or SUM: inside boot/sched.S's table; the caller holds the kernel lock.
+    unsafe { ((pax_sched_state as u64 + i * 8) as *u64).read_volatile() }
+}
+
+fn put_hot(i: u64, v: u64) {
+    // # Safety: as `hot`.
+    unsafe { ((pax_sched_state as u64 + i * 8) as *u64).write_volatile(v) }
+}
+
+/// Slot `s`'s state goes from `old` to `v`, each below 64; the idle context's counts for nothing. Here and not in
+/// kernel/sched's `put_field`, which the compiler copies into its 330 uses only while it is small. Most changes are
+/// between two states that count, or two that do not, and cost the tests alone.
+pub fn changes(s: u64, old: u64, v: u64) {
+    if s == IDLE {
+        return
+    }
+    if (COUNTS >> old ^ COUNTS >> v) & 1 != 0 {
+        // # Safety: boot/fpu.S's RDTSC, which every x86-64 CPU has.
+        moves(COUNTS >> v & 1 != 0, unsafe { pax_rdtsc() })
+    }
+    if (APART >> old | APART >> v) & 1 != 0 {
+        counted(old == FREE, v == FREE, old == VFORK, v == VFORK)
+    }
+}
+
+/// A thread begins (`on`) or stops to count, at `now`.
+fn moves(on: bool, now: u64) {
+    let from = word(FROM)
+    let t = if from != 0 && now > from { now - from } else { 0 }
+    if on {
+        put_hot(NOW, hot(NOW) + 1)
+        put_hot(SUM, hot(SUM) - t)
+    } else {
+        put_hot(NOW, hot(NOW) - 1)
+        put_hot(SUM, hot(SUM) + t)
+    }
+}
+
+/// A thread's state changed from or to one counted apart: no thread, or a vfork parent's.
+fn counted(was_none: bool, none: bool, was_held: bool, held: bool) {
+    if was_none && !none { put(THREADS, word(THREADS) + 1) }
+    if none && !was_none { put(THREADS, word(THREADS) - 1) }
+    if held && !was_held { put(SUSPENDED, word(SUSPENDED) + 1) }
+    if was_held && !held { put(SUSPENDED, word(SUSPENDED) - 1) }
+}
+
+/// The threads that are running or queued, and the threads there are.
+pub fn counts() -> (u64, u64) {
+    (hot(NOW) - word(SUSPENDED), word(THREADS))
+}
+
+/// Average `i` (0, 1, 2: over 1, 5 and 15 minutes) in hundredths, rounded.
+pub fn hundredths(i: u64) -> u64 {
+    (mean(i) * 100 + ONE / 2) / ONE
+}
+
+fn mean(i: u64) -> u64 {
+    word(MEANS + i)
+}
+
+/// CPU 0's tick `t`, at TSC `now`: at a period's end, each average moved by the period's mean. A machine its host left
+/// alone for several periods folds the one mean in as often.
+pub fn tick(t: u64, now: u64) {
+    let from = word(FROM)
+    if from == 0 {
+        begin(now)
+        put(NEXT, t + PERIOD)
+        return
+    }
+    if t < word(NEXT) || now <= from {
+        return
+    }
+    // the mean in ONEs: both sides made small enough that the product fits, whatever the period's length
+    let all = hot(NOW) * (now - from) + hot(SUM)
+    var area = if all > ZERO { all - ZERO } else { 0 }
+    var span = now - from
+    while area >= 0x80000000000 {
+        area = area >> 1
+        span = span >> 1
+    }
+    let m = if span == 0 { 0 } else { area * ONE / span }
+    while word(NEXT) <= t {
+        fold(0, m, 964736)
+        fold(1, m, 1031245)
+        fold(2, m, 1042767)
+        put(NEXT, word(NEXT) + PERIOD)
+    }
+    begin(now)
+}
+
+/// A period begins: the threads that count now are taken as starting with it.
+fn begin(now: u64) {
+    put(FROM, now)
+    put_hot(SUM, ZERO)
+}
+
+/// Average `i` after one more period of mean `m`: `keep` is exp(-5 s / its span) in ONEs.
+fn fold(i: u64, m: u64, keep: u64) {
+    put(MEANS + i, (mean(i) * keep + m * (ONE - keep)) / ONE)
+}

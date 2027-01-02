@@ -2363,7 +2363,7 @@ fn may_change(me: u64, t: u64) -> bool {
 }
 
 fn nice_of(t: u64) -> int {
-    let v = aget(t, procfs.A_NICE)
+    let v = aget(t, sched.A_NICE)
     if v >= 0x8000000000000000 { -((!v + 1) as int) } else { v as int }
 }
 
@@ -2421,7 +2421,7 @@ pub fn setpriority(which: u64, who: u64, prio: u64) -> u64 {
     if v < nice_of(t) && !cred.privileged(me) {
         return NEG_EACCES
     }
-    aput(t, procfs.A_NICE, if v < 0 { 0xffffffffffffffff - ((0 - v) as u64) + 1 } else { v as u64 })
+    aput(t, sched.A_NICE, if v < 0 { 0xffffffffffffffff - ((0 - v) as u64) + 1 } else { v as u64 })
     0
 }
 

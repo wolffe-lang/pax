@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# tests/mpx5-monitor — the files a monitor reads each second: /proc/uptime, /proc/loadavg, /proc/stat, /proc/version
+# and /proc/PID/statm.
+#
+#   tests/mpx5-monitor [--tier native|release|both] [--firmware bios|uefi|both] [--accel auto|kvm|tcg]
+#
+# One static probe (tests/mpx5-monitor.d/monitor.c) runs on PAX and as process 1 of a Linux guest, and
+# tests/mpx5-monitor.d/rows.py judges both logs with the same rows: each file's form, and that its numbers follow what
+# the probe did (time, processor use, forks, threads, a slow disk, load, mapped pages). The rows' own proof runs first.
+# Boots: `all` at 4 processors with a disk whose reads take 10 ms, and `cost` at 16 processors, the time of one read of
+# each file with 1 thread and with 1,000.
+#
+# PAX_LINUX_KERNEL names the guest's kernel (a binary; nothing of its source is read). Without it the Linux side is a
+# named SKIP, or a failure with PAX_REQUIRE_LINUX=1.
+# MONITOR_TOP=FILE, a static `top`: also run `top -b -n 2` on PAX and hold its pages to no unknown field (row TOP).
+# MONITOR_BOOTS='all cost top' runs fewer.
+# Exit 0 when every row held, 1 otherwise, 2 on a usage or tool error.
+set -uo pipefail
+. "$(dirname "$0")/../tools/lib.sh"
+cd "$PAX_ROOT" || exit 2
+tiers=native legs=bios accel=auto boots=${MONITOR_BOOTS:-all cost top}
+usage='usage: tests/mpx5-monitor [--tier native|release|both] [--firmware bios|uefi|both] [--accel auto|kvm|tcg]'
+while [ $# -gt 1 ]; do
+    case $1 in
+        --tier) tiers=$2 ;;
+        --firmware) legs=$2 ;;
+        --accel) accel=$2 ;;
+        *) die "$usage" ;;
+    esac
+    shift 2
+done
+[ $# = 0 ] || die "$usage"
+case $tiers in both) tiers='native release' ;; native|release) ;; *) die "$usage" ;; esac
+case $legs in both) legs='bios uefi' ;; bios|uefi) ;; *) die "$usage" ;; esac
+if [ "$accel" = auto ]; then
+    if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then accel=kvm; else accel=tcg; fi
+fi
+need python3 gcc qemu-system-x86_64
+rows=$PAX_ROOT/tests/mpx5-monitor.d/rows.py
+python3 -I tests/mpx5-monitor.d/rows-selftest.py || exit 1
+work=$PAX_BUILD/mpx5-monitor
+mkdir -p "$work"
+rc=0
+gcc -static -no-pie -O2 -Wall -Wextra -pthread -Wl,--build-id=none -o "$work/monitor" tests/mpx5-monitor.d/monitor.c || die 'gcc: monitor'
+truncate -s 256M "$work/disk.img"
+slow="file=$work/disk.img,if=none,id=slow,format=raw,cache=none,throttling.iops-total=100"
+
+linux() { # NAME PROCESSORS WORD
+    local acc='-accel tcg -cpu max'
+    [ "$accel" != kvm ] || acc='-accel kvm -cpu host'
+    # shellcheck disable=SC2086
+    timeout 420 qemu-system-x86_64 -machine q35 $acc -m 1G -smp "$2" -nographic -no-reboot -nic none \
+        -kernel "$PAX_LINUX_KERNEL" -initrd "$work/linux.cpio" -append "console=ttyS0 quiet loglevel=3 panic=-1 $3" \
+        -drive "$slow" -device virtio-blk-pci,drive=slow > "$work/linux-$1.log" 2>&1 < /dev/null
+    say "linux $1: qemu exit $?"
+    python3 -I "$rows" "$1" linux "$work/linux-$1.log" || rc=1
+}
+if [ -n "${PAX_LINUX_KERNEL:-}" ]; then
+    tools/mkinitramfs "$work/linux.cpio" /init="$work/monitor":755 > /dev/null || die 'mkinitramfs: linux'
+    case " $boots " in *' all '*) linux all 4 '' ;; esac
+    case " $boots " in *' cost '*) linux cost 16 monitor=cost ;; esac
+elif [ "${PAX_REQUIRE_LINUX:-0}" = 1 ]; then
+    say 'FAIL LINUX: PAX_LINUX_KERNEL is not set'; rc=1
+else
+    say 'SKIP LINUX reason=PAX_LINUX_KERNEL is not set'
+fi
+
+tools/fetch-limine > /dev/null || exit 2
+printf 'timeout: 0\n/PAX\n    protocol: limine\n    path: boot():/boot/pax\n    module_path: boot():/boot/initramfs.cpio\n    cmdline: quiet nonet pax.nobeep pax.nomarks\n' > "$work/limine.conf"
+printf 'root:x:0:0:root:/:/bin/sh\n' > "$work/passwd"
+for tier in $tiers; do
+    dir=$work/$tier
+    mkdir -p "$dir"
+    flags=(); [ "$tier" = native ] || flags=(--release)
+    if ! tools/build-kernel ${flags[@]+"${flags[@]}"} --src kernel/kmain_console.lu "$dir" > "$dir/build.log" 2>&1; then
+        cat "$dir/build.log"; say "FAIL BUILD $tier"; rc=1; continue
+    fi
+    for boot in $boots; do
+        cpus=4 files=(/bin/monitor="$work/monitor":755)
+        case $boot in
+            all) echo '/bin/monitor all 254:0' > "$dir/run" ;;
+            cost) echo '/bin/monitor cost 1000' > "$dir/run"; cpus=16 ;;
+            top)
+                [ -n "${MONITOR_TOP:-}" ] || { say "SKIP TOP $tier reason=MONITOR_TOP is not set"; continue; }
+                echo '/bin/top -b -n 2' > "$dir/run"; files=(/bin/top="$MONITOR_TOP":755) ;;
+            *) die "no boot named $boot" ;;
+        esac
+        tools/mkinitramfs "$dir/$boot.cpio" "${files[@]}" /etc/pax-run="$dir/run":644 /etc/passwd="$work/passwd":644 /tmp/:1777 > /dev/null || die "mkinitramfs: $boot"
+        tools/mkimage --conf "$work/limine.conf" --add "$dir/$boot.cpio" initramfs.cpio "$dir/kmain_console.elf" "$dir/$boot.iso" > /dev/null || die "mkimage: $boot"
+        for leg in $legs; do
+            log=$dir/$boot-$leg.log
+            tools/qemu-halt --firmware "$leg" --accel "$accel" --timeout 420 --no-screen --serial "$log" --elf "$dir/kmain_console.elf" \
+                --marker 'halt|PANIC .*' --qemu -m --qemu 1024M --qemu -smp --qemu "$cpus" \
+                --qemu -drive --qemu "$slow" --qemu -device --qemu virtio-blk-pci,drive=slow "$dir/$boot.iso" > "$log.verdict" 2>&1 \
+                || { cat "$log.verdict"; say "FAIL HALT $tier $leg $boot"; rc=1; }
+            say "$tier $leg $boot:"
+            python3 -I "$rows" "$boot" pax "$log" || rc=1
+        done
+    done
+done
+rm -f "$work/disk.img"
+if [ "$rc" = 0 ]; then say 'mpx5-monitor: PASS'; else say 'mpx5-monitor: FAIL'; fi
+exit "$rc"

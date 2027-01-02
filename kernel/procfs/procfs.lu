@@ -135,15 +135,19 @@ use identity
 use klock
 use kmsg
 use latency
+use load
 use paging
 use percpu
 use pty
 use random
+use rtc
 use serial
 use sched
 use smp
 use tcp
 use testwords
+use timer
+use times
 use tree
 use uaccess
 use udp
@@ -188,6 +192,8 @@ const PAXCPUS_FRAMES: u64 = 5
 const PAXHELD_FRAMES: u64 = 6
 /// /proc/pax-io's frames: its lines and GIVEN_LINES given-up lines, the same way (PAXIO-ROOM).
 const PAXIO_FRAMES: u64 = 2
+/// `/proc/stat`'s: the machine's line, 64 processors' and five counts.
+const STAT_FRAMES: u64 = 2
 /// The most devices /proc/pax-io lists by name with blocks given up (those with the most; the rest are counted).
 const GIVEN_LINES: u64 = 16
 /// The most bytes of a device's name /proc/pax-io writes: kernel/block's names, a stem of at most 128 bytes, a `p`
@@ -207,9 +213,9 @@ var gen_failed: u64 = 0
 var text_refused: u64 = 0
 
 /// How many entries there are; also `NONE`'s value.
-pub const ENTRIES: u64 = 77
+pub const ENTRIES: u64 = 81
 /// No entry.
-pub const NONE: u64 = 77
+pub const NONE: u64 = 81
 /// px44: entries 22 to 25 are `/proc/sys/fs/protected_hardlinks`,
 /// `_symlinks`, `_regular` and `_fifos` (ruling #75 R7: on, fixed).
 const PROTECTED: u64 = 22
@@ -334,6 +340,13 @@ pub const PAXFSTAB: u64 = 69
 /// `/proc/pax-held`: the kernel lock's held counter (kernel/klock's header): each processor's fresh takes of the lock
 /// by class, the timed ones' cycles, and the waits made holding it, in `/proc`, read-only, every account's to read.
 pub const PAXHELD: u64 = 70
+/// `/proc/version` (proc_version(5)): the kernel's name, release and version, `/proc/sys/kernel`'s three texts in a line.
+pub const VERSION: u64 = 77
+/// `/proc/uptime`, `/proc/loadavg` and `/proc/stat` (proc_uptime(5), proc_loadavg(5), proc_stat(5)), which a monitor
+/// reads each second: counters alone, no walk of the processes.
+pub const UPTIME: u64 = 78
+pub const LOADAVG: u64 = 79
+pub const STAT: u64 = 80
 const BDEV: u64 = 0x1800
 const CBDEV: u64 = 0x1801
 const BIDENT: u64 = 0x1802 // disk/device directory (IDENTIFY strings)
@@ -347,6 +360,7 @@ const PTID: u64 = 0x1822 // slot + 1 in bits 40..46, pid still in 16..39
 pub const TMEM: u64 = 0x1823
 const TSTATUS: u64 = 0x1824 // px102: task/<tid>/status, one thread's
 const TSTAT: u64 = 0x1825 // task/<tid>/stat
+pub const PSTATM: u64 = 0x1826 // <pid>/statm; self's is the reader's
 const A_DEV: u64 = 0
 const A_SIZE: u64 = 1
 const A_RO: u64 = 2
@@ -367,7 +381,6 @@ pub const ROOT: u64 = 0xffff
 
 // Scheduling settings stored by kernel/process. The group shares them;
 // the normal priority reported here is not yet a scheduling weight.
-pub const A_NICE: u64 = 202
 pub const A_POLICY: u64 = 203
 pub const A_RTPRIO: u64 = 204
 
@@ -416,6 +429,11 @@ const G_PAXCPUS: u64 = 34
 const G_PAXIO: u64 = 41 // px261
 const G_PAXREADY: u64 = 45 // pax#1092 (42 to 44 are test builds')
 const G_UTS: u64 = 46
+const G_VERSION: u64 = 47
+const G_STATM: u64 = 48
+const G_UPTIME: u64 = 49
+const G_LOADAVG: u64 = 50
+const G_SYSTEM: u64 = 51 // /proc/stat
 const G_PAXSEC: u64 = 35 // px146
 const G_JBD2INFO: u64 = 36 // px162
 const G_DEVLINK: u64 = 37 // px162: a link kernel/files reads and follows
@@ -548,7 +566,7 @@ pub fn set(r: u64, v: u64) -> bool {
 /// a listing lists): those below PIDDIR, and px55's `/proc/sys/kernel`
 /// and its `core_pattern`.
 pub fn fixed(e: u64) -> bool {
-    e < PIDDIR || uts_file(e) || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
+    e < PIDDIR || uts_file(e) || e == KERNEL || e == CORE_PATTERN || e == PARTITIONS || e == MOUNTSLINK || e == SYSBLOCK || e == SYSCLASS || e == SYSCLASSBLOCK || e == PTYDIR || e == PTYNR || e == PTYMAX || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == DMESG_RESTRICT || e == PRINTK || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= VERSION && e <= STAT) || (e >= PROCFSDIR && e <= SYSDEVBLOCK)
 }
 
 /// px79: the reference of kernel/block device `d`'s entry `e` (BDEV,
@@ -827,7 +845,11 @@ pub fn name(e: u64) -> str {
     if e == HOSTNAME { return "hostname" }
     if e == OSTYPE { return "ostype" }
     if e == OSRELEASE { return "osrelease" }
-    if e == OSVERSION { return "version" }
+    if e == OSVERSION || e == VERSION { return "version" }
+    if e == PSTATM { return "statm" }
+    if e == UPTIME { return "uptime" }
+    if e == LOADAVG { return "loadavg" }
+    if e == STAT { return "stat" }
     if e == PTYDIR { return "pty" } // px111
     if e == DMESG_RESTRICT { return "dmesg_restrict" } // px130
     if e == PRINTK { return "printk" }
@@ -1002,7 +1024,7 @@ pub fn parent(r: u64) -> u64 {
     }
     if e == BIDENT { return dev_ref(dev_of(r), BDEV) }
     if e >= BATTR && e < BATTR + 9 { return dev_ref(dev_of(r), if e == BATTR + A_MODEL || e == BATTR + A_SERIAL { BIDENT } else { BDEV }) }
-    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY { return 0 }
+    if e == 1 || e == 4 || e == 16 || e == 19 || e == PIDDIR || e == PARTITIONS || e == MOUNTSLINK || e == PAXBOOT || e == PAXBOOTLOG || e == PAXLAT || e == PAXRAND || e == PAXCPUS || e == PAXSEC || e == CMDLINE || e == PAXFSTAB || e == PAXHELD || e == PAXIO || e == PAXREADY || (e >= VERSION && e <= STAT) { return 0 }
     if e == 2 || e == 3 || e == 21 || e == SCMDLINE || e == SENVIRON || e == SSTAT || e == SLIMITS || e == SMOUNTS || e == SMOUNTINFO { return 1 }
     if e == KERNEL { return 4 } // px55
     if e == CORE_PATTERN || e == PTYDIR || e == DMESG_RESTRICT || e == PRINTK { return KERNEL } // px130: dmesg_restrict, printk
@@ -1015,7 +1037,7 @@ pub fn parent(r: u64) -> u64 {
     if isfd { return (pid_of(r) << 16) | PFD }
     let (isfi, _m) = fi_of(r)
     if isfi { return (pid_of(r) << 16) | PFDINFO } // px50
-    if e == PCMDLINE || e == PENVIRON || e == PFD || e == PFDINFO || e == PSTAT || e == PLIMITS || e == PMOUNTS || e == PMOUNTINFO { return pid_dir(pid_of(r)) }
+    if e == PCMDLINE || e == PENVIRON || e == PFD || e == PFDINFO || e == PSTAT || e == PSTATM || e == PLIMITS || e == PMOUNTS || e == PMOUNTINFO { return pid_dir(pid_of(r)) }
     if e == 5 || e == 17 { return 4 }
     if e == 6 { return 5 }
     if e == 18 || (e >= PROTECTED && e < PROTECTED + 4) { return 17 }
@@ -1044,6 +1066,11 @@ fn gen(r: u64) -> u64 {
     if e == SENVIRON || e == PENVIRON { return G_ENVIRON }
     if e == SSTAT || e == PSTAT || e == TSTAT { return G_STAT }
     if uts_file(e) { return G_UTS }
+    if e == VERSION { return G_VERSION }
+    if e == UPTIME { return G_UPTIME }
+    if e == LOADAVG { return G_LOADAVG }
+    if e == STAT { return G_SYSTEM }
+    if e == PSTATM { return G_STATM }
     if e == CORE_PATTERN { return G_CORE_PATTERN } // px55
     if e == PTYNR { return G_PTYNR } // px111
     if e == PTYMAX { return G_PTYMAX }
@@ -1130,7 +1157,7 @@ pub fn mode(r: u64) -> u64 {
 pub fn owner(r: u64, area: u64, which: int) -> u64 {
     let e = entry(r)
     let isfd = desc_of(r) != FDS_MAX
-    let per = e == PMEM || e == TMEM || e == TSTATUS || e == TSTAT || e == PTASK || e == PTID || e == 2 || e == 3 || e == 21 || e == PSTATUS || e == PSETGROUPS || e == SCMDLINE || e == SENVIRON || e == PCMDLINE || e == PENVIRON || e == PFD || e == SSTAT || e == PSTAT || e == SLIMITS || e == PLIMITS || e == SMOUNTS || e == SMOUNTINFO || e == PMOUNTS || e == PMOUNTINFO || isfd
+    let per = e == PMEM || e == TMEM || e == TSTATUS || e == TSTAT || e == PTASK || e == PTID || e == 2 || e == 3 || e == 21 || e == PSTATUS || e == PSETGROUPS || e == SCMDLINE || e == SENVIRON || e == PCMDLINE || e == PENVIRON || e == PFD || e == SSTAT || e == PSTAT || e == PSTATM || e == SLIMITS || e == PLIMITS || e == SMOUNTS || e == SMOUNTINFO || e == PMOUNTS || e == PMOUNTINFO || isfd
     if e != 1 && e != PIDDIR && e != PFDINFO && !per {
         return 0
     }
@@ -1263,7 +1290,7 @@ pub fn child_at(d: u64, k: u64) -> u64 {
     }
     if d != ROOT && entry(d) == PIDDIR {
         // px45: status, setgroups, cmdline, environ, fd (kernel/files lists fd's own); px48: stat; px50: fdinfo; px55: limits
-        let e = if k == 0 { PSTATUS } else if k == 1 { PSETGROUPS } else if k == 2 { PCMDLINE } else if k == 3 { PENVIRON } else if k == 4 { PFD } else if k == 5 { PSTAT } else if k == 6 { PFDINFO } else if k == 7 { PLIMITS } else if k == 8 { PMOUNTS } else if k == 9 { PMOUNTINFO } else if k == 10 { PMEM } else if k == 11 { PTASK } else { NONE }
+        let e = if k == 0 { PSTATUS } else if k == 1 { PSETGROUPS } else if k == 2 { PCMDLINE } else if k == 3 { PENVIRON } else if k == 4 { PFD } else if k == 5 { PSTAT } else if k == 6 { PFDINFO } else if k == 7 { PLIMITS } else if k == 8 { PMOUNTS } else if k == 9 { PMOUNTINFO } else if k == 10 { PMEM } else if k == 11 { PTASK } else if k == 12 { PSTATM } else { NONE }
         return if e == NONE { NONE } else { (pid_of(d) << 16) | e }
     }
     var e: u64 = 0
@@ -1287,6 +1314,7 @@ pub fn child_at(d: u64, k: u64) -> u64 {
         if seen + 5 == k { return SMOUNTINFO }
         if seen + 6 == k { return (sched.self_pid() << 16) | PMEM }
         if seen + 7 == k { return (sched.self_pid() << 16) | PTASK }
+        if seen + 8 == k { return sched.self_pid() << 16 | PSTATM }
         return NONE
     }
     if d != 0 {
@@ -2860,6 +2888,7 @@ fn frames_of(g: u64) -> u64 {
     if g == G_PAXCPUS { return PAXCPUS_FRAMES }
     if g == G_PAXHELD { return PAXHELD_FRAMES }
     if g == G_PAXIO { return PAXIO_FRAMES }
+    if g == G_SYSTEM { return STAT_FRAMES }
     1
 }
 
@@ -3377,7 +3406,7 @@ fn stat(base: u64, s: u64, area: u64, t: u64, group: bool) -> u64 {
     k = put_b(base, k, 32)
     k = put_dec(base, k, stime)
     k = put_s(base, k, " 0 0 ") // cutime, cstime
-    let nice = word(area, A_NICE)
+    let nice = word(area, sched.A_NICE)
     let rt = word(area, A_RTPRIO) // zero unless FIFO or RR
     if rt != 0 {
         k = put_sdec(base, k, !rt) // -1 - rt
@@ -3425,6 +3454,111 @@ fn stat(base: u64, s: u64, area: u64, t: u64, group: bool) -> u64 {
     // delayacct_blkio_ticks guest_time cguest_time start_data end_data
     // start_brk arg_start arg_end env_start env_end exit_code
     put_s(base, k, " 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n")
+}
+
+/// `v` hundredths as `W.HH`.
+fn put_hundredths(base: u64, at: u64, v: u64) -> u64 {
+    var k = put_dec(base, at, v / 100)
+    k = put_b(base, k, 46)
+    k = put_b(base, k, 48 + v / 10 % 10)
+    put_b(base, k, 48 + v % 10)
+}
+
+/// `/proc/loadavg` (proc_loadavg(5)): the averages kernel/load keeps, the threads runnable now over the threads there
+/// are, and the newest one's number.
+fn loadavg(base: u64) -> u64 {
+    var k: u64 = 0
+    var i: u64 = 0
+    while i < 3 {
+        k = put_hundredths(base, k, load.hundredths(i))
+        k = put_b(base, k, 32)
+        i += 1
+    }
+    let (runnable, _disk, threads) = sched.load_counts()
+    k = put_dec(base, k, runnable)
+    k = put_b(base, k, 47)
+    k = put_dec(base, k, threads)
+    k = put_b(base, k, 32)
+    k = put_dec(base, k, sched.newest_pid())
+    put_b(base, k, 10)
+}
+
+/// `/proc/stat` (proc_stat(5)): a line for the machine and one for each processor that runs threads, in clock ticks of
+/// 10 ms: user, nice, system, idle, iowait, irq, softirq, steal, guest, guest_nice, the last five 0 (kernel/times: an
+/// interrupt's time stays with what it interrupted, and PAX is told of no stolen time and runs no guests); then the
+/// switches made, the boot's time, the processes and threads made since, and those that run and wait for a disk now.
+/// proc_stat(5)'s `page`, `swap`, `intr` and `softirq` lines are left out: PAX keeps no such sums.
+fn system_stat(base: u64) -> u64 {
+    var n = put_s(base, 0, "cpu ")
+    n = put_times(base, n, smp.MAX)
+    let total = smp.bound()
+    var made: u64 = 0
+    var i: u64 = 0
+    while i < total {
+        if smp.runs(i) {
+            n = put_s(base, n, "cpu")
+            n = put_dec(base, n, i)
+            n = put_times(base, n, i)
+            made += times.switches(i)
+        }
+        i += 1
+    }
+    let (runnable, disk, _threads) = sched.load_counts()
+    n = put_s(base, n, "ctxt ")
+    n = put_dec(base, n, made)
+    n = put_s(base, n, "\nbtime ")
+    n = put_dec(base, n, rtc.boot_epoch())
+    n = put_s(base, n, "\nprocesses ")
+    n = put_dec(base, n, sched.newest_pid())
+    n = put_s(base, n, "\nprocs_running ")
+    n = put_dec(base, n, runnable)
+    n = put_s(base, n, "\nprocs_blocked ")
+    n = put_dec(base, n, disk)
+    n = put_b(base, n, 10)
+    n
+}
+
+/// Processor `i`'s ten columns and a newline, or with `i` smp.MAX the machine's.
+fn put_times(base: u64, at: u64, i: u64) -> u64 {
+    var n = at
+    n = put_b(base, n, 32)
+    n = put_dec(base, n, time_of(i, times.USER))
+    n = put_b(base, n, 32)
+    n = put_dec(base, n, time_of(i, times.NICE))
+    n = put_b(base, n, 32)
+    n = put_dec(base, n, time_of(i, times.SYSTEM))
+    n = put_b(base, n, 32)
+    n = put_dec(base, n, time_of(i, times.IDLE))
+    n = put_b(base, n, 32)
+    n = put_dec(base, n, time_of(i, times.DISK))
+    n = put_s(base, n, " 0 0 0 0 0\n")
+    n
+}
+
+fn time_of(i: u64, k: u64) -> u64 {
+    if i == smp.MAX { sched.cpus_ns(k) / 10000000 } else { sched.cpu_ticks(i, k) }
+}
+
+/// `/proc/<pid>/statm` (proc_pid_statm(5)), in pages: size, resident, shared, text, lib, data and dt, of the space
+/// `status` measures, so the two agree: size and resident are its VmSize and VmRSS, shared its RssFile and RssShmem,
+/// counted from the mappings (kernel/vm's `sizes`). text is 0: PAX does not keep where a program's code ends, and
+/// VmExe says 0 too. lib and dt are 0 as proc_pid_statm(5) has them since Linux 2.6. data is the space that is not a
+/// file's or shared memory's resident page. A process that has ended has no space: seven zeros.
+fn statm(base: u64, s: u64) -> u64 {
+    let space = sched.proc_word(s, 3)
+    let (mw, ms) = sched.mm_take_end(s) // as `status`
+    let pages = if space == 0 { 0 } else { paging.user_pages(space) }
+    let (size, file, shmem) = space_sizes(s, space, pages)
+    sched.mm_give(mw, ms)
+    let theirs = file + shmem
+    var k = put_dec(base, 0, size)
+    k = put_b(base, k, 32)
+    k = put_dec(base, k, pages)
+    k = put_b(base, k, 32)
+    k = put_dec(base, k, theirs)
+    k = put_s(base, k, " 0 0 ")
+    k = put_dec(base, k, if size > theirs { size - theirs } else { 0 })
+    put_s(base, k, " 0\n")
 }
 
 /// px55: `s` and blanks to `w` columns (none when `s` is as long).
@@ -3557,7 +3691,7 @@ fn strings(base: u64, area: u64, which: int, space: u64) -> u64 {
 pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64) -> (u64, u64) {
     let g = gen(r)
     var slot = sched.SLOTS
-    if g == G_PSTATUS || g == G_STATUS || g == G_STAT || ((g == G_SETGROUPS || g == G_CMDLINE || g == G_ENVIRON || g == G_LIMITS) && pid_of(r) != 0) {
+    if g == G_PSTATUS || g == G_STATUS || g == G_STAT || g == G_STATM || ((g == G_SETGROUPS || g == G_CMDLINE || g == G_ENVIRON || g == G_LIMITS) && pid_of(r) != 0) {
         slot = sched.proc_slot(if pid_of(r) == 0 { sched.self_pid() } else { pid_of(r) })
         if slot == sched.SLOTS { return (0, 1) }
     }
@@ -3587,6 +3721,24 @@ pub fn make(r: u64, area: u64, umask: u64, fds: u64, files: u64, files_max: u64)
         n = status(base, slot, area, umask, fds, task)
     } else if g == G_STAT {
         n = stat(base, slot, area, task, entry(r) != TSTAT)
+    } else if g == G_STATM {
+        n = statm(base, slot)
+    } else if g == G_UPTIME {
+        n = put_hundredths(base, 0, timer.mono_ns() / 10000000)
+        n = put_b(base, n, 32)
+        n = put_hundredths(base, n, sched.cpus_ns(times.IDLE) / 10000000)
+        n = put_b(base, n, 10)
+    } else if g == G_LOADAVG {
+        n = loadavg(base)
+    } else if g == G_SYSTEM {
+        n = system_stat(base)
+    } else if g == G_VERSION {
+        n = put_s(base, 0, uts.SYSNAME)
+        n = put_s(base, n, " version ")
+        n = put_s(base, n, uts.RELEASE)
+        n = put_b(base, n, 32)
+        n = put_s(base, n, uts.VERSION)
+        n = put_b(base, n, 10)
     } else if g == G_MEMINFO {
         n = meminfo(base)
     } else if g == G_FILENR {

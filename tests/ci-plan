@@ -408,6 +408,8 @@ expect("P2 the musl probes' builder is mpx5-forks' alone (px88)", plan(["tools/m
 # it with @user.
 expect("P2 the rates probes reach mpx5-rates (and mpx5-users, which reads user/elf) (px108)",
        plan(["user/elf/bench.c", "user/elf/ptime.c"], **pr), "pr", ["mpx5-rates", "mpx5-users"])
+expect("P2 the monitor rows' files are mpx5-monitor's alone",
+       plan(["tests/mpx5-monitor.d/monitor.c", "tests/mpx5-monitor"], **pr), "pr", ["mpx5-monitor"])
 expect("P2 the rates probes' builder is mpx5-rates' alone (px108)", plan(["tools/mkbench"], **pr), "pr", ["mpx5-rates"])
 # px129: the console's timing probes and their builder are mpx3-conspeed's (the probes' sources
 # mpx5-users' too, which reads user/elf); its streams and rows are its own by the derivation.

@@ -2518,3 +2518,27 @@ look again. Narrowing one requires covering all the observers in the right colum
 `tests/mpx6-latency.d/flock-wait.c` checks release by unlock, downgrade and last close. It measures a lock and
 unlock with 0, 20 and 200 unrelated readers, and counts each reader's voluntary switches. Each read should
 block once, even while the file is locked and unlocked repeatedly.
+
+## What a monitor reads each second
+
+| File | What it says on PAX |
+|---|---|
+| `/proc/uptime` | the time since the boot (CLOCK_MONOTONIC), and the idle time of every processor that runs threads, added up |
+| `/proc/loadavg` | the threads running, queued or uninterruptible, averaged over 1, 5 and 15 minutes; the threads runnable now over the threads there are; the newest one's number |
+| `/proc/stat` | each processor's time as user, nice, system, idle and iowait in ticks of 10 ms, then `ctxt`, `btime`, `processes`, `procs_running` and `procs_blocked`. irq, softirq, steal, guest and guest_nice are 0. No `intr`, `softirq`, `page` or `swap` line: PAX keeps no such sums |
+| `/proc/version` | `/proc/sys/kernel`'s `ostype`, `osrelease` and `version` in one line |
+| `/proc/PID/statm` | in pages: size and resident as `status` has them, and shared, its RssFile and RssShmem. text is 0, as `status`'s VmExe is: PAX does not keep where a program's code ends |
+
+The first three are made from counters and never walk the threads, so their cost grows with the processors alone.
+
+`times/` holds the processors' time. Each processor tiles its own: at a switch, a tick, and a disk wait's start and
+end, the cycles since the last such point go to one kind, so the kinds add up to the time that passed. A program's slice
+is split at its end: the cycles its system calls noted are system, the rest its own.
+A processor that sits idle does this at its own tick, so a reader is at most a tick behind and never compares two
+processors' counters.
+
+`load/` holds the load. A look at the tick would come just after the tick has woken the sleepers, and four threads that
+each run 2 ms in 20 would read as 4. So the count is added up over time: a thread that starts or stops to count
+notes when, in two words on a line that every wait and wake writes already. CPU 0 folds each five seconds' mean into the
+averages. The change is made where a thread's state is written (`sched`'s `put_field`), so no path into or out of a wait
+can miss it. `tests/mpx5-monitor` holds all of this to what a probe did, beside a Linux guest.

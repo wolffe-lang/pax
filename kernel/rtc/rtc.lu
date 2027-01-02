@@ -75,6 +75,21 @@ fn days(y: u64, m: u64, d: u64) -> u64 {
     era * 146097 + doe - 719468
 }
 
+/// The date, in seconds since the epoch, at tick 0: CLOCK_REALTIME less the time since the boot.
+var at_boot: u64 = 0
+
+/// Keep it (kernel/user's `start`, once, before the first program).
+pub fn keep_boot_epoch(v: u64) {
+    // # Safety: written once by the boot thread, before anything reads it.
+    unsafe { at_boot = v }
+}
+
+/// /proc/stat's `btime`.
+pub fn boot_epoch() -> u64 {
+    // # Safety: as `keep_boot_epoch`.
+    unsafe { at_boot }
+}
+
 /// Seconds since the epoch by the real-time clock; 0 when it cannot be
 /// read. IF clear or set: nothing here is shared.
 pub fn read() -> u64 {

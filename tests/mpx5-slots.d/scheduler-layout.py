@@ -74,15 +74,25 @@ def check(source, assembly):
     return errors
 
 
+def load_states(source, load):
+    """kernel/load names kernel/sched's states by number: each the same there, and the bits it counts those it says."""
+    number = lambda text: {k: int(v) for k, v in re.findall(r"^(?:pub )?const (\w+): u64 = (\d+)\b", text, re.M)}
+    there, here = number(source), number(load)
+    errors = ["kernel/load's %s is not kernel/sched's" % k for k in ("FREE", "VFORK", "IDLE") if here.get(k) != there.get(k)]
+    if "const COUNTS: u64 = 1 << %s | 1 << %s | 1 << VFORK\n" % (there.get("READY"), there.get("RUNNING")) not in load:
+        errors.append("kernel/load does not count READY, RUNNING and VFORK")
+    return errors
+
+
 def main():
     args = sys.argv[1:]
     selftest = args[:1] == ["--selftest"]
     if selftest:
         args = args[1:]
-    if len(args) != 2:
+    if len(args) != 3:
         return 2
-    source, assembly = (Path(p).read_text() for p in args)
-    errors = check(source, assembly)
+    source, assembly, load = (Path(p).read_text() for p in args)
+    errors = check(source, assembly) + load_states(source, load)
     if selftest and not errors:
         variants = [(source.replace("const S_TOP: u64 = 28", "const S_TOP: u64 = 25"), assembly),
                     (source.replace("const BITMAP_WORDS: u64 = 16", "const BITMAP_WORDS: u64 = 1"), assembly),
@@ -101,7 +111,10 @@ def main():
                                     "store_field(t, offset_of(Thread, state), DEAD)"), assembly),
                     (source.replace("    trace_state.clear(s)", "    put_slot_word(s, W_FBUCKET, 0)"), assembly)]
         assert all(check(s, a) for s, a in variants), "a broken layout was accepted"
-        print("PASS slots-scheduler-layout-selftest: fifteen invalid layouts or transitions rejected")
+        moved = [(source.replace("const %s: u64 = " % k, "const %s: u64 = 4" % k), load)
+                 for k in ("FREE", "VFORK", "IDLE", "READY", "RUNNING")]
+        assert all(load_states(s, l) for s, l in moved), "a state renumbered in kernel/sched alone was accepted"
+        print("PASS slots-scheduler-layout-selftest: fifteen invalid layouts or transitions and five renumbered states rejected")
     for error in errors:
         print("FAIL slots-scheduler-layout: " + error)
     if not errors:

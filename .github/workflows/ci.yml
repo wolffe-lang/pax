@@ -2271,6 +2271,83 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # What a monitor reads each second (/proc/uptime, loadavg, stat, version and
+  # PID/statm): one static probe on PAX and as process 1 of a Linux guest, both
+  # logs held to the same rows, then the time of one read of each file with
+  # 1,000 threads at 16 processors: tests/mpx5-monitor. The guest's kernel is
+  # Ubuntu's, fetched and checked by tools/fetch-usb-linux.
+  mpx5-monitor:
+    needs: [plan, runner-packages]
+    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-monitor')
+    env:
+      PAX_LEGS: ${{ needs.plan.outputs.legs }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 120 || needs.plan.outputs.tier == 'partial' && 120 || 90 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache/restore@v4
+        id: runner-debs
+        with:
+          path: .pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+
+      - name: qemu, ovmf, xorriso, clang, lld, binutils, gcc (apt)
+        timeout-minutes: 25
+        env:
+          RUNNER_DEBS_HIT: ${{ steps.runner-debs.outputs.cache-hit }}
+        run: |
+          python3 -I tools/ci-packages install .pax-runner-debs qemu-system-x86 ovmf xorriso clang lld binutils gcc libc6-dev
+          qemu-system-x86_64 --version
+          clang --version
+          gcc --version | head -n 1
+          dpkg -s libc6 | grep -E '^(Package|Version):'
+          uname -sr
+          nproc
+          ls -l /dev/kvm || true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .pax-cache/limine-*
+          key: mpx5-monitor-${{ hashFiles('boot/limine.pin') }}
+
+      - name: wolf at the pin (the release archive, by digest)
+        run: |
+          bin=$(tools/fetch-wolf)
+          echo "PAX_WOLF=$bin" >> "$GITHUB_ENV"
+          "$bin" --version
+
+      - name: fetch limine (by digest)
+        run: tools/fetch-limine
+
+      - name: the Linux guest's kernel (from the archive, by the digest in its signed list)
+        timeout-minutes: 12
+        run: |
+          timeout --kill-after=10s 660 tools/fetch-usb-linux "$PWD/build/usb-linux"
+          python3 -I -c 'import json; print("PAX_LINUX_KERNEL="+json.load(open("build/usb-linux/inputs.json"))["kernel"])' >> "$GITHUB_ENV"
+
+      - name: the files a monitor reads, on PAX and in a Linux guest; the plan's legs
+        env:
+          PAX_REQUIRE_LINUX: "1"
+        run: tests/mpx5-monitor $PAX_LEGS
+
+      - name: keep both sides' logs and the boots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pax-mpx5-monitor
+          path: |
+            build/mpx5-monitor/*.log
+            build/mpx5-monitor/*/*.log
+            build/mpx5-monitor/*/*.verdict
+            build/mpx5-monitor/*/*.halt
+            build/mpx5-monitor/*/*.meta
+          retention-days: 14
+          if-no-files-found: warn
+
   # The VM instrument: what fork, exec and anonymous memory cost a process, in
   # frames and minor faults, PAX against this runner's Linux. One freestanding
   # probe (user/elf/vmprobe.c, tools/mkvmprobe: clang and lld, no C library) a
@@ -8734,6 +8811,7 @@ jobs:
       - mpx6-noreplace
       - mpx5-forks
       - mpx5-rates
+      - mpx5-monitor
       - mpx6-vm
       - mpx5-trace
       - mpx5-pty
