@@ -79,7 +79,8 @@ def replay(repo, work, reference=None, paxpart=None, mount_pair=None):
     write(inputs / 'games/pack.source.tar.gz', b'source')
     write(inputs / 'games/pack.engine.source.tar.gz', b'engine')
     write(inputs / 'games/games.sha256', f'{sha(b"game")} pack\n'.encode())
-    for path in ['installer/pax-install', 'installer/pax-upgrade', 'limine/limine',
+    for path in ['installer/pax-install', 'installer/pax-upgrade', 'installer/pax-finish',
+                 'installer/pax-finish-paxfat', 'limine/limine',
                  'diskprobe/reboot', 'disktools/paxgpt', 'disktools/paxfat', 'disktools/paxext2',
                  'bootstatus/pax-boot-status', 'dmesg/dmesg', 'logd/logd', 'logd/last',
                  'boot/pax', 'boot/limine/limine-bios.sys', 'boot/EFI/BOOT/BOOTX64.EFI',

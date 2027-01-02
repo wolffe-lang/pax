@@ -123,6 +123,16 @@ install_fstatfs_type:
 1:  addq $128, %rsp
     ret
 .size install_fstatfs_type,.-install_fstatfs_type
+.globl install_power
+.type install_power,@function
+install_power:
+    movq %rdi, %rdx
+    movl $0xfee1dead, %edi
+    movl $672274793, %esi
+    movl $169, %eax
+    syscall
+    ret
+.size install_power,.-install_power
 .bss
 .align 16
 install_path: .zero 4096

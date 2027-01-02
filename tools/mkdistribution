@@ -183,6 +183,7 @@ done
 # Installer and formatters are built from this same checkout, not the old ISO.
 "$PAX_ROOT/tools/mkinstall" "$out/installer"
 "$PAX_ROOT/tools/mkinstall" "$out/installer" upgrade # px115: pax-upgrade, beside it
+"$PAX_ROOT/tools/mkinstall" "$out/installer" finish # pax-finish: what a decided upgrade's boot entry runs
 "$PAX_ROOT/tools/mkdisktools" "$out/disktools"
 "$PAX_ROOT/tools/mklimine-static" "$out/limine"
 "$PAX_ROOT/tools/mkdiskprobe" "$out/diskprobe"
