@@ -26,8 +26,13 @@
      init_await(fd)               poll(2), 7, for POLLPRI on it, without
                                   end; then exit_group(2): 0 for a change,
                                   1 for anything else. The watcher's life
-     init_dup2(from, to)          dup2(2), 33: a session's terminal as its
-                                  descriptors 0, 1 and 2
+     init_look(fd)                pread(2), 17, of that file from its
+                                  start, the bytes kept here: how many
+     init_look_byte(i)            byte i of them (i < 16)
+     init_tty_byte(i, b)          byte i (i < 31) of the path init_take opens
+     init_take()                  open(2), 2, for reading and writing of
+                                  that path, and dup2(2), 33, to 0, 1 and 2:
+                                  a session's terminal. 0, or the errno
      init_uname()                 uname(2), 63, into the utsname kept here
      init_uname_byte(i)           its release's byte i (i < 65): the boot's
                                   login record names the kernel (px133's
@@ -164,13 +169,61 @@ init_await:
         hlt
         .size init_await, . - init_await
 
-        .globl init_dup2
-        .type init_dup2, @function
-init_dup2:
-        movl    $33, %eax
+        .globl init_look
+        .type init_look, @function
+init_look:
+        leaq    init_active_text(%rip), %rsi
+        movl    $16, %edx
+        xorl    %r10d, %r10d            /* from the start */
+        movl    $17, %eax
         syscall
         ret
-        .size init_dup2, . - init_dup2
+        .size init_look, . - init_look
+
+        .globl init_look_byte
+        .type init_look_byte, @function
+init_look_byte:
+        leaq    init_active_text(%rip), %rax
+        movzbl  (%rax,%rdi), %eax
+        ret
+        .size init_look_byte, . - init_look_byte
+
+        .globl init_tty_byte
+        .type init_tty_byte, @function
+init_tty_byte:
+        leaq    init_tty(%rip), %rax
+        movb    %sil, (%rax,%rdi)
+        ret
+        .size init_tty_byte, . - init_tty_byte
+
+        .globl init_take
+        .type init_take, @function
+init_take:
+        leaq    init_tty(%rip), %rdi
+        movl    $2, %esi                /* O_RDWR: of a session's leader, its terminal too */
+        xorl    %edx, %edx
+        movl    $2, %eax
+        syscall
+        testq   %rax, %rax
+        js      3f
+        movq    %rax, %r8               /* the system calls below keep %r8 */
+        xorl    %esi, %esi
+1:      movq    %r8, %rdi
+        movl    $33, %eax
+        syscall
+        testq   %rax, %rax
+        js      3f
+        incl    %esi
+        cmpl    $3, %esi
+        jne     1b
+        cmpq    $2, %r8
+        jbe     2f
+        movq    %r8, %rdi
+        movl    $3, %eax
+        syscall
+2:      xorl    %eax, %eax
+3:      ret
+        .size init_take, . - init_take
 
         .globl init_uname
         .type init_uname, @function
@@ -205,6 +258,10 @@ init_tc:
         .zero   64
 init_st:
         .zero   8
+init_active_text:
+        .zero   16
+init_tty:
+        .zero   32
 init_uts:
         .zero   390
 

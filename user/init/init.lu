@@ -136,7 +136,10 @@ extern "c" fn init_mount_run() -> int
 extern "c" fn init_reboot(cmd: int) -> int
 extern "c" fn init_active() -> int
 extern "c" fn init_await(fd: int)
-extern "c" fn init_dup2(from: int, to: int) -> int
+extern "c" fn init_look(fd: int) -> int
+extern "c" fn init_look_byte(i: int) -> int
+extern "c" fn init_tty_byte(i: int, b: int)
+extern "c" fn init_take() -> int
 extern "c" fn init_uname() -> int
 extern "c" fn init_uname_byte(i: int) -> int
 
@@ -224,9 +227,18 @@ fn active_await(fd: int) {
     unsafe { init_await(fd) }
 }
 
-fn dup2(from: int, to: int) -> int {
-    // # Safety: as above.
-    unsafe { init_dup2(from, to) }
+/// The bytes of the file of the terminal shown, open as `fd`; "" when it
+/// cannot be read. `fd` is the system's own number, which no `fs_` call
+/// takes: those number the files they opened themselves.
+fn active_text(fd: int) -> str {
+    // # Safety: as above; at most 16 bytes go to init.S's own buffer.
+    let n = unsafe { init_look(fd) }
+    var b = List[byte]()
+    for i in 0..n {
+        // # Safety: i < n <= 16, inside that buffer.
+        (mut b).push(unsafe { init_look_byte(i) } as byte)
+    }
+    str_from_utf8(b) else ""
 }
 
 /// The kernel's release, uname(2)'s third field (init.S keeps the
@@ -348,10 +360,7 @@ struct Watch {
 
 /// The number of the terminal shown, read from `fd`; 0 when it cannot be.
 fn shown(fd: int) -> int {
-    let b = fs_read_at(fd, 0, 16) else |_| {
-        return 0
-    }
-    let text = str_from_utf8(b) else ""
+    let text = active_text(fd)
     if !text.starts_with("tty") || !text.ends_with("\n") {
         return 0
     }
@@ -370,6 +379,11 @@ fn watch_step(mut w: Watch, mut ts: List[Terminal]) -> int {
         return LOOK_MS
     }
     let n = shown(w.woken)
+    w.began = now_ms()
+    if n == 0 {
+        watch_later(mut w) // unread, the file would wake a watcher at once, for ever
+        return LOOK_MS
+    }
     var served = n < 2
     for i in 0..ts.len {
         served = served || ts[i].number == n
@@ -377,7 +391,6 @@ fn watch_step(mut w: Watch, mut ts: List[Terminal]) -> int {
     if !served {
         (mut ts).push(terminal(n, "tty{n}"))
     }
-    w.began = now_ms()
     let (pid, _h) = os_fork() else |_| {
         watch_later(mut w)
         return LOOK_MS
@@ -859,18 +872,18 @@ fn start(prog: List[str], n: int) -> int {
 
 /// The terminal at `path` as descriptors 0, 1 and 2, in a session's child.
 fn take_terminal(path: str) -> bool {
-    let fd = fs_open_mode(path, 3) else |e| {
-        eprint("init: {path}: not opened ({e})")
-        return false
+    let b = path.bytes()
+    for i in 0..b.len {
+        // # Safety: as above; a path of /dev/tty and a number is shorter
+        // than init.S's buffer, whose last byte stays 0.
+        unsafe { init_tty_byte(i, b[i] as int) }
     }
-    var all = true
-    for to in 0..3 {
-        all = all && dup2(fd, to) == to
+    // # Safety: as above.
+    let r = unsafe { init_take() }
+    if r < 0 {
+        eprint("init: {path}: not opened ({r})")
     }
-    if fd > 2 {
-        close_fd(fd)
-    }
-    all
+    r == 0
 }
 
 /// The console's line as login's records name it (`console`): what standard
