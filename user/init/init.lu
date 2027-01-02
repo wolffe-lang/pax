@@ -285,7 +285,7 @@ fn main() -> int {
     if services_mode() == "alpha" {
         k = alpha_first()
     }
-    var h = Hooks { paths: List[str](), pid: 0, until: 0 }
+    var h = Hooks { paths: List[str](), at: 0, late: false, pid: 0, until: 0 }
     hooks_add(mut h, if k.on then HOOKS_NO_UNIT else HOOKS_ALL)
     hooks_first(mut h, mut k)
     if k.on {
@@ -293,50 +293,88 @@ fn main() -> int {
         hooks_first(mut h, mut k)
     }
     let _dropped = ioctl(0, TIOCNOTTY, 0)
-    var ts = [terminal(1, line)]
-    var w = Watch { woken: -1, ask: -1, pid: 0, began: 0, due: 0, pause: 0 }
+    var ts = [terminal(1)]
+    var w = Watch { woken: -1, ask: -1, new: 0, pid: 0, began: 0, due: 0, pause: 0 }
     if fs_exists("/dev/tty2") {
         w.woken = active_open()
         w.ask = active_open()
     }
+    // What a turn reads and says is gone with its region; what outlives it
+    // is plain numbers, and is made here, or pid 1 would grow for ever.
     loop {
-        alpha_due(mut k)
-        var look = if hooks_step(mut h) || k.due > 0 then LOOK_MS else 0
-        look = sooner(look, watch_step(mut w, mut ts))
-        var gone = false
-        for i in 0..ts.len {
-            look = sooner(look, serve(mut ts[i], prog, saved, w.ask))
-            gone = gone || ts[i].state == GONE
+        if h.late {
+            h.late = false
+            hooks_add(mut h, HOOKS_UNIT)
         }
-        if gone {
-            ts = still(ts)
+        if w.new > 0 {
+            keep(mut ts, w.new)
+            w.new = 0
         }
-        let p = wait(-1, if look > 0 then WNOHANG else 0)
-        if p > 0 {
-            let st = status()
-            var led = false
-            for i in 0..ts.len {
-                if ts[i].state == RUNS && p == ts[i].leader {
-                    leader_ended(mut ts[i], st)
-                    led = true
-                }
-            }
-            if p == w.pid {
-                watch_ended(mut w, st)
-            } else if !led {
-                ended(p, st, mut h, mut k)
-            }
-        } else if p == 0 {
-            time_sleep_ms(look)
-        } else {
-            for i in 0..ts.len {
-                if p == 0 - ECHILD && ts[i].state == RUNS {
-                    leader_ended(mut ts[i], -1)
-                }
-            }
-            time_sleep_ms(if look > 0 then look else 100)
+        region turn {
+            one_turn(mut ts, mut w, mut h, mut k, prog, line, saved)
         }
     }
+}
+
+/// What is due for the hooks, alpha, the watcher and each terminal, then
+/// one wait: for any child, or until something is due.
+fn one_turn(
+    mut ts: List[Terminal],
+    mut w: Watch,
+    mut h: Hooks,
+    mut k: Keeper,
+    prog: List[str],
+    line: str,
+    saved: bool,
+) {
+    alpha_due(mut k)
+    var look = if hooks_step(mut h) || k.due > 0 then LOOK_MS else 0
+    look = sooner(look, watch_step(mut w, ts))
+    for i in 0..ts.len {
+        look = sooner(look, serve(mut ts[i], prog, saved, w.ask))
+    }
+    if w.new > 0 {
+        return // its line in the table comes before any wait
+    }
+    let p = wait(-1, if look > 0 then WNOHANG else 0)
+    if p > 0 {
+        let st = status()
+        var led = false
+        for i in 0..ts.len {
+            if ts[i].state == RUNS && p == ts[i].leader {
+                leader_ended(mut ts[i], line, st)
+                led = true
+            }
+        }
+        if p == w.pid {
+            watch_ended(mut w, st)
+        } else if !led {
+            ended(p, st, mut h, mut k)
+        }
+    } else if p == 0 {
+        time_sleep_ms(look)
+    } else {
+        for i in 0..ts.len {
+            if p == 0 - ECHILD && ts[i].state == RUNS {
+                leader_ended(mut ts[i], line, -1)
+            }
+        }
+        time_sleep_ms(if look > 0 then look else 100)
+    }
+}
+
+/// Terminal `n` in the table, where one that is gone was, or after them.
+fn keep(mut ts: List[Terminal], n: int) {
+    for i in 0..ts.len {
+        if ts[i].state == GONE {
+            ts[i].number = n
+            ts[i].state = STARTS
+            ts[i].due = 0
+            ts[i].pause = 0
+            return
+        }
+    }
+    (mut ts).push(terminal(n))
 }
 
 /// The shorter of two waits, 0 being none.
@@ -347,11 +385,13 @@ fn sooner(a: int, b: int) -> int {
 /// Terminals nobody has opened (the module's 8): the two open files of the
 /// terminal shown, one the watcher is woken by (`woken`), one only asked
 /// (`ask`), for a read takes the notice of a change away from its own file;
-/// -1 each when there are no more terminals than the console. The watcher's
+/// -1 each when there are no more terminals than the console. A terminal
+/// that is shown and not in the table yet (`new`, 0 none). The watcher's
 /// pid, when it began, and when the next is due after one that was ended.
 struct Watch {
     woken: int,
     ask: int,
+    new: int,
     pid: int,
     began: int,
     due: int,
@@ -371,7 +411,7 @@ fn shown(fd: int) -> int {
 /// With no watcher: a login for the terminal shown, when it has none, then
 /// a watcher. A change after the read wakes it at once, so none is lost.
 /// How many ms until this must be looked at again, 0 when it need not.
-fn watch_step(mut w: Watch, mut ts: List[Terminal]) -> int {
+fn watch_step(mut w: Watch, ts: List[Terminal]) -> int {
     if w.woken < 0 || w.ask < 0 || w.pid > 0 {
         return 0
     }
@@ -386,10 +426,10 @@ fn watch_step(mut w: Watch, mut ts: List[Terminal]) -> int {
     }
     var served = n < 2
     for i in 0..ts.len {
-        served = served || ts[i].number == n
+        served = served || (ts[i].number == n && ts[i].state != GONE)
     }
     if !served {
-        (mut ts).push(terminal(n, "tty{n}"))
+        w.new = n
     }
     let (pid, _h) = os_fork() else |_| {
         watch_later(mut w)
@@ -436,13 +476,12 @@ const GONE: int = 4
 const LOOK_MS: int = 50
 const LOOK_SOON_MS: int = 20
 
-/// A terminal and the session on it: its number, 1 the console, its line in
-/// the login records, the session's leader and when it began, when the state is over, the pause
+/// A terminal and the session on it: its number, 1 the console, the
+/// session's leader and when it began, when the state is over, the pause
 /// after a session that ended at once, and how many processes its hangup
 /// and its SIGKILL met.
 struct Terminal {
     number: int,
-    line: str,
     state: int,
     leader: int,
     began: int,
@@ -452,10 +491,9 @@ struct Terminal {
     killed: int,
 }
 
-fn terminal(n: int, line: str) -> Terminal {
+fn terminal(n: int) -> Terminal {
     Terminal {
         number: n,
-        line: line,
         state: STARTS,
         leader: 0,
         began: 0,
@@ -464,17 +502,6 @@ fn terminal(n: int, line: str) -> Terminal {
         hung: 0,
         killed: 0,
     }
-}
-
-/// The terminals of `ts` that pid 1 still keeps.
-fn still(ts: List[Terminal]) -> List[Terminal] {
-    var out = List[Terminal]()
-    for t in ts {
-        if t.state != GONE {
-            (mut out).push(copy t)
-        }
-    }
-    out
 }
 
 /// What terminal `t` is due for now; then how many ms until it must be
@@ -526,8 +553,8 @@ fn serve(mut t: Terminal, prog: List[str], saved: bool, ask: int) -> int {
 /// The leader of `t`'s session ended with wait status `st` (-1: no child
 /// was left to wait for): the login records, then SIGHUP and SIGCONT to
 /// every process still in the session.
-fn leader_ended(mut t: Terminal, st: int) {
-    session_end(t.line, t.leader, st)
+fn leader_ended(mut t: Terminal, console: str, st: int) {
+    session_end(if t.number == 1 then console else "tty{t.number}", t.leader, st)
     let left = members(t.leader)
     for p in left {
         let _h = kill(p, SIGHUP)
@@ -568,7 +595,7 @@ fn session_over(mut t: Terminal, prog: List[str]) {
         t.pause = PAUSE_MAX_MS
     }
     t.due = now_ms() + t.pause
-    let on = if t.number > 1 then " on {t.line}" else ""
+    let on = if t.number > 1 then " on tty{t.number}" else ""
     say(
         t.number,
         "init: {prog[0]}{on} ended within {QUICK_MS / 1000} s of its start; again in {t.pause / 1000} s",
@@ -714,11 +741,14 @@ const HOOKS_ALL: int = 0
 const HOOKS_NO_UNIT: int = 1
 const HOOKS_UNIT: int = 2
 
-/// The boot's hooks still to run, in order, and the one that runs (`pid`,
-/// 0 none) until `until`: pid 1 steps through them (`hooks_step`) between
+/// The boot's hooks, in order, the place of the next or of the one that runs
+/// (`at`; its `pid`, 0 none, until `until`), and whether those alpha was to
+/// start must join them (`late`): pid 1 steps through them (`hooks_step`) between
 /// its other work.
 struct Hooks {
     paths: List[str],
+    at: int,
+    late: bool,
     pid: int,
     until: int,
 }
@@ -749,11 +779,11 @@ fn hooks_add(mut h: Hooks, which: int) {
 /// Whether one runs now.
 fn hooks_step(mut h: Hooks) -> bool {
     if h.pid > 0 && now_ms() >= h.until {
-        print("init: {h.paths[0]} still runs after {HOOK_MS / 1000} s; left running")
+        print("init: {h.paths[h.at]} still runs after {HOOK_MS / 1000} s; left running")
         hook_over(mut h)
     }
-    while h.pid == 0 && h.paths.len > 0 {
-        let path = h.paths[0]
+    while h.pid == 0 && h.at < h.paths.len {
+        let path = h.paths[h.at]
         let null = fs_open("/dev/null") else |_| {
             print("init: {path}: no /dev/null; not run")
             hook_over(mut h)
@@ -777,11 +807,7 @@ fn hooks_step(mut h: Hooks) -> bool {
 
 /// The first hook of `h` is done with.
 fn hook_over(mut h: Hooks) {
-    var rest = List[str]()
-    for i in 1..h.paths.len {
-        (mut rest).push(h.paths[i])
-    }
-    h.paths = rest
+    h.at += 1
     h.pid = 0
 }
 
@@ -789,14 +815,19 @@ fn hook_over(mut h: Hooks) {
 fn hook_ended(mut h: Hooks, st: int) {
     let code = if (st & 0x7f) == 0 then (st >> 8) & 0xff else 128 + (st & 0x7f)
     if code != 0 {
-        print("init: {h.paths[0]} ended with status {code}")
+        print("init: {h.paths[h.at]} ended with status {code}")
     }
     hook_over(mut h)
 }
 
 /// Before the first login: every hook of `h` in turn.
 fn hooks_first(mut h: Hooks, mut k: Keeper) {
-    while hooks_step(mut h) {
+    while hooks_step(mut h) || h.late {
+        if h.late {
+            h.late = false
+            hooks_add(mut h, HOOKS_UNIT)
+            continue
+        }
         let p = wait(-1, WNOHANG)
         if p > 0 {
             ended(p, status(), mut h, mut k)
@@ -1090,7 +1121,7 @@ fn alpha_ended(mut k: Keeper, st: int, mut h: Hooks) {
     if k.runs == 1 && sig == 0 && (code == 1 || code == 2) {
         k.on = false
         print("init: {ALPHA} ended with status {code} at its start; the boot's hooks run")
-        hooks_add(mut h, HOOKS_UNIT)
+        h.late = true
         return
     }
     let how = if sig == 0 then "exit {code}" else "killed by signal {sig}"
