@@ -21,7 +21,8 @@ program sleeps 12 s after its sync. The row requires one whole flusher wake-up i
 
 The power is cut by the host, never by a timer:
 - a hardware breakpoint at sched.sleep, kept only when the return address lies inside pax_flushd, stops the
-  guest each time the flusher goes back to sleep;
+  guest each time the flusher goes back to sleep; a sleep of one tick is none of these: that is the flusher waiting for
+  its disk in the middle of a turn (kernel/fstab's `nap`), and the guest runs on;
 - at each stop, gdb reads the serial file: a stop counts only if READY was already written when the guest
   stopped;
 - at each stop it also reads fstab's `flushed` (the turns that ran), and the driver reads QEMU's
@@ -52,6 +53,7 @@ qmp_greeting = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/q
 
 PAGE = 4096
 PAGES = 256
+NAP = 1              # ticks the flusher sleeps in the middle of its turn, while its disk is at a request
 BOOT_LIMIT = 120     # seconds from QEMU's start to the first flusher stop
 TOTAL_LIMIT = 300    # seconds from QEMU's start to the cut
 EPOCH = '1700000000'  # E2FSPROGS_FAKE_TIME, in seconds (2023-11-14 22:13:20 UTC): the same disk bytes on every host
@@ -149,11 +151,11 @@ def program_lines(serial_text):
 def calls(hits):
     """The stops that are calls of the flusher's sleep (pax#1091). gdb sometimes reports one stop twice. The sleep between two calls
     lasts at least the ticks the first asked for, so a stop fewer ticks after the last call is that call again; one that read no call
-    is none."""
+    is none, nor is the wait for the disk inside a turn (NAP)."""
     out = []
     for h in hits:
         e = h.get('entry')
-        if e and (not out or e['tick'] - out[-1]['entry']['tick'] >= out[-1]['entry']['duration']):
+        if e and e['duration'] != NAP and (not out or e['tick'] - out[-1]['entry']['tick'] >= out[-1]['entry']['duration']):
             out.append(h)
     return out
 
@@ -422,7 +424,7 @@ class Sleep(gdb.Breakpoint):
         global entry
         rsp = reg('rsp')
         caller = u64(rsp)
-        if not LO <= caller < HI:
+        if not LO <= caller < HI or reg('rdi') == %(nap)d:
             return False
         try:
             entry = dict(rsp=rsp, caller=caller, tick=u64(TICKS), duration=reg('rdi'))
@@ -506,7 +508,7 @@ def boot(repo, work, name, spec, leg):
             '-qmp', 'unix:%s,server=on,wait=off' % sock]
     (leg / 'command.json').write_text(json.dumps([str(x) for x in args], indent=2))
     script = leg / 'cut.gdb'
-    script.write_text(GDB % dict(kernel=work / 'kernel.elf', port=port, serial=str(serial), hits=str(hits_file),
+    script.write_text(GDB % dict(nap=NAP, kernel=work / 'kernel.elf', port=port, serial=str(serial), hits=str(hits_file),
                                  go=str(go), **sym))
     qlog, glog = (leg / 'runner.log').open('wb'), (leg / 'gdb.log').open('wb')
     q = subprocess.Popen([str(x) for x in args], stdout=qlog, stderr=subprocess.STDOUT)
@@ -626,9 +628,9 @@ def run_rows(repo, work, names):
 
 def selftest():
     def stats(b, w, fl): return dict(wr_bytes=b, wr_operations=w, flush_operations=fl, rd_bytes=0)
-    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None, tick=None):
+    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None, tick=None, duration=500):
         return dict(n=n, ready=ready, synced=synced, writing=ready if writing is None else writing, flushed=flushed,
-                    entry=dict(tick=(n + 10) * 500 if tick is None else tick, duration=500), stats=stats(b, w, fl))
+                    entry=dict(tick=(n + 10) * 500 if tick is None else tick, duration=duration), stats=stats(b, w, fl))
     # Two stops after the sync and before the writes, nothing between them: the clean start every row requires.
     PRE = [hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 0, 0, 0, 0, writing=False)]
     def image(p): return b''.join(bytes([PATTERNS[p](k)]) * PAGE for k in range(PAGES))
@@ -665,6 +667,12 @@ def selftest():
         ('mapped: a stop that is no call of the sleep is not counted', 'E13-MAPPED-ext3',
          dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), dict(hit(2, True, 3, 10, 1, 1), entry=None), hit(3, True, 3, 10, 1, 1),
                                 hit(4, True, 4, 10 + PAGES * PAGE, 9, 3)]), True),
+        ('mapped: the flusher waits for its disk inside the turn', 'E13-MAPPED-ext3',
+         dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), hit(2, True, 3, 10, 1, 1), hit(3, True, 3, 10, 1, 1, tick=6501, duration=1),
+                                hit(4, True, 4, 10 + PAGES * PAGE, 9, 3)]), True),
+        ('mapped: a turn that only waits is no wake-up before the writes', 'E13-MAPPED-ext3',
+         obs('mapped', [hit(2, True, 3, 10, 1, 1), hit(3, True, 4, 10 + PAGES * PAGE, 9, 3)], image('B'), 2,
+             pre=[hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 0, 0, 0, 0, writing=False, tick=4700, duration=1)]), False),
         ('mapped: two calls and no turn between them: the loss the row is for', 'E13-MAPPED-ext3',
          dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), hit(2, True, 3, 10, 1, 1), hit(3, True, 3, 10, 1, 1)]), False),
         ('mapped: one page wrong', 'E13-MAPPED-ext3',
@@ -760,7 +768,7 @@ def selftest():
     if stat_map('EXTENTS:\n(ETB0):50, (0-1):60-61, (2)[u]:70\n') != ([60, 61, 70], [50]):
         bad.append(('stat map, extents', stat_map('EXTENTS:\n(ETB0):50, (0-1):60-61, (2)[u]:70\n'), None))
     # The gdb script's Python, rendered as a boot renders it, must compile.
-    script = GDB % dict(kernel='/k.elf', port=1, serial='/s', hits='/h', go='/g', **sym)
+    script = GDB % dict(nap=NAP, kernel='/k.elf', port=1, serial='/s', hits='/h', go='/g', **sym)
     body = script.split('\npython\n', 1)[1].rsplit('\nend\n', 1)[0]
     try:
         compile(body, 'cut.gdb', 'exec')

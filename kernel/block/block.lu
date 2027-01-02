@@ -1109,8 +1109,7 @@ pub fn lat(i: u64) -> u64 {
 /// pax#957: an off-lock wait budget spent with its disk still owed, so what
 /// it waits for next it waits for holding the kernel lock: a call's rounds
 /// at its start (kernel/user's `serve`, IO_ROUNDS) or end (`p2_end`,
-/// P2_ROUNDS), the flusher's turn (kernel/fstab, DRAIN_ROUNDS), a fault's
-/// waits (kernel/user) or an exec copy's for one span (kernel/elf). A refused
+/// P2_ROUNDS), a fault's waits (kernel/user) or an exec copy's for one span (kernel/elf). A refused
 /// `gap` is not one: that fallback is the same on any host. Under the kernel
 /// lock.
 pub fn budget_out() {
@@ -1134,7 +1133,7 @@ pub const BO_CALL: u64 = 0
 pub const BO_BOUNDARY: u64 = 1
 /// pax#957: at a call's end (`p2_end`, P2_ROUNDS).
 pub const BO_END: u64 = 2
-/// pax#957: in the flusher's turn (kernel/fstab, DRAIN_ROUNDS).
+/// pax#957: in the flusher's turn: none since pax#913 (kernel/fstab), its count kept at 0 where it is read.
 pub const BO_FLUSHER: u64 = 3
 /// pax#957: in a fault's waits (kernel/user's `fault_in`).
 pub const BO_FAULT: u64 = 4
@@ -2426,6 +2425,17 @@ fn done_at(drv: u64, h1: u64, h2: u64) -> bool {
     }
 }
 
+/// pax#913: whether the request in disk `disk`'s frame `f` has been with its driver longer than any driver allows one
+/// (kernel/ahci: 120 s for a FLUSH). A driver gives a request up only where it is waited for (`waited`), and whoever
+/// waits off the lock only asks (`reap`): past this time asking is waiting, which ends at once or after the driver's
+/// last looks. Not a USB disk's: its stages have deadlines of their own (kernel/usb_storage's `advance`).
+fn lost(disk: u64, f: u64) -> bool {
+    let hz = identity.hz()
+    dw(disk, D_DRV) != DRV_USB && tsc() - rd(f + AIO_T0 * 8) > LOST_S * (if hz == 0 { 4000000000 } else { hz })
+}
+
+const LOST_S: u64 = 121
+
 /// pax#849: disk `disk`'s request with its driver finished when the driver says
 /// it is done (`force`: waited for, under the lock, counted in K_UNDER when it
 /// was not over yet; K_OFF when it was): its
@@ -2447,7 +2457,7 @@ fn reap(disk: u64, force: bool) -> bool {
         let (h1, h2) = probe(disk)
         done = h1 == 0 || done_at(dw(disk, D_DRV), h1, h2)
     }
-    if !force && !done {
+    if !force && !done && !lost(disk, f) {
         return false
     }
     let tw = tsc()
@@ -3364,6 +3374,24 @@ pub fn gap(what: u64) -> bool {
     }
     pump(disk)
     true
+}
+
+/// pax#913: when the request off the lock that disk `disk`'s driver has now was handed over (its TSC), 0 when it has
+/// none: the same answer before and after a `gap` says the disk is still at it. Under the lock.
+pub fn handed(disk: u64) -> u64 {
+    if base() == 0 || disk >= count() || dw(disk, D_AIOBUSY) == 0 { 0 } else { rd(dw(disk, D_AIO) + AIO_T0 * 8) }
+}
+
+/// pax#913: whether more than 5 ms have passed since `from` (`now`'s): how long the flusher may wait on its processor,
+/// where a `gap` lets no other thread run, before it gives the processor up.
+pub fn long_since(from: u64) -> bool {
+    let hz = identity.hz()
+    tsc() - from > (if hz == 0 { 4000000000 } else { hz }) / 200
+}
+
+/// The time-stamp counter (`long_since`).
+pub fn now() -> u64 {
+    tsc()
 }
 
 /// px160 (pax#472): the timer's ticks delivered (`timer.delivered`) while

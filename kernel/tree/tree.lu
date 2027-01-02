@@ -4481,6 +4481,14 @@ pub fn sync_place() -> u64 {
     (block.p1_word(SY_TK) << 24) + block.p1_word(SY_N)
 }
 
+/// The rest of the pages written through mappings left for a later sync (they keep their marks): this one goes on with
+/// the volumes. The flusher's alone: whoever asked for a sync is answered for every page.
+pub fn sync_past_pages() {
+    block.put_p1_word(SY_TK, 0)
+    block.put_p1_word(SY_N, 0)
+    put_sy_at(1)
+}
+
 /// Every marked file of volume `v` written back: 0 or the first error (the others are written all the same).
 fn writeback_vol(v: u64) -> u64 {
     var err: u64 = 0
