@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# tests/mpx6-nodes.d/left-rows — N15: the disks PAX cannot take are said and counted.
+#
+#   left-rows KERNEL.elf IMAGE.iso PREFIX
+#
+# IMAGE.iso is KERNEL.elf with an archive whose init is `/bin/nodes line /proc/pax-io disks-left-out`
+# (tests/mpx6-nodes makes it). Boots it three times under BIOS (the header of tests/mpx6-nodes says with which disks)
+# and holds each log to the lines wanted, each exactly once and no other of the kind, and to the count. The logs are
+# PREFIX-NAME.serial.log, each boot's status beside it (.status). Exit 0 when every row held, else 1.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../../tools/lib.sh"
+[ $# -eq 3 ] || die "usage: left-rows KERNEL.elf IMAGE.iso PREFIX"
+elf=$1 iso=$2 prefix=$3 fail=0
+
+row() { # name lines count qemu-halt-arg...: the lines are extended regular expressions, one a line
+    local name=$1 lines=$2 count=$3 rc=0 why= l n total=0
+    shift 3
+    log=$prefix-$name.serial.log
+    rm -f "$log" "$log.verdict" "$log.norm"
+    "$PAX_ROOT/tools/qemu-halt" --firmware bios --serial "$log" --timeout 600 --qemu -m --qemu 1G \
+        --elf "$elf" --marker 'halt|PANIC .*' "$@" "$iso" > "$log.verdict" 2>&1 || rc=$?
+    echo "$rc" > "$log.status"
+    serial_norm "$log" > "$log.norm"
+    while IFS= read -r l; do
+        [ -n "$l" ] || continue
+        n=$(grep -aEc "^$l\$" "$log.norm")
+        [ "$n" = 1 ] || why+=" $n lines of '$l';"
+        total=$((total + 1))
+    done <<< "$lines"
+    n=$(grep -aEc ' left out( |:)' "$log.norm")
+    [ "$n" = "$total" ] || why+=" $n left-out lines, $total wanted;"
+    n=$(grep -aE '^disks-left-out ' "$log.norm")
+    [ "$n" = "disks-left-out $count" ] || why+=" '$n' from /proc/pax-io, 'disks-left-out $count' wanted;"
+    grep -aq '^PAX: init /bin/nodes ended with status 0; nothing left to run$' "$log.norm" || why+=" no clean end of init;"
+    [ "$rc" = 0 ] || why+=" not halted ($(grep -am1 'NOT HALTED\|qemu-halt:' "$log.verdict"));"
+    if [ -z "$why" ]; then
+        say "PASS N15 native bios $name: $total lines, disks-left-out $count"
+    else
+        say "FAIL N15 native bios $name:$why"
+        fail=1
+    fi
+}
+
+work=$prefix.disks
+rm -rf "$work"; mkdir -p "$work"
+trap 'rm -rf "$work"' EXIT
+blank() { truncate -s 4M "$1"; }
+
+args=()
+for k in 0 1 2 3; do blank "$work/t$k.img"; args+=(--drive "$work/t$k.img"); done
+row taken "" 0 "${args[@]}"
+
+# q35's own AHCI controller (the boot disc's, slot 1f) is the sixth
+args=()
+for k in 0 1 2 3 4 5; do blank "$work/v$k.img"; args+=(--drive "$work/v$k.img;addr=0x$(printf %x $((8 + k)))"); done
+for k in 0 1 2 3 4; do blank "$work/n$k.img"; args+=(--nvme "$work/n$k.img;addr=0x$(printf %x $((16 + k)))"); done
+for k in 0 1 2 3 4; do blank "$work/s$k.img"; args+=(--ahci "$work/s$k.img"); done
+lines='blk: 2 virtio disks left out \(first 00:0c\.0\): PAX drives 4
+nvme: 1 controller left out \(first 00:14\.0\): PAX drives 4
+ahci: 4 disks left out: the other disks took PAX'"'"'s places
+ahci: 2 controllers left out \(first 00:[01][0-9a-f]\.0\): PAX drives 4'
+row left "$lines" 9 "${args[@]}"
+
+# Two NVMe controllers (slots 3 and 4), 70 of QEMU's test functions (5 to d), then a virtio disk (1d): the table is full
+# before it.
+args=()
+for k in $(seq 0 6); do
+    blank "$work/m$k.img"
+    args+=(--qemu -drive --qemu "file=$work/m$k.img,if=none,id=m$k,format=raw")
+done
+args+=(--qemu -device --qemu nvme,id=nv0,serial=paxmany,addr=0x3 --qemu -device --qemu nvme,id=nv1,serial=paxone,addr=0x4)
+for k in $(seq 0 5); do args+=(--qemu -device --qemu "nvme-ns,drive=m$k,bus=nv0,nsid=$((k + 1))"); done
+args+=(--qemu -device --qemu nvme-ns,drive=m6,bus=nv1,nsid=1)
+for k in $(seq 0 69); do
+    args+=(--qemu -device --qemu "pci-testdev,multifunction=on,addr=0x$(printf %x $((5 + k / 8))).$((k % 8))")
+done
+lines='pci: [0-9]+ functions left out \(first 00:0[cd]\.[0-7]\): PAX records 64
+nvme: nvme0: 2 namespaces left out: PAX drives 4
+nvme: nvme1: 1 namespace left out: PAX drives 4'
+row past "$lines" 5 "${args[@]}" --drive "$work/v0.img;addr=0x1d"
+exit "$fail"

@@ -38,6 +38,15 @@
 #   numbers  full.img twice: numbers.sh;
 #   fstab    a.img, b2.img; /etc/fstab `/dev/vdb2 /mnt ext2 defaults 0 2`:
 #            fstab.sh.
+# And one with no Linux side, whose init is the probe alone, booted three
+# times by tests/mpx6-nodes.d/left-rows: what PAX says of disks it cannot take.
+#   left     six virtio disks, five NVMe controllers of a disk each and
+#            five AHCI controllers of a disk each (q35 has one more, the
+#            boot disc's);
+#   past     70 functions of QEMU's pci-testdev on bus 0, before a virtio
+#            disk at slot 1d.0; one NVMe controller of six namespaces
+#            and a second of one;
+#   taken    four virtio disks.
 #
 # The Linux side (`--only linux`, or with the build): tools/linux-nodes
 # runs each session on copies of the same disks with the same programs
@@ -118,6 +127,12 @@
 #      sector back, lists every file the sync committed, halts clean; then
 #      `e2fsck -fn` of vda2 clean: no disagreement between the raw write,
 #      the cache and the journal (the prediction's question).
+#
+#   N15 left out (native BIOS): on `left` and `past`, one line for each
+#      driver with the count, the first one's PCI address and the limit,
+#      each line once; /proc/pax-io's `disks-left-out` is their sum (a
+#      controller counts as one); with four virtio disks alone, which PAX
+#      takes, no such line and the count 0.
 #
 # The UEFI legs need OVMF (SKIPPED LOUDLY without it unless
 # PAX_REQUIRE_UEFI=1). Exit 0 when every assertion held, 1 otherwise, 2
@@ -319,6 +334,10 @@ if [ -z "$images" ]; then
         fi
         "$PAX_ROOT/tools/mkinitramfs" "$work/$s.cpio" "${args[@]}" > "$work/$s.initramfs.txt" || why+=" tools/mkinitramfs $s;"
     done
+    # N15's archive: the probe alone, as init.
+    printf '/bin/nodes line /proc/pax-io disks-left-out\n' > "$work/left.run"
+    "$PAX_ROOT/tools/mkinitramfs" "$work/left.cpio" "/bin/nodes=$work/bin/nodes:755" /tmp/:1777 "/etc/pax-run=$work/left.run:644" \
+        > "$work/left.initramfs.txt" || why+=" tools/mkinitramfs left;"
     # N14's archive: installed as `/` on a disk where the boots run.
     printf '/bin/sh /etc/nodes/crash.sh\n' > "$work/crash.run"
     args=()
@@ -331,7 +350,7 @@ if [ -z "$images" ]; then
         log=$work/$tier/kmain_console.build-kernel.log
         if elf=$("$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier" 2>"$log"); then
             cat "$log" >&2
-            for s in $SESSIONS; do
+            for s in $SESSIONS left; do
                 "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" --add "$work/$s.cpio" initramfs.cpio \
                     "$elf" "$work/$tier/nodes-$s.iso" >/dev/null || why+=" $tier $s: mkimage;"
             done
@@ -342,7 +361,7 @@ if [ -z "$images" ]; then
         fi
     done
     if [ "$only" = build ]; then
-        [ -z "$why" ] && say "PASS N0 (build): the programs static, kmain_console built ($tiers), four images a tier" || bad "N0 (build):$why"
+        [ -z "$why" ] && say "PASS N0 (build): the programs static, kmain_console built ($tiers), five images a tier" || bad "N0 (build):$why"
         exit "$fail"
     fi
     why+=$(disks_ready "$work")
@@ -551,6 +570,12 @@ for leg in $legs; do
         fi
         the_end "$id" "$hrc" gpt
         rm -rf "$dw"
+
+        # --- left out: N15 (native BIOS) ----------------------------------------------
+        if [ "$tier $leg" = "native bios" ]; then
+            "$D/left-rows" "$images/native/kmain_console.elf" "$images/native/nodes-left.iso" "$PAX_BUILD/mpx6-nodes-left" || fail=1
+            for k in taken left past; do log=$PAX_BUILD/mpx6-nodes-left-$k.serial.log; record_run native bios "left-$k" "$(cat "$log.status")"; done
+        fi
         [ "$rows" = all ] || continue
 
         # --- numbers: N11, N13 ------------------------------------------------------
