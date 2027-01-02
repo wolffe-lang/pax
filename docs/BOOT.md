@@ -266,6 +266,18 @@ carrying `/etc/pax-live-login` got the login, and one from a dev or release
 stick kept the image's root shell; `pax-install --upgrade` replaces that
 text, which the install's manifest records as its own.
 
+A medium whose desktop installs PAX starts `/bin/init` instead, and its
+desktop runs as an ordinary account with the number 1000 and no password.
+`/usr/share/pax-install/stick/user` names that account on one line. `/bin/login`
+lets it in without a password and gives it the screen, if init started login on
+the console, the file is root's and nobody else may write it, `/` is in memory,
+the kernel was not started with `pax.upgrade`, nothing is mounted at
+`/mnt/target`, and no account that can reach root has a password. What cannot be
+read counts as not so. The console is the machine's own keyboard and its first
+serial port, so a person on the serial line counts as present; a session over ssh
+does not. Otherwise login asks for a password as for any other account. The
+installer does not copy the file.
+
 The existing `boot:` line reports Limine's generic-disk media type,
 partition index and GPT disk/partition UUIDs. Limine does not distinguish
 USB from other generic storage, so PAX does not invent that information.
