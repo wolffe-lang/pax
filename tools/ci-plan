@@ -12,7 +12,10 @@ Every option also reads an environment variable of its name in capitals
 SCHEDULE), which is
 how the workflow's `plan` job passes the event in. For the heavy jobs,
 PAX_LARGE_RUNNER can opt trusted trunk events into the larger runner;
-PAX_CI_REF is the event's ref. Everything else uses standard Ubuntu.
+PAX_CI_REF is the event's ref. PAX_POOL_RUNNERS and PAX_POOL_SUITES can
+move some suites to the project's own runners (below), for which
+PAX_REPOSITORY and PAX_HEAD_REPOSITORY name this repository and the pull
+request's. Everything else uses standard Ubuntu.
 
 THE TIERS. A suite is a job of .github/workflows/ci.yml (proof, mkw,
 mpx1, ..., mpx5-jobs). A leg is one tier of the compiler (native,
@@ -61,10 +64,12 @@ release) on one firmware (BIOS, UEFI); every leg is four.
         unless it says full or pr). Never `full` or `all`, whatever it
         names: a green `tier full` says every suite ran.
   noop  a pull request's `labeled` event for a label other than
-        `full-matrix`: nothing runs. Also the `full-matrix` label's own
-        event at a head whose paths choose every suite or a FULL path:
-        the push's run at that head is already the full (or all) run,
-        and a second one would repeat it.
+        `full-matrix`: nothing runs, in a concurrency group of its own.
+        The `full-matrix` label's own run is in the pull request's one
+        group and has cancelled the run it found there, so it plans as a
+        labelled push does, whatever that run was doing. It is a noop
+        only when tools/ci-covered finds the tier it would run green at
+        this head already.
 
 WHICH SUITES A PATH SELECTS (the pr tier). The union of:
   - every rule of tools/ci-tiers.map whose glob matches the path;
@@ -113,8 +118,21 @@ says `kvm=yes`: every event but the weekly never-skip run and a
 dispatch asking `--accel tcg`, which run every suite on TCG (the pace
 that finds timing defects). Every other suite runs on TCG always.
 
+THE PROJECT'S OWN RUNNERS. Off unless PAX_POOL_RUNNERS is exactly `on`.
+Then `pool_runner` is the label list ["self-hosted", "pax-pool"] and
+`pool_suites` the suites that take it: those PAX_POOL_SUITES names
+(space-separated), or every suite of POOL_SUITES when it is empty. Only a
+push, a dispatch and a pull request from a branch of this repository move
+a job; a fork's pull request, one whose head repository is gone, and any
+other event run on GitHub's runners whatever the variables say. A name
+outside POOL_SUITES refuses the whole list, with a warning. This routes
+the workflow as committed here. It cannot bind a pull request that edits
+the workflow or this file, which runs its own copy of both: the runner
+itself has to refuse a fork's job (README.md, Hosts).
+
 Output: `tier=`, `suites=` (a JSON list), `legs=`, `also_release=` (a
-JSON list), `kvm=` (yes or no) and `heavy_runner=` lines, to
+JSON list), `kvm=` (yes or no), `heavy_runner=`, `pool_runner=` (JSON, a
+label or a list of them) and `pool_suites=` (a JSON list) lines, to
 --github-output (appended) and to standard output; with --json, one
 JSON object instead. The reasons for runner and suite selection go to
 standard error, so a run's log says why it has the jobs it has.
@@ -145,6 +163,9 @@ KVM_SUITES = ["mpx5-users", "mpx5-users-ahci", "mpx5-pelt", "mpx5-jobs", "mpx5-d
               "mpx4-ready", "mpx6-disktools", "mpx4-unix", "mpx5-lupin", "mpx5-slots", "mpx5-trace",
               "mpx6-bootlog", "mpx4-console-net", "mpx6-nvme", "mpx4-tcp"]
 ACCELS = ("kvm", "tcg")
+# The suites that may run on the project's own runners, and the label there (tests/ci-plan P19, tests/ci-runners.py).
+POOL_SUITES = KVM_SUITES
+POOL_LABELS = ["self-hosted", "pax-pool"]
 # The native leg. These suites' jobs boot the native leg beside the plan's
 # legs: a step of their own (a rootdisk step, NVMe's high-BAR rows, the
 # no-serial install) on the native images their $PAX_LEGS step built, or a
@@ -465,8 +486,7 @@ def plan(a):
         log.append("%s: all" % ev)
         return result("all", set(suites), "")
     labelled = FULL_LABEL in labels
-    # The label's own event: the push that made this head started a run
-    # already, and planned it from the same paths.
+    # The label's own event.
     added = a.action == "labeled" and a.label == FULL_LABEL
 
     # A pull request's paths are read with the label too: a FULL path
@@ -496,15 +516,14 @@ def plan(a):
         log.append("%s -> %s  [%s]" % (p, "FULL" if p in full else (" ".join(s for s in suites if s in got) or "nothing"), "; ".join(why)))
         chosen |= got
     every = chosen >= set(suites)
-    if full and added:
-        log.append("%d path(s) FULL: the push's run at this head is all; the %s label adds none: noop" % (len(full), FULL_LABEL))
+    # The label's run has cancelled the one before it (ci.yml's concurrency group): only a finished, green run at
+    # this head stands for it.
+    if added and (a.covered == "all" or a.covered == "full" and not full):
+        log.append("the %s label: this head's tier %s is green already: noop" % (FULL_LABEL, a.covered))
         return result("noop", set(), PR_LEGS)
     if full:
         log.append("%d path(s) FULL: all%s" % (len(full), " (the %s label as well)" % FULL_LABEL if labelled else ""))
         return result("all", set(suites), "")
-    if every and added:
-        log.append("every suite on the pull-request leg: the push's run at this head is full; the %s label adds none: noop" % FULL_LABEL)
-        return result("noop", set(), PR_LEGS)
     if labelled:
         log.append("the %s label: full, every suite on the merge legs ('%s')" % (FULL_LABEL, MERGE_LEGS))
         return result("full", set(suites), MERGE_LEGS)
@@ -595,6 +614,22 @@ def heavy_runner(configured, event, ref):
     return larger, "configured larger runner on trusted trunk"
 
 
+def pool_runner(switch, named, event, head, repository):
+    """-> (the runs-on value of the jobs that move, those jobs, why)."""
+    standard = "ubuntu-24.04"
+    if switch != "on":
+        return standard, [], "PAX_POOL_RUNNERS is not on"
+    # A fork's pull request stays on GitHub's runners. Both names come from the event; an absent one is no match.
+    ours = event in ("push", "workflow_dispatch") or (
+        event == "pull_request" and bool(repository) and head == repository)
+    if not ours:
+        return standard, [], "not this repository's own branch, or an event that stays on GitHub's runners"
+    asked = named.split() if named else POOL_SUITES
+    if not asked or set(asked) - set(POOL_SUITES):
+        return standard, [], "WARNING: refusing PAX_POOL_SUITES, which may name only %s" % " ".join(POOL_SUITES)
+    return POOL_LABELS, [s for s in POOL_SUITES if s in asked], "the project's own runners"
+
+
 def main():
     if sys.argv[1:] == ["--verdict"]:
         sys.exit(verdict(json.loads(os.environ["NEEDS"])))
@@ -611,6 +646,7 @@ def main():
     ap.add_argument("--suites", default=env("IN_SUITES"))
     ap.add_argument("--covered", default=env("COVERED") or None)
     ap.add_argument("--schedule", default=env("SCHEDULE") or None)
+    ap.add_argument("--packages-cached", default=env("PACKAGES_CACHED"))
     ap.add_argument("--accel", default=env("IN_ACCEL") or None)
     ap.add_argument("--github-output")
     ap.add_argument("--json", action="store_true")
@@ -620,18 +656,29 @@ def main():
     if a.accel is not None and a.accel not in ACCELS:
         die("--accel takes kvm or tcg")
     r = plan(a)
-    # Even a trunk push whose suite plan is noop seeds the key for later PRs.
+    # Even a trunk push whose suite plan is noop seeds the key for later PRs. A key that is there already needs no
+    # job; the schedule's job also checks every package set, so it always runs.
     r["packages"] = "yes" if a.event in ("push", "schedule") or set(r["suites"]) - NO_RUNNER_PACKAGES else "no"
+    if r["packages"] == "yes" and a.packages_cached == "true" and a.event != "schedule":
+        r["packages"] = "no"
+        r["log"].append("the locked packages are in the cache: no %s job" % PACKAGE_JOB)
     r["heavy_runner"], reason = heavy_runner(env("PAX_LARGE_RUNNER"), a.event, env("PAX_CI_REF"))
     print("ci-plan: heavy runner %s (%s)" % (r["heavy_runner"], reason), file=sys.stderr)
+    r["pool_runner"], r["pool_suites"], reason = pool_runner(
+        env("PAX_POOL_RUNNERS"), env("PAX_POOL_SUITES"), a.event, env("PAX_HEAD_REPOSITORY"), env("PAX_REPOSITORY"))
+    print("ci-plan: pool runner %s for %s (%s)" % (json.dumps(r["pool_runner"]), " ".join(r["pool_suites"]) or "no suite",
+                                                   reason), file=sys.stderr)
     for line in r["log"]:
         print("ci-plan: " + line, file=sys.stderr)
     if a.json:
         print(json.dumps({k: r[k] for k in
-                          ("tier", "suites", "legs", "also_release", "kvm", "kvm_suites", "heavy_runner", "packages")}))
+                          ("tier", "suites", "legs", "also_release", "kvm", "kvm_suites", "heavy_runner", "pool_runner",
+                           "pool_suites", "packages")}))
     else:
-        out = "tier=%s\nsuites=%s\nlegs=%s\nalso_release=%s\nkvm=%s\nheavy_runner=%s\npackages=%s\n" % (
-            r["tier"], json.dumps(r["suites"]), r["legs"], json.dumps(r["also_release"]), r["kvm"], r["heavy_runner"], r["packages"])
+        out = ("tier=%s\nsuites=%s\nlegs=%s\nalso_release=%s\nkvm=%s\nheavy_runner=%s\n"
+               "pool_runner=%s\npool_suites=%s\npackages=%s\n") % (
+            r["tier"], json.dumps(r["suites"]), r["legs"], json.dumps(r["also_release"]), r["kvm"], r["heavy_runner"],
+            json.dumps(r["pool_runner"]), json.dumps(r["pool_suites"]), r["packages"])
         sys.stdout.write(out)
         if a.github_output:
             with open(a.github_output, "a") as f:

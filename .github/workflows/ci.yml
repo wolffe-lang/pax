@@ -15,7 +15,9 @@
 # Linux jobs use Ubuntu 24.04, never the moving `ubuntu-latest` label.
 # The standard runner is the default. On trusted trunk events only, the
 # plan can route three long suites to the larger Ubuntu 24.04 runner.
-# tests/ci-runners.py checks the routing and both runner images.
+# tests/ci-runners.py checks the routing and both runner images. The
+# sixteen KVM suites can move to the project's own runners by a switch
+# that is off by default (tools/ci-plan says when, and for whom).
 #
 # QEMU, OVMF, xorriso and gdb come from the distro (apt) and Homebrew;
 # Limine comes from its release archive BY DIGEST (tools/fetch-limine
@@ -55,13 +57,16 @@
 #   partial  a dispatch naming suites (`-f suites=...`, a plant), on its
 #         `tier` input's legs.
 #   noop  a `labeled` event for any label but `full-matrix`; and the
-#         `full-matrix` label's own event at a head whose paths choose
-#         every suite or a FULL path, whose push already started that run.
+#         `full-matrix` label's own event at a head that already has that
+#         tier green.
 #
 # THE MERGE RULE: a lane's PR is merged only with a green `tier full`
 # (or `tier all`, which runs everything `tier full` does) at its head. A
 # lane gets one by adding the `full-matrix` label when the head is the
-# one to merge (a later push to a labelled PR runs full again). The
+# one to merge (a later push to a labelled PR runs full again). Green is
+# a check run named `tier full` or `tier all` that ended in `success`: a
+# cancelled run leaves a skipped or cancelled verdict, sometimes under
+# that same name, and it is not one (tools/ci-covered is the test). The
 # `tier` job, last, is named for the tier, checks the tier's shape (every
 # suite on its legs, for `all` and `full`), that every suite the plan
 # chose succeeded and every other was skipped, and is what says which
@@ -144,11 +149,13 @@ env:
   # tests/ci-plan, which holds it. Every image stays pinned by digest.
   DOCKER_CONFIG: /tmp/pax-docker-anonymous
 
-# A pull request's runs: one group per branch and tier, cancel-in-progress,
-# so a new push frees the slots of the run it supersedes. The full run
-# and the pr run live in SEPARATE groups (adding the label must not cancel
-# the pr run at the same head), and another label's noop run gets a group
-# of its own so it cancels nothing. Trunk pushes share one group and are
+# A pull request's runs: one group per pull request, cancel-in-progress, so
+# a new push, or the `full-matrix` label, cancels the run it supersedes and
+# one run is live. The label's run never counts on the run it cancelled: it
+# plans every suite itself (tools/ci-plan). Another label's noop run gets a
+# group of its own, so it cancels nothing. A cancelled run starts no further
+# job, the verdict included, so the group is free once its running jobs have
+# stopped. Trunk pushes share one group and are
 # never cancelled in progress: the running push finishes, and of the pushes
 # that arrive meanwhile only the newest waits (GitHub replaces a pending run
 # with a newer one). A fast-forward trunk is linear, so a green run at the
@@ -156,7 +163,7 @@ env:
 # by dispatching the heads between. The nightly and a dispatch each get a
 # group of their own run id: never cancelled, never replaced.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}-{1}', github.head_ref, (github.event.action == 'labeled' && github.event.label.name != 'full-matrix') && format('noop-{0}', github.run_id) || (contains(github.event.pull_request.labels.*.name, 'full-matrix') && 'full' || 'pr')) || github.event_name == 'push' && 'ci-push-trunk' || format('ci-{0}-{1}', github.event_name, github.run_id) }}
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}{1}', github.event.pull_request.number, github.event.action == 'labeled' && github.event.label.name != 'full-matrix' && format('-noop-{0}', github.run_id) || '') || github.event_name == 'push' && 'ci-push-trunk' || format('ci-{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -178,6 +185,8 @@ jobs:
       also_release: ${{ steps.plan.outputs.also_release }}
       kvm: ${{ steps.plan.outputs.kvm }}
       heavy_runner: ${{ steps.plan.outputs.heavy_runner }}
+      pool_runner: ${{ steps.plan.outputs.pool_runner }}
+      pool_suites: ${{ steps.plan.outputs.pool_suites }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -242,21 +251,38 @@ jobs:
       # Merges are fast-forwards, so a trunk push's head is a pull request's
       # head: what that head already has green decides what the push runs
       # (a green tier all: noop; otherwise every leg). Unreadable is none: every leg.
+      # The full-matrix label's own run asks the same of the pull request's head.
       - name: what this head already has green (tools/ci-covered)
         id: covered
-        if: github.event_name == 'push' || github.event_name == 'schedule'
+        if: github.event_name == 'push' || github.event_name == 'schedule' || github.event.label.name == 'full-matrix'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: tools/ci-covered --github-output "$GITHUB_OUTPUT"
+
+      # The locked packages' key, looked up and not downloaded: a job that only finds it there would still wait
+      # its turn for a runner. No answer is a miss.
+      - uses: actions/cache/restore@v4
+        id: runner-debs
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          path: .pax-runner-debs
+          key: pax-noble-amd64-debs-v1-${{ hashFiles('tools/ci-packages.lock.json') }}
+          lookup-only: true
 
       - name: the plan
         id: plan
         env:
+          PACKAGES_CACHED: ${{ steps.runner-debs.outputs.cache-hit }}
           EVENT: ${{ github.event_name }}
           PAX_CI_REF: ${{ github.ref }}
           PAX_LARGE_RUNNER: ${{ vars.PAX_LARGE_RUNNER }}
+          PAX_POOL_RUNNERS: ${{ vars.PAX_POOL_RUNNERS }}
+          PAX_POOL_SUITES: ${{ vars.PAX_POOL_SUITES }}
+          PAX_REPOSITORY: ${{ github.repository }}
+          PAX_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           ACTION: ${{ github.event.action }}
           LABEL: ${{ github.event.label.name }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
@@ -271,6 +297,8 @@ jobs:
 
   # A new lock fills once, not in each suite. Even a trunk push whose suite
   # plan is a noop publishes the key where subsequent pull requests can see it.
+  # Skipped when the plan found the key; the suites' own `if:` says that a
+  # skipped warm-up is no failure, which GitHub would otherwise assume.
   runner-packages:
     name: warm the locked Ubuntu packages
     needs: plan
@@ -312,7 +340,7 @@ jobs:
 
   proof:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'proof')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'proof') }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 30 || needs.plan.outputs.tier == 'partial' && 30 || 20 }}
     steps:
@@ -384,7 +412,7 @@ jobs:
   # weekly and a pull request whose paths choose the proof run it.
   macos-run:
     needs: [plan, proof]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'macos-run')
+    if: ${{ !cancelled() && needs.proof.result == 'success' && contains(fromJSON(needs.plan.outputs.suites), 'macos-run') }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -418,7 +446,7 @@ jobs:
   # same run. Every step bare, exit codes read directly.
   mkw:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mkw')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mkw') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -494,7 +522,7 @@ jobs:
   # spinning kernel refused by the halt probe in the same run (A6).
   mpx1:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx1')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx1') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -589,7 +617,7 @@ jobs:
   # usable each panicking by name (F6, F7), every halt proven (F8).
   mpx2-frames:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx2-frames')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx2-frames') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -660,7 +688,7 @@ jobs:
   # mpx2-frames job's (G5).
   mpx2-paging:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx2-paging')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx2-paging') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -737,7 +765,7 @@ jobs:
   # (I6).
   mpx2-interrupts:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx2-interrupts')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx2-interrupts') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -812,7 +840,7 @@ jobs:
   # (S5), the halt (S6).
   mpx2-sched:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx2-sched')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx2-sched') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -888,7 +916,7 @@ jobs:
   # heap (H9) each panicking by name.
   mpx2-heap:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx2-heap')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx2-heap') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -968,7 +996,7 @@ jobs:
   # (U8).
   mpx3-user:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-user')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-user') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -1045,7 +1073,7 @@ jobs:
   # refused naming the interpreter (L10); both tiers, BIOS and UEFI.
   mpx3-loader:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-loader')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-loader') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -1132,7 +1160,7 @@ jobs:
   # and UEFI.
   mpx3-boreutils:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-boreutils')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-boreutils') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -1236,7 +1264,7 @@ jobs:
   # BIOS and UEFI.
   mpx3-console:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-console')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-console') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -1424,7 +1452,7 @@ jobs:
   # screen (V6); both tiers, BIOS and UEFI.
   mpx3-screen:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-screen')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-screen') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -1511,7 +1539,7 @@ jobs:
   # BIOS and UEFI.
   mpx3-shell:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-shell')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-shell') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -1642,7 +1670,7 @@ jobs:
   # the job at 45 minutes: a kernel that hangs here fails fast.
   mpx3-threads:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-threads')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-threads') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -1749,7 +1777,7 @@ jobs:
   # the job ends at 60 minutes: a kernel that hangs here fails fast.
   mpx3-tree:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-tree')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-tree') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -1845,7 +1873,7 @@ jobs:
   # back (T4), the mremap census (T5), the end (T6).
   mpx3-maps:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-maps')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-maps') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -1954,7 +1982,7 @@ jobs:
   # library's ARG_MAX true (ARGS-SYSCONF).
   mpx3-args:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-args')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-args') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -2029,7 +2057,7 @@ jobs:
   # program that looks first and must lose files, an unreadable directory, a read-only volume, e2fsck clean after.
   mpx6-noreplace:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-noreplace')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-noreplace') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -2113,7 +2141,7 @@ jobs:
   # refusals and kills (K3), every frame back (K4), the end (K5).
   mpx5-forks:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-forks')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-forks') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -2204,7 +2232,7 @@ jobs:
   # every row's ratio printed (B4).
   mpx5-rates:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-rates')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-rates') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -2281,7 +2309,7 @@ jobs:
   # stacks figures beside Linux's printed.
   mpx6-vm:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-vm')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-vm') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -2356,10 +2384,10 @@ jobs:
   # build (K0), each transcript and its named rows (K1), the machine (K2).
   mpx5-trace:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-trace')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-trace') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-trace') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 100 || needs.plan.outputs.tier == 'partial' && 100 || 60 }}
     steps:
       - uses: actions/checkout@v4
@@ -2450,7 +2478,7 @@ jobs:
   # probe as root and as 1000:1000 (M1, M2), the machine (M3).
   mpx5-kmsg:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-kmsg')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-kmsg') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -2526,7 +2554,7 @@ jobs:
   # repaint at the 860's 2560 x 1440 mode (M6).
   mpx7-mux:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx7-mux')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx7-mux') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -2606,7 +2634,7 @@ jobs:
   # onto a slave read back from the master, and the outputs the calls refuse.
   mpx5-pty:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-pty')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-pty') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -2682,10 +2710,10 @@ jobs:
   # wake-everyone rule's cost (measured). PAX's own limits: no Linux side.
   mpx5-slots:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-slots')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-slots') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-slots') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -2757,7 +2785,7 @@ jobs:
   # empty again after a reboot of a disk whose volume is `/`.
   mpx5-init:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-init')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-init') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -2832,7 +2860,7 @@ jobs:
   # builds it static from its source package, by digest).
   mpx3-speaker:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-speaker')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-speaker') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -2926,7 +2954,7 @@ jobs:
   # O_NONBLOCK (S6), play mixed (S7).
   mpx3-sound:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-sound')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-sound') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -3003,7 +3031,7 @@ jobs:
   # judged by the same specs (O5) and the cost in the guest (O6).
   mpx3-orchestra:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-orchestra')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-orchestra') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -3076,7 +3104,7 @@ jobs:
   # (R7).
   tour:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'tour')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'tour') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -3162,7 +3190,7 @@ jobs:
   # socket); the sockets themselves are the mpx4-udp job's.
   mpx4-net:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-net')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-net') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -3261,7 +3289,7 @@ jobs:
   # datagrams each way (U8); the halt (U9).
   mpx4-udp:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-udp')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-udp') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -3356,7 +3384,7 @@ jobs:
   # the lease running out, a NAK and a new address (tests/mpx4-dhcp).
   mpx4-dhcp:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-dhcp')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-dhcp') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -3442,7 +3470,7 @@ jobs:
   # sides are theirs (sudo, a tap in a network namespace).
   mpx4-igb:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-igb')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-igb') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -3525,10 +3553,10 @@ jobs:
   # Every way holds the console's own bound on its wait for the network.
   mpx4-console-net:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-console-net')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-console-net') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx4-console-net') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
@@ -3616,7 +3644,7 @@ jobs:
   # makes on the box.
   mpx4-console-push:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-console-push')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-console-push') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -3695,7 +3723,7 @@ jobs:
   # side's account, so they run under sudo.
   mpx5-burrowd:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-burrowd')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-burrowd') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -3796,7 +3824,7 @@ jobs:
   # the boots need root for the tap and dnsmasq, so they run under sudo.
   mpx6-logs:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-logs')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-logs') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -3909,10 +3937,10 @@ jobs:
   # broken kernel is red here in minutes.
   mpx4-tcp:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-tcp')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-tcp') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx4-tcp') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
@@ -4024,10 +4052,10 @@ jobs:
   # a later way's or leg's red is seen; a dispatch's `ways` names a subset.
   mpx4-ready:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-ready')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-ready') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx4-ready') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
@@ -4132,7 +4160,7 @@ jobs:
   # 256 MiB and UEFI.
   mpx4-session:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-session')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-session') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -4237,10 +4265,10 @@ jobs:
   # at 60 minutes: a kernel that hangs here fails fast.
   mpx4-unix:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-unix')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-unix') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx4-unix') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -4334,7 +4362,7 @@ jobs:
   # and hands on both tiers, BIOS and UEFI.
   mpx4-lobo:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx4-lobo')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx4-lobo') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -4470,10 +4498,10 @@ jobs:
   # calls' rules, nothing more.
   mpx5-users:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-users')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-users') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-users') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     # px83: all ISO legs plus rootdisk, measured stage peaks and 40% margin. On KVM (the plan's kvm=yes) it
     # takes 18 minutes at most, so 210 holds; on TCG (the Sunday run) its slowest green all run took 174, so
     # 360, which is also GitHub's limit for a hosted job.
@@ -4603,8 +4631,8 @@ jobs:
   # clock, the suite's script or the root-disk tools.
   mpx5-users-ahci:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-users-ahci')
-    runs-on: ubuntu-24.04
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-users-ahci') }}
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-users-ahci') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     # R-px75b-6: CI's leg 3436 s (run 40818748481), the users virtio root
     # floor 3422 s x hasu's TCG ratio 1733/1728 = 3432 s; floor 50 + 3436 + 180
     # = 3666 s, 40% above it 5132 s: 90 min (tests/ci-budgets.py).
@@ -4702,7 +4730,7 @@ jobs:
   # delays, the no-terminal rows, the shadow file, the hash's cost on PAX.
   mpx5-sudo:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-sudo')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-sudo') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -4777,7 +4805,7 @@ jobs:
   # (tests/mpx5-accounts.d/linux/).
   mpx5-accounts:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-accounts')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-accounts') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -4877,10 +4905,10 @@ jobs:
   # signal calls, against the same.
   mpx5-jobs:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-jobs')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-jobs') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-jobs') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     # pax#467's follow-up: sized from its wall time (no phase data), the
     # all tier's peak 7013 s over sixteen runs plus 40%; pr's and full's
     # peaks are 1714 s and 2287 s. See ci-budgets.
@@ -5026,7 +5054,7 @@ jobs:
   # image, no archive).
   mpx5-lope:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-lope')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-lope') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -5140,11 +5168,11 @@ jobs:
   # eleven fork shapes, nine probes and static table checks, root and pax.
   mpx5-pelt:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-pelt')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-pelt') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_PELT_CASES: ${{ inputs.pelt_cases }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-pelt') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     # px83: replay + rootdisk + one Linux retry, measured with 40% margin.
     # px122: step by step, the USB typing step counted, floors all and partial
     # 14904 s, pr 4232 s, full 6532 s, 40% headroom (tests/ci-budgets.py, shell-pelt.json).
@@ -5280,7 +5308,7 @@ jobs:
   # (tools/linux-tree). aspen is public: tools/mkaspen fetches it.
   mpx5-aspen:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-aspen')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-aspen') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -5373,11 +5401,11 @@ jobs:
   # tools/mkden fetches it and its own toolchain (wolf 0.2.41) by digest.
   mpx5-den:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-den')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-den') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_DEN_EXPECT_ACCEL: ${{ needs.plan.outputs.kvm == 'yes' && 'kvm' || 'tcg' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-den') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 240 || needs.plan.outputs.tier == 'partial' && 240 || 120 }}
     steps:
       - uses: actions/checkout@v4
@@ -5485,7 +5513,7 @@ jobs:
   # tools/mkscent fetches it.
   mpx5-scent:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-scent')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-scent') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -5575,7 +5603,7 @@ jobs:
   # fetches it.
   mpx5-trash:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-trash')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-trash') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -5668,7 +5696,7 @@ jobs:
   # the runner's user; the boots need root for the tap and dnsmasq (sudo).
   mpx6-services:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-services')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-services') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -5758,7 +5786,7 @@ jobs:
   # container (tests/mpx5-bore).
   mpx5-bore:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-bore')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-bore') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -5850,10 +5878,10 @@ jobs:
   # installs nothing.
   mpx5-lupin:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-lupin')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-lupin') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx5-lupin') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 65 || needs.plan.outputs.tier == 'partial' && 65 || 60 }}
     steps:
       - uses: actions/checkout@v4
@@ -5950,7 +5978,7 @@ jobs:
   # px60: the patched musl compiler and its checked-machine sessions.
   mpx5-wolf:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-wolf')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-wolf') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_WOLF_PLANT: ${{ inputs.wolf_plant }}
@@ -6066,7 +6094,7 @@ jobs:
   # and server in the container.
   mpx5-lsp:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-lsp')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-lsp') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -6172,7 +6200,7 @@ jobs:
   # #957. Nothing boots.
   kernel-as:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'kernel-as')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'kernel-as') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -6240,7 +6268,7 @@ jobs:
   # objects GNU as's by clef's structural rule (tests/mpx5-clef).
   mpx5-clef:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-clef')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-clef') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -6329,7 +6357,7 @@ jobs:
   # throwaway container (tools/linux-tree) but the gap table's named rows.
   mpx5-yew:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-yew')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-yew') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ${{ needs.plan.outputs.heavy_runner }}
@@ -6459,7 +6487,7 @@ jobs:
   # while they run held to screen-ref's.
   mpx5-screen:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx5-screen')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx5-screen') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ${{ needs.plan.outputs.heavy_runner }}
@@ -6543,7 +6571,7 @@ jobs:
   # (VIRTIO_BLK_F_RO, the write refused by name); no disk.
   mpx6-blk:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-blk')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-blk') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -6614,7 +6642,7 @@ jobs:
   # the runner's kernel is root's to read.
   mpx6-ext2:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ext2')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ext2') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_EXT2_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'read' || 'all' }}
@@ -6744,7 +6772,7 @@ jobs:
   # write-through (klockwt) and a USB disk behind xHCI (klockusb).
   mpx6-ext2-cache:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ext2-cache')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ext2-cache') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -6820,7 +6848,7 @@ jobs:
   # the numbers past 15 and the fstab boot too.
   mpx6-nodes:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-nodes')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-nodes') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_NODES_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
@@ -6912,11 +6940,11 @@ jobs:
   # the full and all tiers every session.
   mpx6-nvme:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-nvme')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-nvme') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_NVME_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx6-nvme') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -7021,7 +7049,7 @@ jobs:
   # clean flag after an exit, a reboot and a power cut.
   mpx6-ahci:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ahci')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-ahci') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_AHCI_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
@@ -7104,10 +7132,10 @@ jobs:
   # (tests/mpx6-staged's header has the rows).
   mpx6-staged:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-staged')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-staged') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx6-staged') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 120 || needs.plan.outputs.tier == 'partial' && 120 || 60 }}
     steps:
       - uses: actions/checkout@v4
@@ -7193,10 +7221,10 @@ jobs:
   # Limine options booting with no key (tests/mpx6-bootlog's header has the rows).
   mpx6-bootlog:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-bootlog')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-bootlog') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx6-bootlog') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 75 || needs.plan.outputs.tier == 'partial' && 75 || 60 }}
     steps:
       - uses: actions/checkout@v4
@@ -7268,7 +7296,7 @@ jobs:
 
   mpx6-part:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-part')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-part') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_PART_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'table' || 'all' }}
@@ -7359,7 +7387,7 @@ jobs:
   # /etc across a reboot, a power cut and the next boot, the ISO way.
   mpx6-root:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-root')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-root') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_ROOT_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
@@ -7461,7 +7489,7 @@ jobs:
   # and 89 minutes, the release legs' with their own kernel builds.
   mpx6-journal:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal') }}
     env:
       PAX_LEGS: --tier native --firmware bios
       PAX_JOURNAL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
@@ -7548,7 +7576,7 @@ jobs:
 
   mpx6-journal-native-uefi:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-native-uefi')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-native-uefi') }}
     env:
       PAX_LEGS: --tier native --firmware uefi
       PAX_JOURNAL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
@@ -7635,7 +7663,7 @@ jobs:
 
   mpx6-journal-release-bios:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-release-bios')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-release-bios') }}
     env:
       PAX_LEGS: --tier release --firmware bios
       PAX_JOURNAL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
@@ -7722,7 +7750,7 @@ jobs:
 
   mpx6-journal-release-uefi:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-release-uefi')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-journal-release-uefi') }}
     env:
       PAX_LEGS: --tier release --firmware uefi
       PAX_JOURNAL_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
@@ -7809,11 +7837,11 @@ jobs:
   # px69: three filesystem-format differentials and a disk built on PAX.
   mpx6-disktools:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-disktools')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-disktools') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_ROOT_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ contains(fromJSON(needs.plan.outputs.pool_suites), 'mpx6-disktools') && fromJSON(needs.plan.outputs.pool_runner) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 140 || needs.plan.outputs.tier == 'partial' && 140 || 90 }}
     steps:
       - uses: actions/checkout@v4
@@ -7905,7 +7933,7 @@ jobs:
   # px71: smallest policy/executor rows plus real second-disk installs.
   mpx6-install:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-install') }}
     runs-on: ${{ needs.plan.outputs.heavy_runner }}
     # px84 (R-px84-6): sizing floors pr 909 s, full 7437 s (with the 500 GB
     # row), all 10636 s (with 4 TB and the serial-less step), 40% headroom;
@@ -8001,7 +8029,7 @@ jobs:
   # installer's smoke inputs (no yew), then the one leg.
   mpx6-kasumi:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-kasumi')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-kasumi') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -8077,7 +8105,7 @@ jobs:
 
   mpx6-fsck:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-fsck')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-fsck') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_ROOT_ROWS: ${{ needs.plan.outputs.tier == 'pr' && 'pr' || 'all' }}
@@ -8164,7 +8192,7 @@ jobs:
   # names the keys; the terminal restored), and the font row withheld.
   mpx6-games:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-games')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-games') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
@@ -8237,7 +8265,7 @@ jobs:
 
   mpx6-usb:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-usb')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-usb') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_REQUIRE_UEFI: "1"
@@ -8297,7 +8325,7 @@ jobs:
   # tools/pointer-session through QMP; each row PASS or FAIL by name.
   mpx6-pointer:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-pointer')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-pointer') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_REQUIRE_UEFI: "1"
@@ -8344,7 +8372,7 @@ jobs:
   # (nobody holds the display: silent) and the test-word build (delivering).
   mpx6-display:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-display')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-display') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_REQUIRE_UEFI: "1"
@@ -8391,7 +8419,7 @@ jobs:
   # by name under TCG).
   mpx3-conspeed:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx3-conspeed')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx3-conspeed') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_REQUIRE_UEFI: "1"
@@ -8449,7 +8477,7 @@ jobs:
   # ratio to the same boot's `spin` (L2 SKIPPED by name under TCG).
   mpx6-latency:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-latency')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-latency') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_REQUIRE_UEFI: "1"
@@ -8518,7 +8546,7 @@ jobs:
   # command line's test words that make RDRAND fail; the plan's legs.
   mpx6-entropy:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-entropy')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-entropy') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_REQUIRE_UEFI: "1"
@@ -8581,7 +8609,7 @@ jobs:
   # and both (F9, native). F5 and F8 are UEFI on every leg.
   mpx6-firmware:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-firmware')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-firmware') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_REQUIRE_UEFI: "1"
@@ -8654,7 +8682,7 @@ jobs:
   # a wall-time ratio, gated in a record on a reserved host with KVM.
   mpx6-smp:
     needs: [plan, runner-packages]
-    if: contains(fromJSON(needs.plan.outputs.suites), 'mpx6-smp')
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.runner-packages.result) && contains(fromJSON(needs.plan.outputs.suites), 'mpx6-smp') }}
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
       PAX_REQUIRE_UEFI: "1"
@@ -8703,10 +8731,13 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # A cancelled plan skips all suites, not the verdict. Ignore any outputs it left behind.
+  # A plan that failed or timed out skips all suites, not the verdict, which then ignores any outputs it left
+  # behind: GitHub ends a job that passes its time limit as cancelled, but not its run, so `!cancelled()` holds
+  # (run 49048122724, two attempts). A cancelled run skips the verdict too, or it would hold its group until this
+  # job had a runner. A skipped verdict is not green.
   tier:
     name: tier ${{ needs.plan.result != 'success' && 'not run' || needs.plan.outputs.tier || 'unplanned' }}
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     needs:
       - plan
       - runner-packages
