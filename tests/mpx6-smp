@@ -208,7 +208,7 @@
 #   - the clock kind (`clock`, the shipped kernel at 1, 4 and 16): clock_gettime, time and gettimeofday answered before
 #     the kernel lock when every target lies in one present, writable page of the caller's own, the rest the locked way:
 #     CLOCK-FAST-TAKEN, -AGREE, -BACKED, -COW, -FILE, -CROSS, -REFUSE, -MONO and (2 processors or more) -UNMAP
-#     (tests/mpx6-smp.d/clock-probe.h, clock-runtime.py); CLOCK-FAST-STATIC (clock-static.py) the answer's census;
+#     (tests/mpx6-smp.d/clock-probe.h, clock-runtime.py); USER-NUMBER-EDGE, -RACE (number-probe.h; pax#1346); CLOCK-FAST-STATIC (clock-static.py) the answer's census;
 #   - the readoff kind (`readoff`, a staged test image, tests/mpx6-smp.d/readoff-stage.py, at 4 and 16): a file read with
 #     no kernel lock held, raced by dup2, a mapping's growth of the file, truncate, close, write and exec:
 #     READ-RACE-DUP, -GROW, -TRUNC, -CLOSE, -WRITE, -EXEC, READ-DRAIN, READ-SHORT-PROMISE
@@ -379,6 +379,9 @@ python3 -I -B tests/mpx6-smp.d/futex-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/fcount-static.py . || rc=1 # FUTEX-COUNT-STATIC
 python3 -I -B tests/mpx6-smp.d/fwake-static.py . || rc=1 # WAKE-FENCE-STATIC
 python3 -I -B tests/mpx6-smp.d/pair-dispatch.py . || rc=1 # PAIR-DISPATCH-STATIC and its three controls
+# numbers to and from a program's memory, by the kernel's own code under the pinned reference interpreter (pax#1346)
+lupin=${PAX_LUPIN:-$(tools/fetch-lupin)} || { echo 'mpx6-smp: FAIL tools/fetch-lupin'; exit 1; }
+python3 -I -B tests/mpx6-smp.d/user-numbers.py "$lupin" || rc=1
 python3 -I -B tests/mpx6-smp.d/clone-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/usage-entry.py . || rc=1
 python3 -I -B tests/mpx6-smp.d/owncall.py preflight . || rc=1

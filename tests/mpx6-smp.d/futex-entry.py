@@ -23,9 +23,8 @@ LOAD = """if width == 4 && va % 4 == 0 {
 
 def one_load(b):
     get = b.get('uaccess.get_held', '').partition('{')[2]
-    branch, loop, tail = get.partition('var v: u64 = 0')
-    return (bool(loop) and ''.join(branch.split()) == ''.join(LOAD.split()) and
-            'as *u8).read_volatile()' in tail and
+    branch, rest, tail = get.partition('get_any(pml4, va, width)')
+    return (bool(rest) and not tail.strip(' \n}') and ''.join(branch.split()) == ''.join(LOAD.split()) and
             'get_held(pml4, va, width)' in b.get('uaccess.get', '') and
             'uaccess.get(pml4, uaddr, 4)' in b.get('futex.prepare', ''))
 
@@ -39,7 +38,7 @@ def selftest():
        ('futex.prepare','uaccess.get(pml4, uaddr, 4)','klock.give_for_call()')):
         bad=copy.deepcopy(b);bad[key]=bad[key].replace(old,new,1);assert judge(bad),(key,old)
     b['uaccess.get'] = 'get_held(pml4, va, width)'
-    b['uaccess.get_held'] = '{' + LOAD + 'var v: u64 = 0; (a as *u8).read_volatile()}'
+    b['uaccess.get_held'] = '{' + LOAD + 'get_any(pml4, va, width)}'
     assert one_load(b)
     for old, new in (('% 4', '% 8'), ('*u32', '*u16'), ('!page_ok', 'page_ok'), ('width == 4', 'width == 2')):
         bad = dict(b)

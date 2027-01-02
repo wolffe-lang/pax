@@ -4305,7 +4305,7 @@ FW = runpy.run_path(str(HERE / 'fwake-runtime.py'))
 fwgood, FWROWS = FW['fixture'](), set(FW['ROWS'])
 for name, body, fails, why in (
         ('answered before the lock', CL['fixture'](), set(), None),
-        ('no clock answer (the rows commit)', CL['parent_fixture'](), set(CL['ROWS']),
+        ('no clock answer (the rows commit)', CL['parent_fixture'](), {r for r in CL['ROWS'] if r.startswith('CLOCK')},
          r'^FAIL CLOCK-FAST-TAKEN smp=N clock: took the kernel lock 160004 times over 160000 clock calls'),
         ('a read-only page written (the control)', CL['fixture'](a=(
             'case read-only calls 100 ok 100 other 100 answers 0 unchanged 1',

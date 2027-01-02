@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Calls that answer with many numbers cost less.** `stat` wrote each of its numbers into the program a byte at a time, and
+  looked the page up again for every byte. A number that lies in one page is now checked, looked up and written once. One
+  that lies across two pages is written in two parts. A bad address is refused as before, with nothing written.
+
 - **Ctrl+Alt+F1 and on switch between text terminals.** So does Alt+F1 and on. Each keeps its own screen and typing; half a
   typed password never appears on another. A terminal has to be opened by a program first: none has a login yet.
 
