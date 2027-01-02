@@ -1965,6 +1965,47 @@ keeps its saves list and saves under `~/.cub/`.
 
 
 
+## An image upgrade and the client
+
+`/bin/pxg` and its recovery copy change together or not at all. The client can replace itself, so the upgrade goes by the
+client's own record, `/var/lib/paxage/client`, and not by the installed manifest. It decides before its first write:
+
+| The installed system | The upgrade |
+|---|---|
+| no record | writes both copies from the image |
+| no record, and the installed manifest names a newer client than the image's | changes neither |
+| no record, and a copy that no image shipped | the same, and keeps that file beside it as `PATH.pax-old` |
+| a record, and the image's client is newer | writes both copies at once |
+| a record, and the image's client is the same or older | changes neither |
+| a record that the image's client, by its SHA-256 or its release, failed its trial on this system | changes neither, and says how to try it again |
+| a client on trial | is refused: start the installed system once, then upgrade |
+| package work that was not finished (`/var/lib/paxage/transactions`) | is refused in the same way |
+| a copy that cannot be read | is refused, and names it |
+| the record of a later client, or one that cannot be read | changes neither |
+
+A line that begins with `client:` says which it was, on the screen and in both logs. The image's own client says whether it
+is newer (`pxg compare`). A client that an image brings has no trial. An upgrade sent over the network is held to more before
+it starts: `pax-upgrade arm` also refuses a record that cannot be read. Neither copy ever gets a `.pax-new`, and the new
+manifest records what the image ships.
+
+The client writes its record when it first replaces itself, not at a start. So a system whose packages were never used has
+none, and neither has one that only installed packages. A record that is there is brought up to date by the next start.
+
+The line `client RELEASE SHA256` of `/etc/pax-install/manifest` names the client that an image put on the system. An upgrade
+that keeps a newer client keeps the line too. A manifest without it was written before any image had it, so its client is
+older. An installer from before this line finds the manifest unreadable and refuses the upgrade before it writes anything:
+an older image than that cannot upgrade such a system.
+
+A name that is taken is never written over. When `/bin/pxg.pax-old` holds the same bytes, it is the kept copy; otherwise the
+next is `/bin/pxg.pax-old.2`, and so on. A kept file loses its set-ID bits. With a record, a changed `/bin/pxg` is not kept,
+because the next start would put it back too; a changed recovery copy is.
+
+Both copies, and a file that is kept, change with everything else the upgrade writes: they are prepared beside the old ones
+and switched after the upgrade has decided. A power cut leaves both old, or a machine that finishes the upgrade before it
+runs anything. The upgrade never writes under `/var/lib/paxage`.
+
+`tests/mpx6-install.d/client-pair.py` checks the table on directories; `pair-upgrade.py` there checks it on machines.
+
 ## One lock for an installed system
 
 Two programs change an installed PAX: the system updater (`pax-boot`, `pax-upgrade`, `pax-install --upgrade`) and the

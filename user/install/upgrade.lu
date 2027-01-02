@@ -22,6 +22,8 @@
 //!   kept, and the new version written beside it as `PATH.pax-new`;
 //! - a path the old manifest has and the new image does not: deleted
 //!   when it is as shipped, kept when the user changed it;
+//! - the package client's two copies, /bin/pxg and the recovery copy: by the
+//!   client's own record, never by the manifest (client-pair.lu);
 //! - every other path, and /home and /root whole, never touched;
 //! - /etc/hostname is local to the machine. The upgrade neither replaces
 //!   nor seeds it: it is the installer's own file (manifest.lu), which no
@@ -71,7 +73,7 @@ const TARGET_ROOT: str = "/mnt/target"
 
 /// One step of the plan. op: mkdir, write, link (absent: made), replace,
 /// relink (as shipped: renewed), beside (`path.pax-new` from the new
-/// image's `row`), delete, rmdir.
+/// image's `row`), delete, rmdir; `old` and `client` are client-pair.lu's.
 struct Act { op: str, path: str, row: Row }
 
 struct UpPlan {
@@ -105,8 +107,10 @@ fn unreadable(mut p: UpPlan, path: str, why: str) {
 }
 
 /// What the target holds at `path` (its kind "" when nothing), hashed.
-fn target_row(path: str) -> Row ! {io} {
-    let host = "{TARGET_ROOT}{path}"
+fn target_row(path: str) -> Row ! {io} { row_at(TARGET_ROOT, path) }
+
+fn row_at(root: str, path: str) -> Row ! {io} {
+    let host = "{root}{path}"
     let at = presence(host)
     if at == "absent" { return absent_row(path) }
     if at != "there" { return io }
@@ -166,7 +170,8 @@ fn plan_path(t: Row, o: Row, n: Row) -> str {
     "keep"
 }
 
-fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
+/// `pair` is what client-pair.lu decided about the package client's two copies; it goes last.
+fn plan_paths(old: Manifest, new: Manifest, pair: PairPlan) -> UpPlan ! {io} {
     var p = UpPlan {
         acts: List[Act](),
         kept: List[str](),
@@ -181,7 +186,7 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
     }
     var blocked = List[str]()
     for n in new.rows {
-        if n.kind == "g" { continue }
+        if n.kind == "g" || client_path(n.path) { continue }
         var under = ""
         for b in blocked { if n.path.starts_with("{b}/") { under = b } }
         if under.len != 0 {
@@ -214,7 +219,7 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
     }
     var dirs = List[Row]()
     for o in old.rows {
-        if (new.at[o.path] else -1) >= 0 || o.kind == "g" { continue }
+        if (new.at[o.path] else -1) >= 0 || o.kind == "g" || client_path(o.path) { continue }
         let t = target_row(o.path) else |_| {
             unreadable(mut p, o.path, why_unread("{TARGET_ROOT}{o.path}"))
             return p
@@ -236,8 +241,9 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
         k -= 1
         (mut p.acts).push(Act { op: "rmdir", path: dirs[k].path, row: copy dirs[k] })
     }
+    for a in pair.acts { (mut p.acts).push(copy a) }
     for a in p.acts {
-        if a.op == "write" || a.op == "replace" || a.op == "beside" {
+        if a.op == "write" || a.op == "replace" || a.op == "beside" || a.op == "old" || a.op == "client" {
             p.bytes += a.row.size
         }
         if a.op != "delete" && a.op != "rmdir" { p.paths += 1 }
@@ -487,7 +493,7 @@ fn upgrade_target(disks: List[Disk], list: AllowList) -> (Disk, str) {
 /// What the target was installed from: (the old manifest, where it came
 /// from, whether a cut upgrade is being finished); or a refusal.
 fn installed_manifest(new: Manifest, dev: str, payload: str, tools: str, work: str) -> (Manifest, str, bool, str) {
-    let none = Manifest { commit: "", kernel: "", release: "", files: "", source: "", rows: List[Row](), at: Map[str, int]() }
+    let none = Manifest { commit: "", kernel: "", release: "", files: "", source: "", client: "", rows: List[Row](), at: Map[str, int]() }
     let dir = "{TARGET_ROOT}{MANIFEST_DIR}"
     for name in ["upgrading", "manifest"] {
         let at = presence("{dir}/{name}")
@@ -691,13 +697,18 @@ fn remove_tree(host: str) -> () ! {io} {
     }
 }
 
+/// The name that an act makes or replaces.
+fn written_to(a: Act) -> str {
+    if a.op == "beside" { return "{a.path}.pax-new" }
+    if a.op == "old" then a.row.path else a.path
+}
+
 /// The temporary names of everything this plan writes, as a cut run may have left them.
 fn leftovers(p: UpPlan) -> List[str] {
     var out = List[str]()
     for a in p.acts {
         if a.op == "delete" || a.op == "rmdir" { continue }
-        let path = if a.op == "beside" then "{a.path}.pax-new" else a.path
-        (mut out).push("{TARGET_ROOT}{path}{PREPARED}")
+        (mut out).push("{TARGET_ROOT}{written_to(a)}{PREPARED}")
     }
     for t in p.texts { (mut out).push("{TARGET_ROOT}{t[0]}{PREPARED}") }
     for name in ["/etc/shadow", "{MANIFEST_DIR}/manifest", "{MANIFEST_DIR}/switch"] {
@@ -724,15 +735,17 @@ fn prepare_text(mut pr: Prepared, path: str, text: str, mode: int) -> () ! {io} 
     }
 }
 
-/// One act of the plan, made beside what it changes: no old name is touched.
-fn prepare_act(mut pr: Prepared, a: Act) -> () ! {io, source_changed} {
+/// One act of the plan, made beside what it changes: no old name is touched. `image` is the root of the
+/// new image's tree; an `old` act copies the target's own file.
+fn prepare_act(mut pr: Prepared, image: str, a: Act) -> () ! {io, source_changed} {
     let r = copy a.row
     if a.op == "delete" || a.op == "rmdir" {
         let x = Step { op: if a.op == "delete" then "remove" else "rmdir", kind: r.kind, mode: r.mode, uid: r.uid, gid: r.gid, digest: "-", path: a.path }
         if a.op == "delete" { (mut pr.removes).push(x) } else { (mut pr.rmdirs).push(x) }
         return
     }
-    let path = if a.op == "beside" then "{a.path}.pax-new" else a.path
+    let path = written_to(a)
+    let from = if a.op == "old" then "{TARGET_ROOT}{a.path}" else "{image}{a.path}"
     let (host, within) = staged(pr.dirs, path)
     if !within { (mut pr.made).push(host) }
     var kind = r.kind
@@ -745,11 +758,11 @@ fn prepare_act(mut pr: Prepared, a: Act) -> () ! {io, source_changed} {
             (mut pr.clears).push(Step { op: "clear", kind: "f", mode: 0, uid: 0, gid: 0, digest: "-", path: path })
         }
     } else if r.kind == "l" {
-        let b = fs_read_link(a.path) else |_| { return io }
+        let b = fs_read_link(from) else |_| { return io }
         let t = str_from_utf8(b) else |_| { return io }
         fs_symlink(t, host) else |_| { return io }
     } else {
-        copy_regular(a.path, host)?
+        copy_regular(from, host)?
         owned(host, r.mode, r.uid, r.gid)?
         if hash_file(host)? != r.digest { return source_changed }
     }
@@ -1029,7 +1042,11 @@ fn upgrade_main(o: Options, work: str) -> int {
     }
     upgrade_progress(mut lg, armed, "This stick: {new.commit} (kernel sha256 {short(new.kernel)})", "USB image: {new.commit}.")
     flush_log(mut lg)
-    var p = plan_paths(old, new) else |e| { return stop(mut lg, "pax-install: upgrade: reading the target: {e}") }
+    let pair = client_plan(TARGET_ROOT, 0, old, new, CLIENT_COPY, work) else |e| {
+        return stop(mut lg, "pax-install: upgrade: reading the package client on {dev}: {e}")
+    }
+    if pair.refuse.len != 0 { return stop(mut lg, "pax-install: upgrade refused: {pair.refuse}") }
+    var p = plan_paths(old, new, pair) else |e| { return stop(mut lg, "pax-install: upgrade: reading the target: {e}") }
     // The accounts, the generated texts and the ESP.
     let fresh_passwd = fs_read_text("/etc/passwd") else |_| ""
     let fresh_group = fs_read_text("/etc/group") else |_| ""
@@ -1148,6 +1165,7 @@ fn upgrade_main(o: Options, work: str) -> int {
             upgrade_progress(mut lg, armed, "beside {a.path}.pax-new (the new image's)", "Save USB copy beside your file: {a.path}.pax-new")
         }
     }
+    for line in pair.lines { say(mut lg, line) }
     for t in p.texts {
         if t[0].ends_with(".pax-new") {
             sidecar_pending = true
@@ -1229,7 +1247,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     if planned.len != 0 { note(mut lg, joined("\n", planned)) }
     flush_log(mut lg)
     let empty = p.acts.len == 0 && p.texts.len == 0 && p.esp.len == 0 && shadow_new.len == 0
-    if empty && !resuming && same_image(old, new) {
+    if empty && !resuming && same_image(old, new) && old.client == pair.named {
         upgrade_progress(mut lg, armed, "Nothing to change: {dev} already holds this image ({new.commit}), with your files as they are.",
                          "No upgrade needed: {dev} already has this image. Your local changes were left in place.")
         flush_log(mut lg)
@@ -1287,7 +1305,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     let start = os_clock_ns()
     var done = 0
     for a in p.acts {
-        prepare_act(mut pr, a) else |e| {
+        prepare_act(mut pr, "", a) else |e| {
             return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped at {a.op} {a.path}: {e}")
         }
         done += 1
@@ -1337,6 +1355,7 @@ fn upgrade_main(o: Options, work: str) -> int {
         }
     }
     m.source = "pax-install --upgrade from {old.commit}{GEN_RECORDED}"
+    m.client = pair.named
     prepare_text(mut pr, "{MANIFEST_DIR}/manifest", manifest_text(m), 420) else |_| {
         return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: {dir}/manifest")
     }

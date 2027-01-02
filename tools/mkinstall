@@ -11,6 +11,7 @@
 # `finish`: pax-finish, the program that carries out a decided upgrade (user/install/finish).
 # `upgrade-impact`: the shared release and path comparison, without an installed disk.
 # `progress-guest`: the guest row that runs the whole apply with a progress listener.
+# `client-pair`: the decision about the package client's two copies, on directories.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 [ $# -ge 1 ] && [ $# -le 2 ] || die 'usage: mkinstall OUTDIR [MODE] | --check-mode MODE'
@@ -23,7 +24,7 @@ case $mode in
     install) entry=user/install/main.lu ;;
     upgrade) entry=user/install/pax-upgrade/main.lu ;;
     finish) entry=user/install/finish/main.lu ;;
-    planner|snapshot|ui|executor|prepare|allow|upgrade-kinds|upgrade-read|upgrade-read-guest|upgrade-borrowed-guest|finish-mount|whole-go|whole-started|upgrade-impact|upgrade-esp|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check|accounts-check|uefi-policy-check|txn-journal-check|uefi-transaction-check|progress-guest)
+    planner|snapshot|ui|executor|prepare|allow|upgrade-kinds|client-pair|upgrade-read|upgrade-read-guest|upgrade-borrowed-guest|finish-mount|whole-go|whole-started|upgrade-impact|upgrade-esp|temporary|write-cut|provenance-check|claim-check|adopt-diagnostic|custody-check|last-write-check|transport-check|mapped-writer-check|readback-baseline-check|readback-check|phrase-check|accounts-check|uefi-policy-check|txn-journal-check|uefi-transaction-check|progress-guest)
         entry=tests/mpx6-install.d/$mode.lu ;;
     *) die "unknown mkinstall mode: $mode" ;;
 esac
@@ -62,7 +63,7 @@ else
         cp "$PAX_ROOT/user/install/pax-upgrade/"*.lu "$w/src/"
     elif [ "$mode" != install ]; then
         cp "$PAX_ROOT/$entry" "$w/src/main.lu"
-        if [ "$mode" = upgrade-read ]; then
+        if [ "$mode" = upgrade-read ] || [ "$mode" = client-pair ]; then
             sed 's|^const TARGET_ROOT: str = .*|const TARGET_ROOT: str = "target"|' \
                 "$PAX_ROOT/user/install/upgrade.lu" > "$w/src/upgrade.lu"
             grep -qx 'const TARGET_ROOT: str = "target"' "$w/src/upgrade.lu" || die 'upgrade.lu names no TARGET_ROOT'

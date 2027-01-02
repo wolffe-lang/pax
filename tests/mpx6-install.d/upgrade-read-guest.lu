@@ -18,6 +18,7 @@ fn manifest_of(rows: List[Row]) -> Manifest {
         release: "r",
         files: "f",
         source: "s",
+        client: "",
         rows: copy rows,
         at: at,
     }
@@ -28,6 +29,9 @@ fn one(kind: str, path: str) -> Manifest {
     (mut rows).push(row(kind, path))
     manifest_of(rows)
 }
+
+/// Nothing decided about the package client: these rows are about other paths.
+fn no_client() -> PairPlan { PairPlan { refuse: "", lines: List[str](), acts: List[Act](), named: "" } }
 
 fn check(name: str, ok: bool, words: str) -> int {
     if ok {
@@ -41,7 +45,7 @@ fn check(name: str, ok: bool, words: str) -> int {
 /// A damaged path the new image ships: no step is planned, and the plan says why.
 fn refused(name: str, kind: str, path: str, words: str) -> int {
     let new = one(kind, path)
-    let p = plan_paths(new, new) else |_| {
+    let p = plan_paths(new, new, no_client()) else |_| {
         return check(name, false, "the plan itself failed: {words}")
     }
     check(
@@ -63,7 +67,7 @@ fn main() -> int {
     bad += refused("G3-directory-damaged", "d", "/srv/data", "a directory the new image ships")
     bad += refused("G4-below-a-damaged-directory", "f", "/srv/data/x", "a path below it")
     let new = one("f", "/etc/absent")
-    let p = plan_paths(one("f", "/etc/absent"), new) else |_| { return 1 }
+    let p = plan_paths(one("f", "/etc/absent"), new, no_client()) else |_| { return 1 }
     bad += check(
         "GC1-absent",
         p.acts.len == 1 && p.unread.len == 0,

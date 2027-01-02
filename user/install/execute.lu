@@ -549,7 +549,8 @@ fn execute_plan_steps(
     let after = source_snapshot(source)?
     if !same_snapshot(rows, after) { return source_changed }
     configure_tree(p, tree, attrs, games, shadow)?
-    install_manifest(source, tree, attrs, rows)? // px93: every install can be upgraded
+    let release = client_release(if source == "/" then CLIENT_COPY else "{source}{CLIENT_COPY}", work)
+    install_manifest(source, tree, attrs, rows, release)? // px93: every install can be upgraded
     let commands = actions(p, tree, attrs, tools)?
     // #932: the payload against this disk, while the target is still untouched.
     let fit = fit_check(p, commands, tree, tools, work)

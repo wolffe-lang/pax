@@ -7,6 +7,14 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **An image upgrade treats the package client's two copies as one.** `/bin/pxg` and its recovery copy are both renewed when the
+  image's client is newer, and both left when it is not; an upgrade never puts an older client back, nor one that failed its
+  trial on that system. The installed manifest names the client that an image put there, in a line that older installers
+  refuse: an image from before it cannot upgrade a system from after it. While a client is on trial, or
+  package work is unfinished, the upgrade is refused before it writes anything: start the installed system once, then upgrade. A
+  client that somebody changed by hand is replaced and kept as `/bin/pxg.pax-old`. docs/BOOT.md has the table. Rows `client-pair`
+  (`tests/mpx6-install --only client-pair`) and `ONE-*` (`tests/mpx6-install.d/pair-upgrade.py`).
+
 - **Ctrl+Alt+F1 and on switch between text terminals.** So does Alt+F1 and on. Each keeps its own screen and typing; half a
   typed password never appears on another. A terminal has to be opened by a program first: none has a login yet.
 
@@ -182,8 +190,7 @@ for a paragraph under an Unreleased heading. Earlier work is told in
   the word `pax.maintenance=pxg` on the kernel's command line opens, an installed ext3 or ext4 system can now set packages up with
   `init`, install and upgrade them from `https://pkg.lupp.us/pax/`, and replace the client itself with the package `pxg`: the next
   start tries the new client and puts the old one back when it fails.
-  An ordinary start still changes no package. Until the image updater knows of a client on trial, start the system once before an
-  image upgrade when `pxg status` names one. The tests read the client's version from the pin (pax#520).
+  An ordinary start still changes no package. The tests read the client's version from the pin (pax#520).
 
 - **`restart` and `poweroff` at the maintenance and the rescue prompt.** Until now the only way out of either was the power
   button. Both end the system as `reboot` does: programs ended, disks written, the root left clean. Package work that waits
