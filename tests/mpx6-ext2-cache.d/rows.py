@@ -156,6 +156,12 @@
 # fixed these rows never see it: FLUSH-HOLD-klockhold below is the only row that does. The write-through data row
 # also accepts a take whose exhaustions were all P2 ticket waits that awaited no file data; it checks both snapshots
 # against the site totals and still requires zero data waits and the original off-lock count.
+# The host-slow rule. HOST_SCENES are rows whose scene must fall into a second or run out of a budget of time. On a host whose processors
+# the guest had to wait for, the scene does not happen and the row says something wrong about a kernel that is right. Each of their boots
+# says how long the guest ran and how long it waited (a HOST line, every take). When such a row would FAIL and the guest waited more than
+# hostshare.py's FACTOR times as long as it ran, it is HOST-SLOW: not judged, with the figure and what it would have said. The suite then
+# ends NOT-JUDGED, exit 2: never green, and to be run again. At the factor or below it, or where the host does not count, a FAIL is a
+# FAIL. A row that comes out as wanted is not touched, and a row that FAILs for another reason than its scene is not either.
 # The witness (pax#957): one more boot, klockhold, makes the coincidence certain instead of waiting for a slow host.
 # Its kernel is kmain_console built from a copy of kernel/ given tests/mpx6-ext2-cache.d/flush-hold.py's test words:
 # each FLUSH's completion held HOLD_MS (1,000 ms, past the off-lock budget) after its hand-over (the disk's one
@@ -521,6 +527,28 @@ def load_expected_red():
 EXPECTED_RED = load_expected_red()
 
 
+def load_hostshare():
+    """hostshare.py: how long a guest stood in line for a processor of the host."""
+    spec = importlib.util.spec_from_file_location("hostshare", Path(__file__).resolve().parent / "hostshare.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+HOSTSHARE = load_hostshare()
+HOST_SCENES = ("FLUSH-HOLD-klockhold", "WAITREC-OTHER-HOLDER-waitrec", "WAITREC-SLOW-READ-waitread")
+
+
+def outcome(failed, unsound, slow):
+    """How the suite ends: (its word, its exit). A FAIL outweighs a row that was not judged; neither is green."""
+    notes = (f"; {unsound} HOST-UNSOUND" if unsound else "") + (f"; {slow} HOST-SLOW" if slow else "")
+    if failed:
+        return f"FAIL ({failed} rows{notes})", 1
+    if slow:
+        return f"NOT-JUDGED ({slow} HOST-SLOW: run it again on a host with processors to spare)", 2
+    return "PASS", 0
+
+
 def load_gives():
     """gives.py, the judge of the rows of user/elf/gives.c."""
     spec = importlib.util.spec_from_file_location("gives", ROOT / "tests/mpx6-ext2-cache.d/gives.py")
@@ -660,6 +688,16 @@ class Suite:
         say(("PASS " if ok else "FAIL ") + name + " " + leg + why)
         if not ok:
             self.failed += 1
+
+    def scene_row(self, name, ok, why):
+        """A row of HOST_SCENES: `row`, but HOST-SLOW in the place of a FAIL that the host decided."""
+        share = getattr(self, "share", None)
+        if ok or name not in HOST_SCENES or share is None or not HOSTSHARE.too_slow(share.ran, share.waited):
+            self.row(name, ok, why)
+            return
+        say(f"HOST-SLOW {name} ({self.tier} {self.fw}) the host was too slow to judge this: {share.words()} (at most "
+            f"{HOSTSHARE.FACTOR} times as long to be judged). Not judged, and not green. It would have said: {why}")
+        self.slow = getattr(self, "slow", 0) + 1
 
     def kernel_build(self, args, what):
         """tools/build-kernel with ARGS, its length said, so that a slow suite shows which build was slow."""
@@ -1204,11 +1242,15 @@ class Suite:
             bus += ["--qemu", "-drive", "--qemu", f"file={blank},if=none,id=d1,format=raw",
                     "--qemu", "-device", "--qemu", "ide-hd,bus=ca.1,drive=d1"]
         cpus = ["--qemu", "-smp", "--qemu", str(smp)] if smp else []
-        r = subprocess.run([ROOT / "tools/qemu-halt", "--firmware", self.fw, "--serial", log,
-                            "--timeout", "900", "--qemu", "-m", "--qemu", mem, *cpus, "--elf", kernel,
-                            "--marker", "halt|PANIC .*",
-                            "--qemu", "-drive", "--qemu", f"file={disk},if=none,id=d0,format=raw", *bus, iso],
-                           capture_output=True, text=True)
+        with HOSTSHARE.Share() as share:
+            r = subprocess.run([ROOT / "tools/qemu-halt", "--firmware", self.fw, "--serial", log,
+                                "--timeout", "900", "--qemu", "-m", "--qemu", mem, *cpus, "--elf", kernel,
+                                "--marker", "halt|PANIC .*",
+                                "--qemu", "-drive", "--qemu", f"file={disk},if=none,id=d0,format=raw", *bus, iso],
+                               capture_output=True, text=True)
+        if row == "klockhold" or row in WAIT_ROWS:
+            say(f"HOST ({self.tier} {self.fw}) {row}: {share.words()}")  # their scenes are measured in seconds
+            self.share = share
         (work / "qemu-halt.txt").write_text(r.stdout + r.stderr)
         if row == "klockwt" or row.startswith("klockwt-take"):
             meta = log.with_name(log.name + ".meta")
@@ -1335,7 +1377,7 @@ class Suite:
         t["text"] = text
         for name in judged:
             ok, why = WAITREC.judge(name, t)
-            self.row(f"WAITREC-{name}-{row}", ok, why)
+            self.scene_row(f"WAITREC-{name}-{row}", ok, why)
         self.fsck(row, disk)
 
     def klock(self, row):
@@ -1633,7 +1675,7 @@ class Suite:
             say(f"XRED {name} {leg}{why}; {more}")
             self.xred = getattr(self, "xred", 0) + 1
         else:
-            self.row(name, word == "PASS", why + (f"; {more}" if more else ""))
+            self.scene_row(name, word == "PASS", why + (f"; {more}" if more else ""))
 
     @staticmethod
     def origins(under, a, b):
@@ -2059,10 +2101,10 @@ def main():
                     s.scene(r, 48 if r == "pressure" else 0)
     coverage = s.klockwt_summary(a.tiers, legs, skipped) if "klockwt" in rows else ""
     unsound, xred = getattr(s, "unsound", 0), getattr(s, "xred", 0)
-    say(("PASS" if s.failed == 0 else f"FAIL ({s.failed} rows" + (f"; {unsound} HOST-UNSOUND" if unsound else "") + ")")
-        + f": {', '.join(rows)} on {', '.join(a.tiers)} x {', '.join(legs)}"
+    word, rc = outcome(s.failed, unsound, getattr(s, "slow", 0))
+    say(word + f": {', '.join(rows)} on {', '.join(a.tiers)} x {', '.join(legs)}"
         + coverage + (f"; {xred} expected-red rows red as predicted (tests/expected-red.py)" if xred else ""))
-    return 1 if s.failed else 0
+    return rc
 
 
 if __name__ == "__main__":
