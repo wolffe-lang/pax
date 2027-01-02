@@ -1,5 +1,7 @@
 /* pieces: one copy into a volume whose free space lies in pieces (the FP rows; pieces.py holds every expectation).
  *
+ *   pieces FS BYTES  the same, but /mnt/src is read into memory first and written by write(2), BYTES in each call.
+ *   pieces FS BYTES over  the same onto a file as long that is there already, whose bytes are all others; nothing of it may be left.
  *   pieces FS   /mnt/src copied to /mnt/out by copy_file_range(2), asked for all that is left until it is there, then
  *               fsync(2). Meanwhile one process asks getppid(2) over and over and keeps the longest answer and how many took
  *               more than 30 ms, and another says every second how long /mnt/out is. The cache's counters (/proc/pax-io,
@@ -81,10 +83,26 @@ static void tell(void) {
     _exit(0);
 }
 
-static void copy(void) {
+static void copy(size_t each, int over) {
     struct stat st;
     int in = open("/mnt/src", O_RDONLY), out = open("/mnt/out", O_WRONLY | O_CREAT | O_EXCL, 0644), e = 0, calls = 0;
     if (in < 0 || out < 0 || fstat(in, &st) != 0) { printf("FP no-copy errno=%d\n", errno); return; }
+    char *held = NULL;
+    if (each) {
+        held = malloc((size_t)st.st_size);
+        for (ssize_t n = 0, r; held && n < st.st_size; n += r)
+            if ((r = read(in, held + n, (size_t)(st.st_size - n))) <= 0) { free(held); held = NULL; }
+        if (!held) { printf("FP no-copy errno=%d\n", errno); return; }
+    }
+    if (over) {
+        for (off_t k = 0; k < st.st_size; k++) held[k] = (char)~held[k];
+        for (off_t n = 0; !e && n < st.st_size; ) {
+            ssize_t r = write(out, held + n, (size_t)(st.st_size - n < 4096 ? st.st_size - n : 4096));
+            if (r <= 0) e = errno; else n += r;
+        }
+        for (off_t k = 0; k < st.st_size; k++) held[k] = (char)~held[k];
+        if (e || fsync(out) != 0 || lseek(out, 0, SEEK_SET) != 0) { printf("FP no-copy errno=%d\n", e ? e : errno); return; }
+    }
     double c0 = now();
     unsigned long long t0 = __rdtsc();
     while (now() < c0 + 200) usleep(1000);
@@ -101,7 +119,8 @@ static void copy(void) {
     unsigned long long t1 = __rdtsc();
     while (!e && done < st.st_size) {
         errno = 0;
-        ssize_t r = copy_file_range(in, NULL, out, NULL, (size_t)(st.st_size - done), 0);
+        size_t left = (size_t)(st.st_size - done);
+        ssize_t r = each ? write(out, held + done, left < each ? left : each) : copy_file_range(in, NULL, out, NULL, left, 0);
         calls++;
         if (r < 0) e = errno;
         else if (r == 0) break;
@@ -130,13 +149,13 @@ static int mounted(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) { printf("FP usage\nFP end\n"); return 2; }
+    if (argc < 2 || argc > 4) { printf("FP usage\nFP end\n"); return 2; }
     if (access("/dev/vda", F_OK) != 0) mount("dev", "/dev", "devtmpfs", 0, NULL);
     s = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (s == MAP_FAILED || (!mounted() && mount("/dev/vda", "/mnt", argv[1], 0, NULL) != 0)) {
         printf("FP mount-failed errno=%d\n", errno);
     } else {
-        copy();
+        copy(argc > 2 ? (size_t)atol(argv[2]) : 0, argc > 3);
         printf("FP umount errno=%d\n", umount("/mnt") ? errno : 0);
     }
     printf("FP end\n");

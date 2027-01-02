@@ -222,6 +222,9 @@ pub const DEVMAX: u64 = 1032
 pub const DEVS: u64 = 1032
 /// The most buffers.
 pub const NB: u64 = 512
+/// The most buffers a write makes sure of at its start, before it holds the kernel lock to its end (kernel/tree's `vwrite`), and
+/// so the most blocks a journal step may give a file at once: each needs a buffer, for its data, before the step can commit.
+pub const RUN_MOST: u64 = NB / 4
 /// pax#849: what a call that may wait for the disk at its start (P1,
 /// kernel/user's `serve`) answers when it queued requests and must run again
 /// once they are in: never seen by ring 3 (-530).

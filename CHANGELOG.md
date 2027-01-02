@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Writing and copying large files on ext4 takes less work.** PAX gave a file each block of 4 KiB in a step of its journal of its
+  own. It now gives it all the blocks that lie free in a row in one step, up to 128, when a program writes that much in one
+  call, and a copy writes 128 KiB at once. Calls that write one block are as before.
+
 - **Copying files is faster, and other programs wait less for it.** A copy (`cp`, and every program that uses `sendfile` or
   `copy_file_range`) read its source in single blocks of 4 KiB and held up all other programs while it waited for each. It now
   asks for up to 128 KiB at once and lets the others run meanwhile. A virtio disk now takes that much in one request too, as

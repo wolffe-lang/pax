@@ -2279,6 +2279,21 @@ fn file_put(j: u64, q: u64, i: u64, off: u64, k: u64) -> (u64, u64) {
             }
             ready = done + n
         }
+        // What is ready and in the source's own frames goes in one write: its blocks are made together, and no buffer the
+        // write takes can be the source's. A file onto itself goes page by page, for the write changes its frames.
+        let here = if !tree.on_volume(j) || i == j || !block.p1() { 0 } else if vol { ready } else { k }
+        let most = block.RUN_MOST * PAGE
+        let whole = if done < here { tree.in_pages(i, off + done, if here - done < most { here - done } else { most }) } else { 0 }
+        if whole != 0 {
+            let r = tree.write_pages(j, q + done, i, off + done, whole)
+            if tree.failed(r) {
+                e = r
+            } else {
+                done += r
+                if r < whole { e = 1 }
+            }
+            continue
+        }
         let (src, c) = tree.span(i, off + done, k - done)
         if c == 0 {
             e = neg(EIO) // pax#652: the file's block could not be read

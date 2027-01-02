@@ -331,6 +331,43 @@ static void op_write(const char *what, const char *op, const char *path, long lo
     say(what, e ? -1 : 0, e, "");
 }
 
+/* Blocks from .. from + n of the file, block k all (k * 7 + 3) % 251 + 1 as flush-cut.py's block_of has it, `call` in one pwrite. */
+static void op_run(const char *what, const char *path, long long from, long long n, long long call) {
+    int e = 0;
+    long long done = 0;
+    char more[64];
+    char *p = call > 0 ? malloc((size_t)call * 4096) : NULL;
+    int fd = open(path, O_WRONLY | O_CREAT, 0644);
+    if (fd < 0 || !p) { say(what, -1, errno, "at=open"); return; }
+    while (done < n && !e) {
+        long long m = n - done < call ? n - done : call;
+        for (long long k = 0; k < m; k++) memset(p + k * 4096, (int)(((from + done + k) * 7 + 3) % 251 + 1), 4096);
+        ssize_t w = pwrite(fd, p, (size_t)m * 4096, (off_t)(from + done) * 4096);
+        if (w != m * 4096) e = w < 0 ? errno : EIO;
+        if (w > 0) done += w / 4096;
+    }
+    close(fd);
+    free(p);
+    snprintf(more, sizeof more, "blocks=%lld", done);
+    say(what, e ? -1 : 0, e, more);
+}
+
+/* The first n blocks of file `from` copied to block `at` of the other, by copy_file_range(2). */
+static void op_copy(const char *what, const char *from, const char *path, long long at, long long n) {
+    int e = 0, in = open(from, O_RDONLY), out = open(path, O_WRONLY);
+    off_t a = 0, b = (off_t)at * 4096;
+    char more[64];
+    if (in < 0 || out < 0) { say(what, -1, errno, "at=open"); return; }
+    while (!e && a < (off_t)n * 4096) {
+        ssize_t w = copy_file_range(in, &a, out, &b, (size_t)((off_t)n * 4096 - a), 0);
+        if (w <= 0) e = w < 0 ? errno : EIO;
+    }
+    close(in);
+    close(out);
+    snprintf(more, sizeof more, "blocks=%lld", (long long)a / 4096);
+    say(what, e ? -1 : 0, e, more);
+}
+
 static void op_names(const char *what, const char *dir, int n, int len) {
     char path[600], more[64];
     int k = 0, e = 0;
@@ -397,7 +434,7 @@ int main(int argc, char **argv) {
     while (fgets(line, sizeof line, plan)) {
         line[strcspn(line, "\n")] = 0;
         char op[32] = "", x[512] = "", y[512] = "", z[64] = "", w[16] = "";
-        long long n1 = -1, n2 = -1;
+        long long n1 = -1, n2 = -1, n3 = 0;
         if (sscanf(line, "%31s", op) != 1 || op[0] == '#') continue;
         errno = 0;
         if (!strcmp(op, "mount") && sscanf(line, "%*s %511s %511s %63s %15s", x, y, z, w) == 4) {
@@ -521,6 +558,14 @@ int main(int argc, char **argv) {
             say(line, rc, errno, "");
         } else if (!strcmp(op, "fillrun") && sscanf(line, "%*s %511s %lld", x, &n1) == 2) {
             op_fillrun(line, x, (int)n1);
+        } else if (!strcmp(op, "wrun") && sscanf(line, "%*s %511s %lld %lld %lld", x, &n1, &n2, &n3) == 4) {
+            op_run(line, x, n1, n2, n3);
+        } else if (!strcmp(op, "crun") && sscanf(line, "%*s %511s %511s %lld %lld", x, y, &n1, &n2) == 4) {
+            op_copy(line, x, y, n1, n2);
+        } else if (!strcmp(op, "fsync") && sscanf(line, "%*s %511s", x) == 1) {
+            int fd = open(x, O_RDONLY), rc = fd < 0 ? -1 : fsync(fd), e = errno;
+            if (fd >= 0) close(fd);
+            say(line, rc, e, "");
         } else if (!strcmp(op, "trunc") && sscanf(line, "%*s %511s %lld", x, &n1) == 2) {
             int rc = truncate(x, (off_t)n1);
             say(line, rc, errno, "");

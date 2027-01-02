@@ -34,7 +34,8 @@ boot, and runs e2fsck on a copy: -fn (recorded), -fy, then -fn (must be clean).
 
 Each row prints PASS or FAIL with its name, and an `E13-DATA {json}` line with what it saw.
 The stop trace keeps the debugger event, registers at flusher sleep entry, and guest ticks at entry and return.
-This trace is diagnostic only: the READY marks, cut and window checks do not use it.
+Of this trace the ticks and the sleep's length say which stops are calls (`calls`): one reported twice is counted once. The rest is
+diagnostic only.
 """
 import json
 import os
@@ -145,10 +146,22 @@ def program_lines(serial_text):
     return out
 
 
+def calls(hits):
+    """The stops that are calls of the flusher's sleep (pax#1091). gdb sometimes reports one stop twice. The sleep between two calls
+    lasts at least the ticks the first asked for, so a stop fewer ticks after the last call is that call again; one that read no call
+    is none."""
+    out = []
+    for h in hits:
+        e = h.get('entry')
+        if e and (not out or e['tick'] - out[-1]['entry']['tick'] >= out[-1]['entry']['duration']):
+            out.append(h)
+    return out
+
+
 def windows(hits):
     """The counted stops (READY already written when the guest stopped), and each window between two of them:
     turns, and the disk's bytes written, writes and flushes."""
-    counted = [h for h in hits if h['ready']]
+    counted = [h for h in calls(hits) if h['ready']]
     out = []
     for a, b in zip(counted, counted[1:]):
         out.append(dict(turns=b['flushed'] - a['flushed'],
@@ -161,7 +174,7 @@ def windows(hits):
 def pre_window(hits):
     """The last whole flusher wake-up after the sync and before the writes (both of its stops after SYNCED and before
     WRITING was written): its turns, bytes written, writes and flushes; None when there was none."""
-    pre = [h for h in hits if h.get('synced') and not h.get('writing')]
+    pre = [h for h in calls(hits) if h.get('synced') and not h.get('writing')]
     if len(pre) < 2:
         return None
     a, b = pre[-2], pre[-1]
@@ -224,7 +237,8 @@ def judge(name, spec, obs):
         reasons.append('e2fsck -fn after -fy: exit %r' % obs['fsck_after'])
     data = dict(row=name, mode=spec['mode'], fs=spec['fs'], cpus=spec['cpus'], pages=tally, windows=wins, pre=pre,
                 logged=obs.get('logged'), imap=obs.get('imap'),
-                cut=obs['cut'], counted=len(counted), stops=len(obs['hits']), fsck_first=obs['fsck_first'],
+                cut=obs['cut'], counted=len(counted), stops=len(obs['hits']),
+                repeats=len(obs['hits']) - len(calls(obs['hits'])), fsck_first=obs['fsck_first'],
                 fsck_after=obs['fsck_after'], lines=kinds)
     return not reasons, reasons, data
 
@@ -517,9 +531,10 @@ def boot(repo, work, name, spec, leg):
                 h = json.loads(seen[len(hits)])
                 assert h['n'] == len(hits) + 1, h
                 h['stats'] = qmp_stats(sock)
+                fresh = len(calls(hits + [h])) > len(calls(hits))  # not the last call reported again
                 hits.append(h)
-                counted += h['ready']
-                if h['ready'] and counted == spec['cut']:
+                counted += h['ready'] and fresh
+                if h['ready'] and fresh and counted == spec['cut']:
                     (go / str(h['n'])).write_text('hold\n')
                     os.kill(int(pidfile.read_text()), signal.SIGKILL)  # this row's QEMU, from its own pidfile
                     q.wait(timeout=30)
@@ -611,9 +626,9 @@ def run_rows(repo, work, names):
 
 def selftest():
     def stats(b, w, fl): return dict(wr_bytes=b, wr_operations=w, flush_operations=fl, rd_bytes=0)
-    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None):
+    def hit(n, ready, flushed, b, w, fl, synced=True, writing=None, tick=None):
         return dict(n=n, ready=ready, synced=synced, writing=ready if writing is None else writing, flushed=flushed,
-                    stats=stats(b, w, fl))
+                    entry=dict(tick=(n + 10) * 500 if tick is None else tick, duration=500), stats=stats(b, w, fl))
     # Two stops after the sync and before the writes, nothing between them: the clean start every row requires.
     PRE = [hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 0, 0, 0, 0, writing=False)]
     def image(p): return b''.join(bytes([PATTERNS[p](k)]) * PAGE for k in range(PAGES))
@@ -641,6 +656,17 @@ def selftest():
         ('quiet: a turn and a flush before the writes, nothing written (the always-open plant)', 'E13-QUIET-ext2',
          obs('quiet', [hit(1, True, 0, 0, 0, 0), hit(2, True, 0, 0, 0, 0)], image('A'), 2,
              pre=[hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 1, 0, 0, 1, writing=False)]), True),
+        ('mapped: a stop reported twice inside the wake-up is one call (pax#1091)', 'E13-MAPPED-ext3',
+         dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), hit(2, True, 3, 10, 1, 1), hit(3, True, 3, 10, 1, 1, tick=6000),
+                                hit(4, True, 4, 10 + PAGES * PAGE, 9, 3)]), True),
+        ('mapped: the stops before the writes are one call reported twice', 'E13-MAPPED-ext3',
+         obs('mapped', [hit(2, True, 3, 10, 1, 1), hit(3, True, 4, 10 + PAGES * PAGE, 9, 3)], image('B'), 2,
+             pre=[hit(-2, False, 0, 0, 0, 0, writing=False), hit(-1, False, 0, 0, 0, 0, writing=False, tick=4001)]), False),
+        ('mapped: a stop that is no call of the sleep is not counted', 'E13-MAPPED-ext3',
+         dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), dict(hit(2, True, 3, 10, 1, 1), entry=None), hit(3, True, 3, 10, 1, 1),
+                                hit(4, True, 4, 10 + PAGES * PAGE, 9, 3)]), True),
+        ('mapped: two calls and no turn between them: the loss the row is for', 'E13-MAPPED-ext3',
+         dict(good, hits=PRE + [hit(1, False, 0, 0, 0, 0), hit(2, True, 3, 10, 1, 1), hit(3, True, 3, 10, 1, 1)]), False),
         ('mapped: one page wrong', 'E13-MAPPED-ext3',
          dict(good, image=image('B')[:PAGE] + image('A')[PAGE:2 * PAGE] + image('B')[2 * PAGE:]), False),
         ('mapped: an ERROR line', 'E13-MAPPED-ext3',

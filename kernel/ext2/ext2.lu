@@ -4183,21 +4183,58 @@ pub fn arrived(v: u64, ino: u64, off: u64, need: u64, all: bool) -> u64 {
 /// between operations); a block it made or initialized starts as zeros.
 pub fn wspan(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, u64) {
     let b = bs(v)
-    let o = off % b
-    let n = if want < b - o { want } else { b - o }
-    let x = if vw(v, V_EXT) != 0 { inode(v, ino) } else { 0 }
-    let xd = x != 0 && r32(x + I_FLAGS) & EXTENTS_FL != 0
-    let (blk, made) = if xd { xw_span(v, ino, off / b, off + n, now) } else { bmap(v, ino, off / b, true) }
-    if blk == BAD || blk == 0 {
+    let n = if want < b - off % b { want } else { b - off % b }
+    let (blk, m, made) = wrun(v, ino, off, n, now)
+    if m == 0 {
         return (0, 0, 0)
     }
+    let (a, c) = wbuf(v, ino, blk, off, n, made)
+    if c == 0 && made { unfilled(v, ino, off) }
+    (a, c, if c == 0 { 0 } else { blk }) // px164: `wrote` is given the address back and checks the bytes went there
+}
+
+/// `wspan` for a caller that writes `want` bytes in one hold of the kernel lock, whatever comes: the blocks they go in,
+/// as many as lie in a row and one step of the extent writer can make, block.RUN_MOST at most: (the first block, how
+/// many, whether they are new). The caller takes `wbuf` of each in turn, fills it and calls `wrote`, and asks for
+/// nothing else of the volume before the last: what the step made is committed with the next transaction, and its data
+/// is on the disk before that only if it is in the cache by then. (0, 0, false) as `wspan`'s zeros.
+pub fn wrun(v: u64, ino: u64, off: u64, want: u64, now: u64) -> (u64, u64, bool) {
+    let b = bs(v)
+    let x = if vw(v, V_EXT) != 0 { inode(v, ino) } else { 0 }
+    if x != 0 && r32(x + I_FLAGS) & EXTENTS_FL != 0 {
+        let all = (off % b + want + b - 1) / b
+        let (blk, m, made) = xw_span(v, ino, off / b, if all < block.RUN_MOST { all } else { block.RUN_MOST }, off + want, now)
+        return if blk == BAD || blk == 0 { (0, 0, false) } else { (blk, m, made) }
+    }
+    let (blk, made) = bmap(v, ino, off / b, true)
+    if blk == BAD || blk == 0 { (0, 0, false) } else { (blk, 1, made) }
+}
+
+/// A write of inode `ino` ends with new blocks `wrun` gave it still without data. A file never ends past the data that was
+/// written to it: the journal stops, so no commit names them, and the file ends at `end` for whoever reads it while the volume
+/// stays mounted.
+pub fn unfilled(v: u64, ino: u64, end: u64) {
+    if vw(v, V_EXT) == 0 {
+        return
+    }
+    journal.unfilled(v)
+    let x = inode(v, ino)
+    if x != 0 && size(v, ino) > end { xw_set_size(x, end) }
+}
+
+/// Where the bytes at `off`, up to `want` of them, go in block `blk`, which `wrun` gave for them: (the address in the
+/// block's buffer, how many). (0, 0) when it could not be read, or no buffer was to be had.
+pub fn wbuf(v: u64, ino: u64, blk: u64, off: u64, want: u64, made: bool) -> (u64, u64) {
+    let b = bs(v)
+    let o = off % b
+    let n = if want < b - o { want } else { b - o }
     let a = if made || (o == 0 && n == b) { block.fresh_data(vw(v, V_DEV), blk, b) } else { dget(v, blk) }
     if a == 0 {
-        return (0, 0, 0)
+        return (0, 0) // the caller's `unfilled`, when the block is new
     }
     if made { block.new_data(vw(v, V_DEV), blk, b) } // on the disk the block still holds what another file left
     block.own(vw(v, V_DEV), blk, b, ino) // the pull fix (part 5): a give-up of it names the inode
-    (a + o, n, blk) // px164: `wrote` is given the address back and checks the bytes went there
+    (a + o, n)
 }
 
 /// The bytes `wspan` gave the address `dst` of, in block `blk`, are
@@ -6020,12 +6057,15 @@ const XW_F: u64 = 256 // the leaf: what the block is (0 unmapped, 1 in an initia
 // uninitialized one), the anchor, the depth; from XW_F + 16, three entries (the anchor's left, the
 // anchor, its right), 24 bytes each: present, first block, length, physical block, uninitialized
 const XW_N: u64 = 512 // the blocks the step makes for the tree: how many, then each
-const XW_Q: u64 = 576 // the step's data block when it takes one
+const XW_Q: u64 = 576 // the step's first data block when it takes any
+const XW_QN: u64 = 580 // how many it takes from there on
+const XW_NEXT: u64 = 584 // the first mapped block after the one asked for that the walk's path knows of, or BAD
 const XW_R: u64 = 1024 // the runs a truncation step frees (its extents', then the tree blocks it empties):
 // how many, then (first, length) each
 const XW_G: u64 = 2048 // the groups those runs are in: how many, then each
 const XW_E: u64 = 3584 // the entry being inserted (12 bytes)
-const XW_OUT: u64 = 3600 // X2b: the data block a caller's bytes go in, then 1 when its buffer starts as zeros
+const XW_OUT: u64 = 3600 // X2b: the data block a caller's bytes go in, then 1 when its buffer starts as zeros, then how
+// many blocks from it on are the caller's
 const XW_CALLER: u64 = 0x100 // X2b: `fill` for a caller's bytes (`xw_data` writes none)
 
 fn xw_lv(p: u64, l: u64, w: u64) -> u64 {
@@ -6153,6 +6193,7 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
     var want: u64 = BAD
     var blk: u64 = 0
     var l: u64 = 0
+    w32(p + XW_NEXT, BAD)
     while l <= 5 {
         let n = r16(node + 2)
         let mx = r16(node + 4)
@@ -6197,6 +6238,7 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
                 i += 1
             }
             put_xw_lv(p, l, 3, at)
+            if hit == 0 && at < n { w32(p + XW_NEXT, r32(xw_ent(node, at))) }
             w32(p + XW_F, hit)
             w32(p + XW_F + 4, at)
             xw_keep(p, 0, node, n, if at > 0 { at - 1 } else { n })
@@ -6224,6 +6266,7 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
             i += 1
         }
         put_xw_lv(p, l, 3, pick)
+        if pick + 1 < n { w32(p + XW_NEXT, r32(xw_ent(node, pick + 1))) } // a deeper level's is nearer
         let child = r32(xw_ent(node, pick) + 4)
         var j: u64 = 1
         while j <= l {
@@ -6246,7 +6289,8 @@ fn xw_walk(v: u64, ino: u64, f: u64, p: u64) -> u64 {
 
 /// Whether block `b` is one the step has taken already (its data block or a tree block it makes).
 fn xw_chosen(p: u64, b: u64) -> bool {
-    if r32(p + XW_Q) == b {
+    let q = r32(p + XW_Q)
+    if q != 0 && b >= q && b < q + r32(p + XW_QN) {
         return true
     }
     var i: u64 = 0
@@ -6571,27 +6615,27 @@ fn xw_node(v: u64, tok: u64, ino: u64, p: u64, l: u64) -> u64 {
 }
 
 /// Group g's free-block count and the superblock's moved by one (`up`: a block freed). 0 or -EIO.
-fn xw_count(v: u64, tok: u64, g: u64, up: bool) -> u64 {
+fn xw_count(v: u64, tok: u64, g: u64, m: u64, up: bool) -> u64 {
     let ga = journal.x_modify(v, tok, gd_block(v, g))
     if ga == 0 {
         return neg(EIO)
     }
     let c = ga + (g * GD_SIZE) % bs(v) + GD_FREE_BLOCKS
     let n = r16(c)
-    w16(c, if up { n + 1 } else if n > 0 { n - 1 } else { 0 })
+    w16(c, if up { n + m } else if n > m { n - m } else { 0 })
     let sa = journal.x_modify(v, tok, vw(v, V_SBBLK))
     if sa == 0 {
         return neg(EIO)
     }
     let s = sa + vw(v, V_SBOFF) + SB_FREE_BLOCKS
-    let m = r32(s)
-    w32(s, if up { m + 1 } else if m > 0 { m - 1 } else { 0 })
+    let all = r32(s)
+    w32(s, if up { all + m } else if all > m { all - m } else { 0 })
     0
 }
 
 /// Block `b` taken by the operation of token `tok`: its bit set, the counts moved. 0, or -EIO (the
 /// journal aborted, or the bit already set: damage, counted).
-fn xw_take(v: u64, tok: u64, b: u64) -> u64 {
+fn xw_take(v: u64, tok: u64, b: u64, m: u64) -> u64 {
     let first = vw(v, V_FIRST)
     let g = (b - first) / vw(v, V_BPG)
     let k = (b - first) % vw(v, V_BPG)
@@ -6599,15 +6643,19 @@ fn xw_take(v: u64, tok: u64, b: u64) -> u64 {
     if a == 0 {
         return neg(EIO)
     }
-    let bits = r8(a + k / 8)
-    if bits & (1 << (k % 8)) != 0 {
-        corrupt(v, "the writer took a block its bitmap has set:", b)
-        return neg(EIO)
+    var i = k
+    while i < k + m {
+        let bits = r8(a + i / 8)
+        if bits & (1 << (i % 8)) != 0 {
+            corrupt(v, "the writer took a block its bitmap has set:", b + i - k)
+            return neg(EIO)
+        }
+        w8(a + i / 8, bits | (1 << (i % 8)))
+        i += 1
     }
-    w8(a + k / 8, bits | (1 << (k % 8)))
-    bump(v, V_BALLOC)
-    put_vw(v, V_CURSOR, b + 1)
-    xw_count(v, tok, g, false)
+    put_vw(v, V_BALLOC, vw(v, V_BALLOC) + m)
+    put_vw(v, V_CURSOR, b + m)
+    xw_count(v, tok, g, m, false)
 }
 
 /// Block `b` freed by the operation of token `tok`: kept from reuse until the commit and revoked when it
@@ -6634,7 +6682,7 @@ fn xw_give(v: u64, tok: u64, b: u64) -> u64 {
     w8(a + k / 8, bits & !(1 << (k % 8)))
     bare_clear(v, g)
     bump(v, V_BFREE)
-    xw_count(v, tok, g, true)
+    xw_count(v, tok, g, 1, true)
 }
 
 /// A tree block a truncation left with no entry freed, as any block is (`xw_give`).
@@ -6759,10 +6807,11 @@ fn xw_large(v: u64, n: u64) -> bool {
 /// Unmapped block `f` of inode `ino` (the walk in `p`) made and written with `fill`: the extent before it
 /// grown when the block after its end is free (and it stays at or under 32768 blocks), else a new block
 /// near it in a new entry; the size raised to the block's end. 0 or -errno, nothing changed when refused.
-fn xw_alloc(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) -> u64 {
+fn xw_alloc(v: u64, ino: u64, f: u64, most: u64, fill: u64, to: u64, now: u64, p: u64) -> u64 {
     let d = r32(p + XW_F + 8)
     w32(p + XW_N, 0)
     w32(p + XW_Q, 0)
+    w32(p + XW_QN, 0)
     let left = xw_snap(p, 0, 0) != 0
     let le = xw_snap(p, 0, 3) + xw_snap(p, 0, 2)
     let grow = left && xw_snap(p, 0, 4) == 0 && xw_snap(p, 0, 1) + xw_snap(p, 0, 2) == f && xw_snap(p, 0, 2) < X_INIT_MAX && xw_free_at(v, le, p)
@@ -6775,16 +6824,30 @@ fn xw_alloc(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) -> u
         put_vw(v, V_NOSPACE, 1)
         return neg(ENOSPC)
     }
+    // As many as the caller has bytes for, up to the next mapped block, what the extent can still take, and the free blocks
+    // that lie in a row from `q` in its group: the step then changes the same metadata blocks as it does for one.
+    var m = if r32(p + XW_NEXT) - f < most { r32(p + XW_NEXT) - f } else { most }
+    let fits = X_INIT_MAX - (if grow { xw_snap(p, 0, 2) } else { 0 })
+    if m > fits { m = fits }
+    m = xw_row(v, q, m)
     w32(p + XW_Q, q)
-    var t = xw_tree_blocks(v, ino, if grow { 0 } else { xw_need(p, d) }, q, p)
+    w32(p + XW_QN, m)
+    let need = if grow { 0 } else { xw_need(p, d) }
+    var t = xw_tree_blocks(v, ino, need, q + m - 1, p)
+    if t == neg(ENOSPC) && m > need {
+        m -= need // the file's own blocks were the last free ones: some of them go to its tree
+        w32(p + XW_QN, m)
+        t = xw_tree_blocks(v, ino, need, q + m - 1, p)
+    }
     if t == neg(ENOSPC) && journal.x_free_commit(v, now) {
-        t = xw_tree_blocks(v, ino, if grow { 0 } else { xw_need(p, d) }, q, p)
+        t = xw_tree_blocks(v, ino, need, q + m - 1, p)
     }
     if t != 0 {
         return t
     }
-    let raise = size(v, ino) < to
-    if raise && xw_large(v, to) {
+    let end = if (f + m) * bs(v) < to { (f + m) * bs(v) } else { to }
+    let raise = size(v, ino) < end
+    if raise && xw_large(v, end) {
         return neg(EFBIG)
     }
     journal.x_plan_reset(v)
@@ -6794,10 +6857,10 @@ fn xw_alloc(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) -> u
         return tok
     }
     let made = r32(p + XW_N)
-    var e = xw_take(v, tok, q)
+    var e = xw_take(v, tok, q, m)
     var i: u64 = 0
     while e == 0 && i < made {
-        e = xw_take(v, tok, r32(p + XW_N + 4 + i * 4))
+        e = xw_take(v, tok, r32(p + XW_N + 4 + i * 4), 1)
         i += 1
     }
     if e == 0 && grow {
@@ -6806,10 +6869,10 @@ fn xw_alloc(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) -> u
             e = neg(EIO)
         } else {
             let x = xw_ent(leaf, xw_lv(p, d, 3) - 1)
-            w16(x + 4, r16(x + 4) + 1)
+            w16(x + 4, r16(x + 4) + m)
         }
     } else if e == 0 {
-        xw_set(p + XW_E, f, 1, q, false)
+        xw_set(p + XW_E, f, m, q, false)
         e = xw_insert(v, tok, ino, p)
     }
     if e == 0 {
@@ -6817,9 +6880,9 @@ fn xw_alloc(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) -> u
         if a == 0 {
             e = neg(EIO)
         } else {
-            xw_iblocks(a, 1 + made, bs(v), true)
+            xw_iblocks(a, m + made, bs(v), true)
             if raise {
-                xw_set_size(a, to)
+                xw_set_size(a, end)
             }
         }
     }
@@ -6830,7 +6893,7 @@ fn xw_alloc(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) -> u
     if fin != 0 {
         return fin
     }
-    xw_data(v, q, fill, p, true)
+    xw_data(v, q, m, fill, p, true)
 }
 
 /// Block `f` inside an uninitialized extent (the walk's anchor in `p`) written with `fill`: the block
@@ -6868,7 +6931,7 @@ fn xw_convert(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) ->
     var e: u64 = 0
     var i: u64 = 0
     while e == 0 && i < made {
-        e = xw_take(v, tok, r32(p + XW_N + 4 + i * 4))
+        e = xw_take(v, tok, r32(p + XW_N + 4 + i * 4), 1)
         i += 1
     }
     let leaf = if e == 0 { xw_node(v, tok, ino, p, d) } else { 0 }
@@ -6927,7 +6990,7 @@ fn xw_convert(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) ->
     if kind == 5 {
         return XW_AGAIN
     }
-    xw_data(v, pl + u, fill, p, true)
+    xw_data(v, pl + u, 1, fill, p, true)
 }
 
 /// Inode `ino`'s size set to `n` bytes, one step (its inode's table block alone). 0 or -errno.
@@ -6952,8 +7015,9 @@ fn xw_size(v: u64, ino: u64, n: u64, now: u64) -> u64 {
 /// (data=ordered: written before the commit that names it). 0 or -EIO. X2b: `fill` XW_CALLER writes
 /// nothing: the block and whether its buffer starts as zeros (`fresh`: new, or uninitialized until this
 /// step) are left in `p` (XW_OUT) for `wspan`'s caller, whose bytes go in.
-fn xw_data(v: u64, blk: u64, fill: u64, p: u64, fresh: bool) -> u64 {
+fn xw_data(v: u64, blk: u64, m: u64, fill: u64, p: u64, fresh: bool) -> u64 {
     if fill == XW_CALLER {
+        w32(p + XW_OUT + 8, m)
         w32(p + XW_OUT, blk)
         w32(p + XW_OUT + 4, if fresh { 1 } else { 0 })
         return 0
@@ -6976,7 +7040,7 @@ fn xw_data(v: u64, blk: u64, fill: u64, p: u64, fresh: bool) -> u64 {
 /// Block `f` of inode `ino` written with `fill`: mapped and initialized, only its data (the size raised
 /// to `to` first when it is short); else one admitted step that raises it to `to`, then its data. 0 or
 /// -errno.
-fn xw_block(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) -> u64 {
+fn xw_block(v: u64, ino: u64, f: u64, most: u64, fill: u64, to: u64, now: u64, p: u64) -> u64 {
     var tries: u64 = 0
     while tries < 3 {
         let w = xw_walk(v, ino, f, p)
@@ -6985,18 +7049,25 @@ fn xw_block(v: u64, ino: u64, f: u64, fill: u64, to: u64, now: u64, p: u64) -> u
         }
         let hit = r32(p + XW_F)
         if hit == 0 {
-            return xw_alloc(v, ino, f, fill, to, now, p)
+            return xw_alloc(v, ino, f, most, fill, to, now, p)
         }
         if hit == 1 {
-            if size(v, ino) < to {
-                let r = xw_size(v, ino, to, now)
-                if r != 0 {
-                    return r
+            // several at once where the size has them already; else one, and the size with it
+            let past = xw_snap(p, 1, 1) + xw_snap(p, 1, 2) - f
+            var m = if past < most { past } else { most }
+            if size(v, ino) < (if (f + m) * bs(v) < to { (f + m) * bs(v) } else { to }) {
+                m = 1
+                let end = if (f + 1) * bs(v) < to { (f + 1) * bs(v) } else { to }
+                if size(v, ino) < end {
+                    let r = xw_size(v, ino, end, now)
+                    if r != 0 {
+                        return r
+                    }
                 }
             }
-            return xw_data(v, xw_snap(p, 1, 3) + (f - xw_snap(p, 1, 1)), fill, p, false)
+            return xw_data(v, xw_snap(p, 1, 3) + (f - xw_snap(p, 1, 1)), m, fill, p, false)
         }
-        let c = xw_convert(v, ino, f, fill, to, now, p)
+        let c = xw_convert(v, ino, f, fill, if (f + 1) * bs(v) < to { (f + 1) * bs(v) } else { to }, now, p)
         if c != XW_AGAIN {
             return c
         }
@@ -7033,35 +7104,51 @@ pub fn wx_write(v: u64, ino: u64, fb: u64, n: u64, fill: u64, now: u64) -> u64 {
     var r: u64 = 0
     var k: u64 = 0
     while r == 0 && k < n {
-        r = xw_block(v, ino, fb + k, fill, (fb + k + 1) * bs(v), now, p)
+        r = xw_block(v, ino, fb + k, 1, fill, (fb + k + 1) * bs(v), now, p)
         k += 1
     }
     frames.free(pa)
     r
 }
 
-/// X2b: where a caller's bytes for block `f` of extent file `ino` go, the size raised to `to` (the bytes'
-/// end, inside the block): (the block, whether its buffer starts as zeros), the block made or initialized
-/// by one admitted step when it is missing or uninitialized (`xw_block`). (BAD, false) when it could not
+/// The free blocks in a row from free block `q` on, `most` at most, all in q's group: what a step may take beside `q`.
+fn xw_row(v: u64, q: u64, most: u64) -> u64 {
+    let g = (q - vw(v, V_FIRST)) / vw(v, V_BPG)
+    let k = (q - vw(v, V_FIRST)) % vw(v, V_BPG)
+    let n = group_blocks(v, g)
+    let a = if most > 1 { get(v, gd_word(v, g, GD_BBITMAP)) } else { 0 }
+    if a == 0 {
+        return 1
+    }
+    let end = next_bit(a, journal.guard(v, g), k, if k + most < n { k + most } else { n }, false)
+    if end - k > 1 && (meta(v, q, end - k) || journal.holds(v, q, end - k)) { 1 } else { end - k }
+}
+
+/// X2b: where a caller's bytes for the blocks of extent file `ino` from `f` on go, `most` blocks at most, the bytes' end
+/// `to`: (the first block, how many lie in a row from it, whether their buffers start as zeros). Missing blocks are made by
+/// one admitted step, as many as lie free in a row (`xw_alloc`), and the size is raised to the end of what it made, or
+/// to `to`: the caller fills every one of them before the kernel lock is given or another step admitted, for the commit
+/// names them all. An uninitialized block is taken alone. (BAD, 0, false) when none could
 /// be had: ENOSPC (`full` says), past what the volume holds, a damaged tree, an admission's refusal, I/O.
-fn xw_span(v: u64, ino: u64, f: u64, to: u64, now: u64) -> (u64, bool) {
+fn xw_span(v: u64, ino: u64, f: u64, most: u64, to: u64, now: u64) -> (u64, u64, bool) {
     if !xw_ok(v, ino) || f >= 0x100000000 {
-        return (BAD, false)
+        return (BAD, 0, false)
     }
     let pa = frame()
     if pa == 0 {
-        return (BAD, false)
+        return (BAD, 0, false)
     }
     let p = pa + frames.hhdm()
     w32(p + XW_OUT, 0)
-    let r = xw_block(v, ino, f, XW_CALLER, to, now, p)
+    let r = xw_block(v, ino, f, most, XW_CALLER, to, now, p)
     let blk = r32(p + XW_OUT)
     let fresh = r32(p + XW_OUT + 4) != 0
+    let m = r32(p + XW_OUT + 8)
     frames.free(pa)
     if r != 0 || blk == 0 {
-        return (BAD, false)
+        return (BAD, 0, false)
     }
-    (blk, fresh)
+    (blk, m, fresh)
 }
 
 /// The groups of blocks [b, b + n) (n at most a group) noted in XW_G: false, and nothing noted, when
