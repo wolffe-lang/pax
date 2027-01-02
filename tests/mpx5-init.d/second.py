@@ -92,6 +92,7 @@ class Guest:
             time.sleep(.2)
 
     def root(self, line):
+        assert not line.rstrip().endswith('&'), 'a `;` follows it'
         self.n += 1
         got = self.con.command(line, self.n)
         if got is None:
@@ -283,7 +284,7 @@ def message(g, state):
     for n in (1, 2):
         if n == 2:
             prompt(g, 2)
-        g.root('(sleep 3; echo "<4>a warning $((40 + %d))" > /dev/kmsg) &' % n)
+        g.root('(sleep 3; echo "<4>a warning $((40 + %d))" > /dev/kmsg) & true' % n)
         g.sleep(1)
         before = g.text()
         g.sleep(4)
@@ -408,7 +409,7 @@ def idle(g, state):
 
 
 def free(g):
-    return int(re.search(r'^MemFree: +(\d+) kB$', g.root('cat /proc/meminfo'), re.M)[1])
+    return int(re.search(r'^MemFree:\s+(\d+) kB$', g.root('cat /proc/meminfo'), re.M)[1])
 
 
 def many(g, state):
