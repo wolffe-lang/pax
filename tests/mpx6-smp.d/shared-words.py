@@ -35,7 +35,6 @@ FRAME = 'the frame of the call being answered, on this processor\'s stack'
 SEAT = 'this processor\'s own record: only it stores the word, interrupts off'
 DISKS = 'the disk table\'s frames, taken when a disk is brought up, before a volume can be mounted from it'
 MOUNT = 'set by the mount, before a file of the volume can be opened; a volume with a file open is not let go'
-TABLES = 'the tree\'s own frames, taken before the first inode that uses them is named'
 SITES = {
     ('fastcall.answer', 'fastcall.word', 'f, W_RAX'): ('own', FRAME),
     ('fastcall.answer', 'fastcall.word', 'f, W_RDI'): ('own', FRAME),
@@ -77,18 +76,13 @@ SITES = {
     ('ext2.inode_held', 'ext2.vw', 'v, V_INODES'): ('fixed', MOUNT),
     ('ext2.inode_held', 'ext2.vw', 'v, V_DEV'): ('fixed', MOUNT),
     ('ext2.inode_held', 'ext2.vw', 'v, V_IPG'): ('fixed', MOUNT),
-    ('tree.iaddr', 'tree.st', 'S_TABLE'): ('fixed', TABLES),
-    ('tree.iaddr', 'tree.rd', 'st(S_TABLE) + hh() + (i / IPF) * 8'): ('fixed', TABLES),
-    ('tree.vf', 'tree.st', 'S_VOLF'): ('fixed', TABLES),
-    ('tree.vf', 'tree.rd', 'f + hh() + w * 8'): ('forward', 'the volume records\' words'),
-    ('tree.side_addr', 'tree.vf', 'VF_SIDE + i / SIDE_PER'): ('fixed', TABLES),
     ('tree.ig', 'tree.rd', 'iaddr(i) + w * 8'): ('forward', 'an inode\'s word'),
     ('tree.leaf_at', 'tree.ig', 'i, I_DEPTH'): ('barred', 'the index\'s depth'),
     ('tree.read_ready', 'tree.ig', 'i, I_SIZE'): ('barred', 'a volume file\'s size as `vwords` keeps it'),
     ('tree.vheld', 'tree.ig', 'i, I_VSA'): ('barred', 'the stamp `vwords` keeps'),
     ('tree.vheld', 'tree.ig', 'i, I_VSB'): ('barred', 'the stamp `vwords` keeps'),
 }
-FORWARD = {'tree.vf', 'tree.ig'}
+FORWARD = {'tree.ig'}
 VARS = {
     ('block.base', 'state'): 'the cache\'s state frame, taken once, when it is made',
     ('ext2.base', 'state'): 'the volumes\' frame, taken once, by the first mount',
@@ -116,7 +110,7 @@ ATOMIC = {
     'sched.fcount_peek': (LD['seq_cst'], 'a count of futex waiters'),
     'sched.fcount_take': (r'\.atomic_add\(1, Order\.seq_cst\)', 'a count of futex waiters'),
     'sched.fcount_drop': (r'\.atomic_store\(v - 1, Order\.release\)', 'a count of futex waiters'),
-    'tree.side': (r'\brd_now\(a\)', 'an inode\'s volume record'),
+    'tree.side': (r'\brd_now\(iaddr\(i\) \+ I_SIDE \* 8\)', 'an inode\'s volume record'),
     'tree.put_side': (r'\bwr_now\(a, v\)', 'an inode\'s volume record'),
     'tree.is_regular': (r'\big_now\(i, I_MODE\)', 'an inode\'s mode'),
     'tree.vheld': (r'\big_now\(i, I_VW\)', 'a volume file\'s read words'),

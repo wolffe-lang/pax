@@ -55,12 +55,20 @@ GIVES = {('klock', 'give_for_call'), ('block', 'gap'), ('block', 'breathe'), ('s
 # function -> {site kind: the class of each of its sites, in the order of the source}
 SITES = {
     'grab': {'bytes': [F]},
-    'inode_new': {'word': [F], 'wr': [P], 'I_MODE': [F], 'side': [F], 'I_ATIME': [F], 'I_MTIME': [F], 'I_CTIME': [F]},
+    'inode_for': {'word': [F], 'I_MODE': [F], 'I_ATIME': [F], 'I_MTIME': [F], 'I_CTIME': [F]},
+    'set_add': {'wr': [H]},  # the head of a page of records and the sets of pages: no read uses them
+    'set_del': {'wr': [H]},
+    'table_page': {'bytes': [F], 'give': [F]},
+    'page_take': {'wr': [F]},
+    'page_give': {'give': [F]},  # no number in it is a descriptor's any more
+    'place_take': {'wr': [H]},
+    'place_free': {'wr': [H]},
+    'vmark': {'wr': [H]},
     'map_hold': {'I_WRMAP': [H]},
     'map_release': {'I_WRMAP': [H]},
     'touch_read': {'I_ATIME': [M]},
     'touch_change': {'I_MTIME': [M], 'I_CTIME': [M]},
-    'inode_free': {'I_MODE': [B]},
+    'inode_free': {'I_MODE': [B], 'side': [B]},
     'mark_page': {'wr': [H]},
     'data_frame': {'give': [F], 'bytes': [F]},
     'frame_for': {'wr': [F, P, P], 'I_ROOT': [B, P, P], 'I_DEPTH': [B]},
@@ -93,7 +101,7 @@ SITES = {
     'vwords': {'I_VW': [P, B], 'I_SIZE': [B], 'I_VSA': [B], 'I_VSB': [B]},
     'vforget': {'I_VW': [P]},
     'vrec': {'side': [F], 'wr': [H]},
-    'unhash': {'wr': [H], 'side': [H]},
+    'unhash': {'wr': [H]},
     'vdrop': {'side': [B], 'I_MODE': [B]},
     'back': {'wr': [H, B], 'give': [B]},
     'vfill': {'bytes': [V]},
@@ -172,7 +180,7 @@ def clause_a(fns, why):
         text = text_of(fns, key)
         if key[0] == 'tree' and key[1] not in ('bar_readers', 'unbar_readers', 'put_bar') and 'put_bar(' in text:
             why.append(f'(a) tree.{key[1]} writes a mark itself')
-        if key[0] != 'tree' and 'pax_tree_bars' in text:
+        if key[1] != 'bar_word' and re.search(r'\bI_BAR\b', text):
             why.append(f'(a) {key[0]}.{key[1]} names the marks')
 
 
@@ -328,7 +336,7 @@ def good():
 
 def selftest():
     anon, free = 'fn anon(i: u64) {\n', 'fn inode_free(i: u64) {\n    bar_readers(i)\n'
-    tail = '    ip(i, I_MODE, 0)\n    unbar_readers(i)\n}\nfn mark_page'
+    tail = '    ip(i, I_MODE, 0)\n    put_side(i, 0)\n    unbar_readers(i)\n}\nfn mark_page'
     last = '    put(a, fdw(fd, D_NODE), 2)\n    put(a, A_FDSEQ, get(a, A_FDSEQ) + 1)\n'
     freer = next(f for f, d in SITES.items() if d.get('give') == [B])  # it gives a page of a file back, readers barred
     inside, after = '    give(pa)\n    unbar_readers(i)\n', '    unbar_readers(i)\n    {}\n'
@@ -358,8 +366,8 @@ def selftest():
         ('a word with no number', [(TREE, 'const I_SIZE: u64 = 1\n', '')], ['(b) kernel/tree has no number for I_SIZE']),
         ('a declared site gone', [(TREE, anon + '    ip(i, I_SIZE, 0)\n', anon)],
          ['(b) tree.anon: 0 I_SIZE sites (line nowhere), 1 declared']),
-        ('the bar taken off a free', [(TREE, free + '    ip(i, I_MODE, 0)\n    unbar_readers(i)\n',
-                                       'fn inode_free(i: u64) {\n    ip(i, I_MODE, 0)\n')],
+        ('the bar taken off a free', [(TREE, free + '    ip(i, I_MODE, 0)\n    put_side(i, 0)\n    unbar_readers(i)\n',
+                                       'fn inode_free(i: u64) {\n    ip(i, I_MODE, 0)\n    put_side(i, 0)\n')],
          ['(b) tree.inode_free: I_MODE at line', 'is not between bar_readers and unbar_readers']),
         ('a barred helper called bare', [(TREE, anon, anon + '    free_leaves(i)\n')],
          ['(b) tree.anon: free_leaves, whose writes need readers barred']),
@@ -368,7 +376,7 @@ def selftest():
         ('a write with readers let in', [(TREE, '    bar_readers(i)\n    write_barred(i)\n', '    write_barred(i)\n    bar_readers(i)\n')],
          ['(b) tree.write: write_barred, whose writes need readers barred']),
         ('a return inside', [(TREE, free, free + '    if i == 0 { return }\n')], ['(c) tree.inode_free: a return at line']),
-        ('never undone', [(TREE, tail, '    ip(i, I_MODE, 0)\n}\nfn mark_page')], ['(c) tree.inode_free: bar_readers at line']),
+        ('never undone', [(TREE, tail, '    ip(i, I_MODE, 0)\n    put_side(i, 0)\n}\nfn mark_page')], ['(c) tree.inode_free: bar_readers at line']),
         ('another inode let in', [(TREE, tail, tail.replace('unbar_readers(i)', 'unbar_readers(j)'))],
          ['(c) tree.inode_free: unbar_readers(j)']),
         ('the lock given back while barred', [(TREE, free, free + '    block.gap(i)\n')],

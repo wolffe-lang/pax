@@ -863,42 +863,42 @@
   [
     "global",
     "kernel/files/files.lu",
-    8061,
+    8062,
     "<module>",
     "var term_ids0: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    8062,
+    8063,
     "<module>",
     "var term_ids1: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    8063,
+    8064,
     "<module>",
     "var term_ids2: u64 = 0"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    8064,
+    8065,
     "<module>",
     "var term_perm0: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    8065,
+    8066,
     "<module>",
     "var term_perm1: u64 = 0x180"
   ],
   [
     "global",
     "kernel/files/files.lu",
-    8066,
+    8067,
     "<module>",
     "var term_perm2: u64 = 0x180"
   ],
@@ -3038,6 +3038,13 @@
     "unsafe { pax_invlpg(first + k * PAGE) }"
   ],
   [
+    "mapping-change",
+    "kernel/tree/tree.lu",
+    722,
+    "table_unmap",
+    "let pa = paging.unmap(paging.live(), va) else 0"
+  ],
+  [
     "lock",
     "kernel/udp/udp.lu",
     351,
@@ -4433,14 +4440,7 @@
   [
     "assembly-state",
     "boot/tree.S",
-    156,
-    "pax_tree_bars",
-    ".section .bss"
-  ],
-  [
-    "assembly-state",
-    "boot/tree.S",
-    160,
+    155,
     "pax_scratch",
     ".section .bss"
   ],

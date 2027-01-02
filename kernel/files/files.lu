@@ -5788,7 +5788,7 @@ fn mounts_of(info: bool) -> (u64, u64) {
         }
         k = tdec(base, k, cap, tree.cap() * 4)
         k = tstr(base, k, cap, "k,nr_inodes=")
-        k = tdec(base, k, cap, tree.MAX_INODES)
+        k = tdec(base, k, cap, tree.most_files())
         if !info {
             k = tstr(base, k, cap, " 0 0")
         }
@@ -6583,8 +6583,8 @@ fn put_statfs(pml4: u64, buf: u64, n: u64) -> u64 {
         uaccess.put(pml4, buf + 16, cap, 8)
         uaccess.put(pml4, buf + 24, if cap > held { cap - held } else { 0 }, 8)
         uaccess.put(pml4, buf + 32, if cap > held { cap - held } else { 0 }, 8)
-        uaccess.put(pml4, buf + 40, tree.MAX_INODES, 8)
-        uaccess.put(pml4, buf + 48, tree.MAX_INODES - tree.live(), 8)
+        uaccess.put(pml4, buf + 40, tree.live() + tree.files_left(), 8)
+        uaccess.put(pml4, buf + 48, tree.files_left(), 8)
         uaccess.put(pml4, buf + 72, PAGE, 8)
     } else {
         let t = ty(n)
@@ -7653,7 +7653,8 @@ fn ino_text(o: u64, i: u64, base: u64, cap: u64) -> u64 {
 /// read is kept, `<path> (deleted)` (measured), in one frame for them all,
 /// its node's (given back at the last close of the last of them).
 fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
-    if tree.nlink(child) != 0 {
+    // a file nobody had open went with its last name, its record with it: nothing reads a link to it
+    if !tree.lives(child) || tree.nlink(child) != 0 {
         return
     }
     let r = ofile.find(ino_node(child))

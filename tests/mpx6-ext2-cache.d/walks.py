@@ -9,6 +9,7 @@ out of the source as it stands (give-back.py's way); what they call is made up h
   WALK-SYNC          writeback_vol: 3,000 files in memory, five of two disks: the marked ones of the one disk are
                      written, the first error is the answer, and no more than 60 records are looked at
   WALK-PENDING       shared_pending, the same table, the one marked file last: found, with as few looks
+  WALK-CLEAN         writeback_vol and lost_vol with no record marked: none is looked at
   WALK-LOST          lost_vol, the same
   WALK-FORGET        vforget, the same: the read words of the one disk's regular files go
   WALK-EVICT         evict, the same: the records nobody holds go, a root, a held one and one of this call stay
@@ -37,10 +38,10 @@ give_back = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(give_back)
 
 REAL = ('put_side', 'side')
-HELP = ('vmark', 'lowest', 'vrec_from')  # and what the walks call, when the source has it
+HELP = ('vrec_from', 'vmark', 'lowest', 'low_bit', 'set_add', 'set_del', 'set_next')  # and what the walks call, when the source has it
 FAKES = '''
 // words 0..: the state's; 512..: the volumes' frame; 1024..: this program's own; SIDES..: a side word a record;
-// INODES..: 8 words a record
+// PAGES..: the two words at the head of a page of 32 records; SETS..: the sets of pages; INODES..: 8 words a record
 const LOOKED: u64 = 1024 // side words read
 const WRITTEN: u64 = 1025 // files written back, their numbers + 1 added up
 const LOST: u64 = 1026 // files counted as lost, the same
@@ -49,6 +50,8 @@ const LAST: u64 = 1028 // the last record dropped, plus 1
 const FAILS: u64 = 1029 // the record whose write fails, plus 1
 const INODES: u64 = 20480
 const SIDES: u64 = 2048
+const PAGES: u64 = 18432
+const SETS: u64 = 19456
 const volume_ROOT_INO: u64 = 2
 fn word(k: u64) -> u64 { m[(k / 256) as int][(k % 256) as int] }
 fn store(k: u64, v: u64) { m[(k / 256) as int][(k % 256) as int] = v }
@@ -63,10 +66,18 @@ fn ip_now(i: u64, w: u64, v: u64) { ip(i, w, v) }
 fn rd(a: u64) -> u64 { word(a / 8) }
 fn rd_now(a: u64) -> u64 { word(a / 8) }
 fn wr_now(a: u64, v: u64) { store(a / 8, v) }
-fn side_addr(i: u64) -> u64 {
+fn wr(a: u64, v: u64) { store(a / 8, v) }
+fn iaddr(i: u64) -> u64 { // where its side word is, less where that is in a record
     store(LOOKED, word(LOOKED) + 1)
-    (SIDES + i) * 8
+    (SIDES + i - I_SIDE) * 8
 }
+fn page_va(p: u64) -> u64 {
+    store(LOOKED, word(LOOKED) + 1)
+    (PAGES + p * 2) * 8
+}
+fn set_word(s: u64, l: u64, k: u64) -> u64 { (SETS + (l * 16 + k) * 4 + s) * 8 }
+/// The table reaches record `i`, its whole page with it.
+fn reach(i: u64) { if word(S_NEXT) <= i { store(S_NEXT, (i / 32 + 1) * 32) } }
 fn is_regular(i: u64) -> bool { ig(i, I_MODE) == 1 }
 fn volume_read_only(_v: u64) -> u64 { 0 }
 fn volume_refusing(_v: u64) -> bool { false }
@@ -89,7 +100,7 @@ fn vdrop(i: u64) {
 fn disk(i: u64, v: u64, ino: u64, g: u64) {
     put_side(i, ino | ((v + 1) << SD_VOL_SHIFT) | (g << SD_GEN_SHIFT))
     ip(i, I_MODE, 1)
-    if word(S_NEXT) <= i { store(S_NEXT, i + 1) }
+    reach(i)
 }
 fn marked(i: u64) { put_side(i, side(i) | SD_SHARED) }
 /// `n` files in memory, and in their midst records 3, 1500 and 2998 of volume 0, 64 and 2047 of volume 1.
@@ -99,7 +110,7 @@ fn table(n: u64) {
         store(INODES + i * 8 + I_MODE, 1)
         i += 1
     }
-    store(S_NEXT, n)
+    reach(n - 1)
     disk(3, 0, 11, 0)
     disk(1500, 0, 12, 0)
     disk(2998, 0, 13, 0)
@@ -146,7 +157,16 @@ CASES = (
     if !shared_pending() { return 2 }
     few(0)
 '''),
-    ('WALK-LOST', ('lost_vol',), 45000, FEW + '''    lost_vol(1)
+    ('WALK-CLEAN', ('writeback_vol', 'lost_vol'), 45000, FEW + '''    if writeback_vol(0) != 0 { return 1 }
+    lost_vol(1)
+    if word(WRITTEN) != 0 || word(LOST) != 0 { return 2 }
+    if word(LOOKED) != 0 { return 3 }
+    0
+'''),
+    ('WALK-LOST', ('lost_vol',), 45000, FEW + '''    marked(64)
+    marked(2047)
+    store(LOOKED, 0)
+    lost_vol(1)
     if word(LOST) != 65 + 2048 { return 2 }
     few(0)
 '''),
@@ -257,12 +277,11 @@ CASES = (
 
 def program(source, walks, words, body):
     """(the program, None) or (None, why)."""
-    names = REAL + walks + (() if walks else HELP)
+    names = REAL + walks + (() if walks else HELP[:1])
     real = [give_back.function(source, n) for n in names]
     if None in real:
         return None, f'kernel/tree/tree.lu does not define fn {names[real.index(None)]}'
-    if walks:
-        real += [h for h in (give_back.function(source, n) for n in HELP) if h]
+    real += [h for h in (give_back.function(source, n) for n in HELP[not walks:]) if h]
     text = FAKES + ('' if walks else NEXT) + '\n'.join(real).replace('volume.', 'volume_')
     consts = ''
     for n in sorted(set(re.findall(r'\b[A-Z][A-Z0-9_]+\b', re.sub(r'//.*', '', text + body + ' S_VOLF')))):
@@ -280,7 +299,7 @@ def program(source, walks, words, body):
         (mut m).push(part)
     }
     store(S_VOLF, 1)
-'''
+''' + ('' if walks else '    reach(16383)\n')
     text = f'{consts}const WORDS: u64 = {words}\n{text}\nfn case() -> int {{\n{body}}}\nfn main() -> int {{{new}    case()\n}}\n'
     return give_back.threaded(text).replace('fn main(mut m: List[List[u64]])', 'fn main()'), None
 

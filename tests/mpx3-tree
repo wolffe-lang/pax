@@ -13,6 +13,9 @@
 #     then, as `tree soak`, 10,000 rounds of create, write, rename,
 #     unlink and a fill to ENOSPC and back; and `tree speed`, 16 MiB
 #     written and read back, then 1 GiB each way over the same file;
+#     `tree many`, 20,000 files and then 200,000 at once, 1,000 to a
+#     directory, each twice: made, found, listed, counted by `statvfs`
+#     and removed (pax#668, pax#1108);
 #   - a typed session (user/console/shell-tree.keys) in pelt with
 #     boreutils' `mkdir`, `rmdir`, `rm`, `mv`, `cp`, `cat >`, `>>`, `ls
 #     -l` and `stat` at user/boreutils.pin (bu21): a tree made, files
@@ -126,8 +129,9 @@
 #   T4 everything given back: the frames line shows as many frames free
 #      after init's end as before the first program, and the tree's line
 #      as many frames and inodes held as when it was made — but for the
-#      frames the inode table grew by (they hold the most inodes there
-#      were at once and are never given back; the line counts them),
+#      frames the inode table grew by (one empty page is kept, and the
+#      page tables of the most there has been; the line counts them, and
+#      after `many` they are 32 at the most),
 #      and for one frame in two sessions: shell-tree leaves the page
 #      of /etc/motd it appended to, the probe's the page of
 #      /etc/pax-run, which it removed and made again.
@@ -204,8 +208,8 @@ need readelf python3
 
 BORE="cat echo env false head ls readlink sleep stat tail true wc mkdir rmdir rm mv cp chmod touch ln" # px36: bu22's three
 USER_BORE="chown chgrp" # px47: the user's image also has bu24's two owner tools
-SESSIONS="probes kinds-user soak speed shell-tree shell-tree-ps2 shell-changes shell-changes-ps2 probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
-LINUX_SESSIONS="probes kinds-user soak speed shell-tree shell-changes probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
+SESSIONS="probes kinds-user many soak speed shell-tree shell-tree-ps2 shell-changes shell-changes-ps2 probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
+LINUX_SESSIONS="probes kinds-user many soak speed shell-tree shell-changes probes-user soak-user shell-tree-user shell-changes-user shell-inout shell-inout-user"
 RANGE="next far volume" # T9: what kmain_inode_range is asked
 image_of() { case $1 in shell-*-user) echo shell-user ;; shell-*) echo shell ;; *) echo "$1" ;; esac; }
 init_of() { case $1 in shell-*) echo pelt ;; *-user) echo as ;; *) echo tree ;; esac; }
@@ -213,7 +217,7 @@ init_of() { case $1 in shell-*) echo pelt ;; *-user) echo as ;; *) echo tree ;; 
 # shell's image starts `/bin/pelt +o friendly`, the user's `/bin/env ENV=/etc/pelt-plain /bin/pelt` (the
 # shell `su pax` starts reads /etc/pelt-plain, `set +o friendly`, as su keeps ENV).
 initpath_of() { case $1 in shell-*-user) echo env ;; *) init_of "$1" ;; esac; } # pid 1's file, as the kernel names it
-args_of() { case $1 in shell-*-user) echo "ENV=/etc/pelt-plain /bin/pelt" ;; shell-*) echo "+o friendly" ;; soak|speed) echo "$1" ;; probes-user) echo "1000 1000 /bin/tree" ;; soak-user) echo "1000 1000 /bin/tree soak" ;; kinds-user) echo "1000 1000 /bin/tree kinds" ;; *) echo ;; esac; }
+args_of() { case $1 in shell-*-user) echo "ENV=/etc/pelt-plain /bin/pelt" ;; shell-*) echo "+o friendly" ;; soak|speed|many) echo "$1" ;; probes-user) echo "1000 1000 /bin/tree" ;; soak-user) echo "1000 1000 /bin/tree soak" ;; kinds-user) echo "1000 1000 /bin/tree kinds" ;; *) echo ;; esac; }
 user_of() { case $1 in *-user) echo 1 ;; *) echo 0 ;; esac; }
 kbd_of() { case $1 in *-ps2) echo ps2 ;; *) echo serial ;; esac; }
 linux_of() { case $1 in *-ps2) echo "${1%-ps2}" ;; *) echo "$1" ;; esac; }
@@ -330,7 +334,7 @@ if [ -z "$images" ]; then
     "$PAX_ROOT/tools/mkzone" "$sh/etc/localtime" > "$work/zone.txt" || why+=" tools/mkzone;"
     echo "/bin/pelt $(args_of shell-tree)" > "$sh/etc/pax-run"
     : > "$work/none.keys"
-    for s in probes soak speed; do
+    for s in probes soak speed many; do
         r=$work/$s/root
         mkdir -p "$r/bin" "$r/etc"
         cp "$work/bin/tree" "$r/bin/tree" || why+=" no tree;"
@@ -367,7 +371,7 @@ if [ -z "$images" ]; then
         r=$(static_ok "$f") || why+=" $r;"
         say "  program: ${f#"$work"/} $(sha256_of "$f") $(wc -c < "$f" | tr -d ' ') bytes"
     done
-    for p in probes soak speed shell probes-user soak-user shell-user kinds-user; do
+    for p in probes soak speed many shell probes-user soak-user shell-user kinds-user; do
         pairs=()
         r=$work/$p/root
         if [ -f "$work/$p.owners" ]; then
@@ -401,7 +405,7 @@ if [ -z "$images" ]; then
         mkdir -p "$work/$tier"
         log=$work/$tier/kmain_console.build-kernel.log
         if elf=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier"); then
-            for p in probes soak speed shell probes-user soak-user shell-user kinds-user; do
+            for p in probes soak speed many shell probes-user soak-user shell-user kinds-user; do
                 "$PAX_ROOT/tools/mkimage" --conf "$PAX_ROOT/boot/limine-initramfs.conf" \
                     --add "$work/$p.cpio" initramfs.cpio "$elf" "$work/$tier/tree-$p.iso" >/dev/null \
                     || why+=" $tier tree-$p: mkimage;"
@@ -480,8 +484,10 @@ for leg in $legs; do
                 python3 -c 'import sys; open(sys.argv[1], "wb").truncate(1 << 24)' "$PAX_BUILD/mpx3-tree-kinds.img"
                 typing=(--nvme "$PAX_BUILD/mpx3-tree-kinds.img")
             fi
-            hrc=0
-            "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 300 --qemu -m --qemu "$(mem_of "$s")" \
+            # the bound only stops a guest that hangs. `many` has 440,000 files to make, find, list and remove: about 50 s
+            # under KVM, and more than 300 s where the processor is emulated
+            hrc=0 bound=300; [ "$s" != many ] || bound=900
+            "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout "$bound" --qemu -m --qemu "$(mem_of "$s")" \
                 --elf "$elf" --marker 'halt|PANIC .*' ${typing[@]+"${typing[@]}"} "$iso" >"$log.verdict" 2>&1 || hrc=$?
             record "$tier" "$leg" "$s" "$hrc"
             norm=$log.norm; serial_norm "$log" > "$norm"
@@ -591,9 +597,9 @@ for leg in $legs; do
             th=${1:-} tb=${2:-} tt=${3:-} ttb=${4:-} ti=${5:-} tib=${6:-}
             left=0 hist=0 tables=0
             # The probe mounts two tmpfs as root: the first mount of a boot makes the mount tables (kernel/tree's
-            # `vol_ready`: the volumes' frame, 32 of the side table, 2 of the hash), kept until the power goes off.
+            # `vol_ready`: the volumes' frame and 2 of the hash), kept until the power goes off.
             # They are not the tree's frames, so its own line does not count them. A user's mount is -EPERM.
-            [ "$s" != probes ] || tables=35
+            [ "$s" != probes ] || tables=3
             [ "$p" != shell ] || [ "$(linux_of "$s")" != shell-tree ] || left=1 # the page of /etc/motd the session appended to
             [ "$s" != probes ] || left=1 # the page of /etc/pax-run, which the probe removed and made again
             # px46: pelt keeps its history in $HOME/.sh_history since sh12,
@@ -608,7 +614,8 @@ for leg in $legs; do
             if [ -z "$fb" ] || [ -z "$th" ]; then
                 why+=" no frames line or no tree line ('$fl' / '$tl');"
             else
-                grew=$((tt - ttb)) # the inode table's frames are never given back
+                grew=$((tt - ttb)) # the inode table's: one empty page of it is kept, and its page tables
+                [ "$s" != many ] || [ "$grew" -le 32 ] || why+=" the inode table kept $grew frames after 200,000 files, 32 at the most wanted;"
                 [ $((fb - fa)) = $((left + grew + tables)) ] || why+=" $((fb - fa)) frames not back, not $left, the inode table's $grew and the mount tables' $tables ('$fl');"
                 [ $((th - tb)) = $((left + grew)) ] || why+=" the tree holds $((th - tb)) frames more than when made, not $left and the inode table's $grew ('$tl');"
                 [ "$ti" = $((tib + hist)) ] || why+=" the tree has $ti inodes, $tib when made$( [ "$hist" != 0 ] && echo " and $hist history files");"
@@ -673,7 +680,7 @@ for leg in $legs; do
             hrc=0
             "$PAX_ROOT/tools/qemu-halt" --firmware "$leg" --serial "$log" --timeout 120 --elf "$elf" --marker 'PANIC .*|answered: .*' "$iso" >"$log.verdict" 2>&1 || hrc=$?
             record "$tier" "$leg" "range-$q" "$hrc"
-            i=0x0000000000000001; [ "$q" != far ] || i=0x0000010000000001
+            i=0x0000000000000020; [ "$q" != far ] || i=0x0000010000000020 # past the first page of records
             if "$PAX_ROOT/tools/expect-serial" --tail "$log" "root: links 2, the memory's" "ask: $i" "PANIC tree: no inode $i" && [ "$hrc" = 0 ]; then
                 say "PASS T9 $tier $leg $q: the root answers; PANIC tree: no inode $i, halted"
             else

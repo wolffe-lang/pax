@@ -734,7 +734,7 @@ for leg in $legs; do
         o=$(python3 "$D/session" pax "$log")
         why=
         ! sgrep -q '^root: ' || why+=" a root: line;"
-        printf '%s\n' "$o" | grep -m1 '^mounts: ' | grep -Eq '^mounts: rootfs / rootfs rw,size=[0-9]+k,nr_inodes=16384 0 0$' || why+=" the table's first line: $(printf '%s\n' "$o" | grep -m1 '^mounts: ');"
+        printf '%s\n' "$o" | grep -m1 '^mounts: ' | grep -Eq '^mounts: rootfs / rootfs rw,size=[0-9]+k,nr_inodes=[0-9]+ 0 0$' || why+=" the table's first line: $(printf '%s\n' "$o" | grep -m1 '^mounts: ');"
         printf '%s\n' "$o" | grep -qx 'mount(/dev/vda4, /mnt, ext2, 0x0, NULL) = 0' || why+=" no volume at /mnt;"
         sgrep -q '^fstab: /dev/vda2 for /: / is the initramfs in memory; not mounted$' || why+=" no fstab line for the ISO's /;"
         [ "$hrc" = 0 ] || why+=" not halted;"

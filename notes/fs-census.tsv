@@ -524,17 +524,17 @@ T1	tree	state	S_ITABLE	klock	tree: the cap and the books
 T1	tree	state	S_LIVE	klock	tree: the cap and the books
 T1	tree	state	S_REFUSED	klock	tree: the cap and the books
 T1	tree	state	S_SHARED	klock	tree: the cap and the books
+T1	tree	state	S_SHMEM	klock	tree: the cap and the books
 T1	tree	state	S_UNLINKS	klock	tree: the cap and the books
 T1	tree	state	S_VEVICT	klock	tree: the cap and the books
 T1	tree	state	S_VLIVE	klock	tree: the cap and the books
 T1	tree	state	S_VSIDE	klock	tree: the cap and the books
-T2	tree	inode	I_NEXT	klock	tree: inode allocation (free list, high water, table root)
-T2	tree	state	S_FREE	klock	tree: inode allocation (free list, high water, table root)
-T2	tree	state	S_NEXT	klock+read	tree: inode allocation (free list, high water, table root); before the lock: atomic, only ever raised, and past every inode a descriptor names
-T2	tree	state	S_TABLE	klock+read	tree: inode allocation (free list, high water, table root); before the lock: set at boot, never moved
+T2	tree	state	S_EMPTY	klock	tree: the table of records (its free places, its pages, its high water)
+T2	tree	state	S_NEXT	klock+read	tree: the table of records (its free places, its pages, its high water); before the lock: atomic, only ever raised, and past every inode a descriptor names
+T2	tree	state	S_RECP	klock	tree: the table of records (its free places, its pages, its high water)
+T2	tree	state	S_ROOM	klock	tree: the table of records (its free places, its pages, its high water)
 T3	tree	state	S_GEN	klock	tree: the system-call generation (tick)
 T4	tree	extern	pax_tree_state	klock+read	tree: set at boot or the first mount; before the lock: set at boot, never moved
-T4	tree	extern	pax_tree_bars	klock+read	tree: an inode's bars, stored under the lock; a reader inside an open return permit reads one before the inode's words (sched's readers_gone); before the lock: the bar itself
 T4	tree	state	S_GUARDS	klock	tree: set at boot or the first mount
 T4	tree	state	S_READY	klock	tree: set at boot or the first mount
 T4	tree	state	S_ROOTM	klock	tree: set at boot or the first mount
@@ -564,13 +564,12 @@ T7	tree	inode	I_VSA	klock+read	tree: a volume file's read words (relatime's answ
 T7	tree	inode	I_VSB	klock+read	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers); before the lock: changed only with the inode's readers barred
 T7	tree	inode	I_VW	klock+read	tree: a volume file's read words (relatime's answer, the stamp of its inode's buffers); before the lock: set only with the inode's readers barred, cleared at any time (a reader that meets the clear takes the lock)
 T9	tree	side	*	klock+read	tree: volume records (side word, hash, eviction cursor); before the lock: an inode's volume and number are set before a descriptor names it and cleared after its readers are gone
+T9	tree	inode	I_CHAIN	klock	tree: volume records (side word, hash, eviction cursor)
 T9	tree	volf	VF_CURSOR	klock	tree: volume records (side word, hash, eviction cursor)
 T9	tree	volf	VF_FILE	klock	tree: clean page clock record in the chain
 T9	tree	volf	VF_HAND	klock	tree: clean page clock chain of the hash
 T9	tree	volf	VF_HASH	klock	tree: volume records (side word, hash, eviction cursor)
 T9	tree	volf	VF_PAGE	klock	tree: clean page clock leaf
-T9	tree	volf	VF_RECS2	klock	tree: which records are a volume's, by number (its top word)
-T9	tree	volf	VF_SIDE	klock+read	tree: volume records (side word, hash, eviction cursor); before the lock: set before the first volume is mounted, never moved
 T10	tree	volf	M_DEV	klock	tree: the mount table
 T10	tree	volf	M_HOW	klock	tree: the mount table
 T10	tree	volf	M_MODE	klock	tree: the mount table

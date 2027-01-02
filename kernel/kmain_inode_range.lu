@@ -33,7 +33,7 @@ export fn kmain() {
     let (a, n) = boot_info.cmdline_value("inode")
     // # Safety: the word's first byte, in Limine's string (n > 0).
     let c = if n == 0 { 0 as u64 } else { unsafe { (a as *u8).read_volatile() as u64 } }
-    let next = tree.ROOT + 1 // an empty tree has its root alone
+    let next = tree.past() // an empty tree has one page of records, its root's
     let i = if c == 102 { next + 0x10000000000 } else { next } // `f`: 2^40 past it
     log.put("ask: ")
     log.hex(i)

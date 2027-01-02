@@ -9,17 +9,19 @@
 //! Linux source; no other kernel's or file system's source.
 //!
 //! **Inodes.** A file or a directory is an inode: 16 words (128 bytes)
-//! in a table that grows a frame at a time, 32 to a frame, at most
-//! 16,384 (the table's one root frame holds 512 pointers). An inode is
+//! and three more (19 words, 152 bytes), in a table that grows a page
+//! at a time, 26 to a page, and that only the tree's share of memory
+//! bounds. An inode is
 //! named by its index; kernel/files keeps the descriptors and the
 //! paths and asks here. Its words: the mode (0: a free record), the
 //! link count, the size, the holders (open files, working
 //! directories, and a removed directory's hold on its parent), the
 //! three times and the time it was made (nanoseconds since the epoch),
 //! where its bytes are, and for a directory its parent and how many
-//! entries it has, and (px42) its owner and its group. A freed inode
-//! goes on a list and is the next one made; the table's frames are
-//! never given back (at most 512).
+//! entries it has, and (px42) its owner and its group; then its
+//! readers' bar, its side word and its chain. A new inode takes the
+//! lowest free place, so the high pages empty, and a page with no inode
+//! goes back to memory, but for one.
 //!
 //! **Owners (px42).** An inode's last word holds its owner's user id
 //! (the low 32 bits) and its group's id (the high 32). The sixteen
@@ -103,9 +105,9 @@
 //! a running count, a FIFO's words and the file's page cache. A mapping
 //! and a read share the same sparse index; a write updates resident pages
 //! as it submits bytes through the block cache. The volume owns the size,
-//! times, owner, blocks and directory entries. A side table beside the
-//! inode table says which records are a volume's (the ext2 number, the
-//! volume) and chains them in a hash by number, so an inode in use has
+//! times, owner, blocks and directory entries. A record's side word
+//! says whether it is a volume's (the ext2 number, the
+//! volume), and those are chained in a hash by number, so an inode in use has
 //! one record. A record nobody holds is kept while there are fewer than
 //! VOL_KEEP of them, then the oldest not looked up in the current system
 //! call are given back (`evict`); an inode with no name left goes off the
@@ -145,19 +147,37 @@ use sched
 use timer
 use volume
 use block
+use log
 
 extern "c" fn pax_tree_copy(dst: u64, src: u64, n: u64)
 extern "c" fn pax_tree_zero(dst: u64, n: u64)
 extern "c" let pax_tree_state: *u64
-extern "c" let pax_tree_bars: *u64
 extern "c" let pax_syscall_state: *u64
 
 const PAGE: u64 = 4096
 const PTRS: u64 = 512
 const IWORDS: u64 = 16
-const IPF: u64 = 32 // inodes a frame
-/// The most inodes there can be.
-pub const MAX_INODES: u64 = 16384
+// The table of records, a page of kernel addresses after another in PML4 slot 400, each mapped while a record of it is in
+// use. A page: a head of HEAD words, then PER records of RWORDS words. A record's number is its page times NUM, plus its
+// place: number to address is arithmetic alone, and numbers fit the 4 bytes a directory keeps them in.
+const TABLE_VA: u64 = 0xffffc80000000000
+const TABLE_PAGES: u64 = 0x8000000 // the slot's
+const NUM: u64 = 32
+const PER: u64 = 26
+const HEAD: u64 = 18
+const RWORDS: u64 = 19
+const PH_FREE: u64 = 0 // a page's: a bit a place no record is in
+const PH_DISK: u64 = 1 // and a bit a place whose record stands for a volume's inode
+const ALL_FREE: u64 = 0x3ffffff
+// Three sets of those pages, a bit a page and two levels of bits above, in PML4 slot 401, mapped as far as the table has
+// been: the pages with a free place, those given back, and those with a record of a volume's.
+const SET_ROOM: u64 = 0
+const SET_GONE: u64 = 1
+const SET_DISK: u64 = 2
+const SETS_TOP: u64 = 0xffffc88000000000 // 4 words for each 262,144 pages of the table, a word a set
+const SETS_MID: u64 = 0xffffc88000004000 // and for each 4,096
+const SETS_LOW: u64 = 0xffffc88000104000 // and for each 64
+const SETS_SPAN: u64 = 8192 // the table's pages a page of SETS_LOW is for
 /// Frames free above the floor before a page is kept only to be quicker:
 /// the page and what its index may take.
 const AHEAD: u64 = 4
@@ -171,12 +191,12 @@ const NS_PER_SEC: u64 = 1000000000
 
 // pax_tree_state's words.
 const S_READY: u64 = 0
-const S_TABLE: u64 = 1 // the inode table's root frame
+const S_EMPTY: u64 = 1 // the one page of records with none in it that is kept, + 1; 0 none
 const S_LIVE: u64 = 2 // inodes in use
 const S_HELD: u64 = 3 // frames held
 const S_CAP: u64 = 4 // the most it may hold
-const S_FREE: u64 = 5 // the free inodes' list: an index + 1, 0 none
-const S_NEXT: u64 = 6 // the first index never used
+const S_ROOM: u64 = 5 // the lowest page of records with a free place, + 1; 0 none
+const S_NEXT: u64 = 6 // the first number past the highest page of records there has been
 const S_REFUSED: u64 = 7 // refusals by name, counted
 const S_ZERO: u64 = 8 // the page of zeros
 const S_STAMP: u64 = 9 // while the tree is made: the time every change is stamped with, + 1
@@ -185,16 +205,18 @@ const S_BASE_LIVE: u64 = 11 // and inodes
 const S_UNLINKS: u64 = 12 // names of files removed since boot
 const S_CENSUS: u64 = 13 // the count the last census line was for
 const S_FULL: u64 = 14 // 0: there is room; 1: a frame was refused, not yet said; 2: said
-const S_ITABLE: u64 = 15 // frames of inodes (never given back)
+const S_ITABLE: u64 = 15 // frames of the table of records: its pages, the sets of them, their page tables
 const S_BASE_ITABLE: u64 = 16 // and when the archive was in
-const S_VOLF: u64 = 17 // px63: the volumes' frame (physical): the mounts, the side table's frames, the hash; 0 before the first mount
+const S_VOLF: u64 = 17 // px63: the volumes' frame (physical): the mounts, the hash's frames; 0 before the first mount
 const S_GEN: u64 = 18 // px63: system calls since boot (`tick`): a volume record's stamp
 const S_VLIVE: u64 = 19 // px63: records standing for a volume's inodes (not in S_LIVE)
 const S_VEVICT: u64 = 20 // px63: of them, given back while their inode lives
-const S_VSIDE: u64 = 21 // px63: frames of the side table and the hash
+const S_VSIDE: u64 = 21 // px63: the volumes' frame and the hash's
 const S_ROOTM: u64 = 22 // px67: the root mount + 1 (`/` on a volume, kernel/fstab's `root=`); 0: `/` is the memory's ROOT
 const S_GUARDS: u64 = 23 // pax#599: directories guarded (`guard`); while 0, `guarded` walks nothing
 const S_SHARED: u64 = 24 // pax#912: records whose side word has SD_SHARED (`put_side` keeps it); while 0, `shared_pending` walks nothing
+const S_SHMEM: u64 = 25 // data frames of the files in memory (`put_blocks` keeps it)
+const S_RECP: u64 = 26 // pages of records mapped
 
 // An inode's words.
 const I_MODE: u64 = 0
@@ -215,8 +237,10 @@ const I_PARENT: u64 = 12 // a directory's parent; px34: a socket's record (kerne
 const I_RUNNING: u64 = 12 // px56: a regular file's: how many programs run from it (the word no file used)
 const I_ENTRIES: u64 = 13 // a directory's entries; a file: its archive entry + 1
 const I_BTIME: u64 = 14
-const I_NEXT: u64 = 14 // the free list: a free record's link, in the word a live inode's birth time is in (px42)
 const I_OWNER: u64 = 15 // px42: the owner's user id (low 32 bits) and the group's id (high 32)
+const I_BAR: u64 = 16 // how many changes keep readers without the kernel lock out (`bar_readers`)
+const I_SIDE: u64 = 17 // the side word (SD_*)
+const I_CHAIN: u64 = 18 // a volume's record: the hash chain's next record + 1
 /// px42: the id `chown` leaves alone (-1 as 32 bits).
 pub const KEEP: u64 = 0xffffffff
 
@@ -455,10 +479,20 @@ pub fn base(which: int) -> u64 {
     st(S_BASE_LIVE)
 }
 
-/// Frames of the inode table: they grow with the most inodes there
-/// have been at once and are never given back (at most 512).
+/// Frames of the table of records, its page tables with them: a page of records goes back with its last one, but for one.
 pub fn table_frames() -> u64 {
     st(S_ITABLE)
+}
+
+/// The most files there could be: the tree's share of memory all pages of records.
+pub fn most_files() -> u64 {
+    st(S_CAP) * PER
+}
+
+/// How many more files there could be now, with nothing in them.
+pub fn files_left() -> u64 {
+    let more = if st(S_CAP) > st(S_HELD) { st(S_CAP) - st(S_HELD) } else { 0 }
+    (more + st(S_RECP)) * PER - st(S_LIVE) - st(S_VLIVE)
 }
 
 /// A call or a flag refused by name: counted.
@@ -482,10 +516,20 @@ fn known(i: u64) {
     }
 }
 
+/// The first number past the highest record there has been.
+pub fn past() -> u64 {
+    st_now(S_NEXT)
+}
+
 fn iaddr(i: u64) -> u64 {
     known(i)
-    let f = rd(st(S_TABLE) + hh() + (i / IPF) * 8)
-    f + hh() + (i % IPF) * IWORDS * 8
+    page_va(i / NUM) + (HEAD + i % NUM * RWORDS) * 8
+}
+
+/// Inode `i` holds `n` data frames.
+fn put_blocks(i: u64, n: u64) {
+    if !on_volume(i) { put_st(S_SHMEM, st(S_SHMEM) + n - ig(i, I_BLOCKS)) }
+    ip(i, I_BLOCKS, n)
 }
 
 fn ig(i: u64, w: u64) -> u64 {
@@ -506,8 +550,9 @@ fn ip_now(i: u64, w: u64, v: u64) {
 }
 
 fn bar_word(i: u64) -> *u64 {
-    // # Safety: the cast only; boot/tree.S's word for inode i < MAX_INODES.
-    unsafe { (pax_tree_bars as u64 + i * 8) as *u64 }
+    let a = iaddr(i) + I_BAR * 8
+    // # Safety: the cast only; a word of record `i`.
+    unsafe { a as *u64 }
 }
 
 fn put_bar(i: u64, v: u64) {
@@ -519,7 +564,7 @@ fn put_bar(i: u64, v: u64) {
 /// this false may read the file's words, index and bytes until it ends the permit; one that finds it true takes the lock.
 pub fn barred(i: u64) -> bool {
     // # Safety: as `bar_word`; one aligned word.
-    i >= MAX_INODES || unsafe { bar_word(i).atomic_load(Order.seq_cst) } != 0
+    i >= st_now(S_NEXT) || unsafe { bar_word(i).atomic_load(Order.seq_cst) } != 0
 }
 
 /// Where up to `n` bytes (1 to a page) of file `i` at `off` lie now, for a reader without the kernel lock inside an
@@ -582,36 +627,230 @@ fn unbar_readers(i: u64) {
     put_bar(i, n - 1)
 }
 
-/// A new inode with `mode`, owned `uid`:`gid` (px42), no link yet,
-/// every time now: its index, or NONE (the table full, or no frame for
-/// it).
-fn inode_new(mode: u64, uid: u64, gid: u64) -> u64 {
-    var i = NONE
-    let head = st(S_FREE)
-    if head != 0 {
-        i = head - 1
-        put_st(S_FREE, ig(i, I_NEXT))
-    } else {
-        i = st_now(S_NEXT)
-        if i >= MAX_INODES {
-            return NONE
+// --- the table of records ------------------------------------------------------------
+
+fn page_va(p: u64) -> u64 {
+    TABLE_VA + p * PAGE
+}
+
+/// The lowest bit of `w` at or above bit `from` (at most 64), or 64.
+fn low_bit(w: u64, from: u64) -> u64 {
+    if from >= 64 { return 64 }
+    var v = w >> from
+    if v & 1 != 0 { return from }
+    if v == 0 { return 64 }
+    var k = from
+    var n: u64 = 32
+    while n != 0 {
+        if v & ((1 << n) - 1) == 0 {
+            v = v >> n
+            k += n
         }
-        if i % IPF == 0 {
-            let pa = grab()
-            if pa == 0 {
-                return NONE
-            }
-            wr(st(S_TABLE) + hh() + (i / IPF) * 8, pa)
-            put_st(S_ITABLE, st(S_ITABLE) + 1)
-        }
-        put_st_now(S_NEXT, i + 1)
+        n = n / 2
     }
+    k
+}
+
+/// Where word `k` of level `l` of set `s` is.
+fn set_word(s: u64, l: u64, k: u64) -> u64 {
+    (if l == 0 { SETS_LOW } else if l == 1 { SETS_MID } else { SETS_TOP }) + (k * 4 + s) * 8
+}
+
+/// Page `p` of the table is in set `s` from now on.
+fn set_add(s: u64, p: u64) {
+    var k = p
+    var l: u64 = 0
+    while l < 3 {
+        let a = set_word(s, l, k / 64)
+        let was = rd(a)
+        wr(a, was | (1 << (k % 64)))
+        if was != 0 { return }
+        k = k / 64
+        l += 1
+    }
+}
+
+/// And from now on not.
+fn set_del(s: u64, p: u64) {
+    var k = p
+    var l: u64 = 0
+    while l < 3 {
+        let a = set_word(s, l, k / 64)
+        wr(a, rd(a) & !(1 << (k % 64)))
+        if rd(a) != 0 { return }
+        k = k / 64
+        l += 1
+    }
+}
+
+/// The first page of set `s` at or after page `p`, or NONE: five words read at the most for a table of up to 262,144 pages,
+/// and one more for each further 262,144.
+fn set_next(s: u64, p: u64) -> u64 {
+    let pages = st_now(S_NEXT) / NUM
+    if pages == 0 { return NONE }
+    var k = p
+    var l: u64 = 0
+    while true {
+        if k > (pages - 1) >> (6 * l) { return NONE }
+        let b = low_bit(rd(set_word(s, l, k / 64)), k % 64)
+        if b != 64 {
+            k = k / 64 * 64 + b
+            break
+        }
+        k = k / 64 + 1
+        if l < 2 { l += 1 } else { k = k * 64 }
+    }
+    while l > 0 {
+        l -= 1
+        k = k * 64 + low_bit(rd(set_word(s, l, k)), 0)
+    }
+    k
+}
+
+/// The page at `va` of the table or its sets leads to the frame at `pa`: whether it could be done. What the page tables
+/// took is counted with the table, and stays.
+fn table_map(va: u64, pa: u64) -> bool {
+    let n = paging.map(paging.live(), va, pa, paging.RW | paging.NX) else 99
+    if n == 99 { return false }
+    put_st(S_HELD, st(S_HELD) + n)
+    put_st(S_ITABLE, st(S_ITABLE) + n)
+    true
+}
+
+/// It leads nowhere, on any processor: the frame it led to.
+fn table_unmap(va: u64) -> u64 {
+    let pa = paging.unmap(paging.live(), va) else 0
+    if pa == 0 { panic.fail("tree: a page of records that was not mapped, number ", (va - TABLE_VA) / PAGE) }
+    pa
+}
+
+/// Whether a page of the sets is there.
+fn table_there(va: u64) -> bool {
+    let pa = paging.translate(paging.live(), va) else 0
+    pa != 0
+}
+
+/// A zeroed frame under `va`, the table's or its sets'. `over`: for a record of a volume, which is no file in memory: the
+/// tree's share of memory, which those may have filled, does not refuse it.
+fn table_page(va: u64, over: bool) -> bool {
+    var pa: u64 = 0
+    if over && st(S_HELD) >= st(S_CAP) {
+        pa = frames.alloc_for(sched.self_root()) else 0
+        if pa == 0 { return false }
+        zero(pa + hh(), PAGE)
+        put_st(S_HELD, st(S_HELD) + 1)
+    } else {
+        pa = grab()
+        if pa == 0 { return false }
+    }
+    if !table_map(va, pa) {
+        give(pa)
+        return false
+    }
+    put_st(S_ITABLE, st(S_ITABLE) + 1)
+    true
+}
+
+/// The sets reach page `p`, the first past the table: whether they do. What a refusal leaves made, the next try finds.
+fn sets_reach(p: u64, over: bool) -> bool {
+    if p % SETS_SPAN != 0 { return true }
+    var l: u64 = 3
+    while l > 0 {
+        l -= 1
+        let va = set_word(0, l, (p >> (6 * l)) / 64)
+        if va % PAGE == 0 && !table_there(va) && !table_page(va, over) { return false }
+    }
+    true
+}
+
+/// A page of records more, with none in it: the lowest that was given back, else the one past the highest; or NONE.
+fn page_take(over: bool) -> u64 {
+    let pages = st_now(S_NEXT) / NUM
+    var p = set_next(SET_GONE, 0)
+    if p == NONE {
+        p = pages
+        if p == TABLE_PAGES || !sets_reach(p, over) { return NONE }
+    }
+    if !table_page(page_va(p), over) { return NONE }
+    wr(page_va(p) + PH_FREE * 8, ALL_FREE)
+    if p == pages { put_st_now(S_NEXT, (p + 1) * NUM) } else { set_del(SET_GONE, p) }
+    set_add(SET_ROOM, p)
+    put_st(S_RECP, st(S_RECP) + 1)
+    p
+}
+
+/// Page `p`, whose last record has gone, back to memory. No reader without the kernel lock has a number in it: each of
+/// its records was barred as it went, and no descriptor leads to one. They are waited for all the same, before the
+/// address leads nowhere.
+fn page_give(p: u64) {
+    set_del(SET_ROOM, p)
+    set_add(SET_GONE, p)
+    sched.readers_gone()
+    give(table_unmap(page_va(p)))
+    put_st(S_ITABLE, st(S_ITABLE) - 1)
+    put_st(S_RECP, st(S_RECP) - 1)
+}
+
+/// Whether number `i` has a file or directory now. Any number may be asked: one whose page went back with it too.
+pub fn lives(i: u64) -> bool {
+    let p = i / NUM
+    if i >= st_now(S_NEXT) || (rd(set_word(SET_GONE, 0, p / 64)) >> (p % 64)) & 1 != 0 { return false }
+    i % NUM < PER && (rd(page_va(p) + PH_FREE * 8) >> (i % NUM)) & 1 == 0
+}
+
+/// The lowest free number, taken, or NONE: files gather in the low pages, and the high ones empty.
+fn place_take(over: bool) -> u64 {
+    if st(S_ROOM) == 0 {
+        let q = page_take(over)
+        if q == NONE { return NONE }
+        put_st(S_ROOM, q + 1)
+    }
+    let p = st(S_ROOM) - 1
+    let a = page_va(p) + PH_FREE * 8
+    let free = rd(a)
+    let b = low_bit(free, 0)
+    if free == ALL_FREE && st(S_EMPTY) == p + 1 { put_st(S_EMPTY, 0) }
+    let left = free & !(1 << b)
+    wr(a, left)
+    if left == 0 {
+        set_del(SET_ROOM, p)
+        let q = set_next(SET_ROOM, p + 1)
+        put_st(S_ROOM, if q == NONE { 0 } else { q + 1 })
+    }
+    p * NUM + b
+}
+
+/// Number `i` is free again. Its page goes back when it was the last there, unless no other empty one is kept: of two, the
+/// lower stays, so that a file made and removed again and again takes and gives no page.
+fn place_free(i: u64) {
+    let p = i / NUM
+    let a = page_va(p) + PH_FREE * 8
+    let was = rd(a)
+    let free = was | (1 << (i % NUM))
+    wr(a, free)
+    if was == 0 { set_add(SET_ROOM, p) }
+    if st(S_ROOM) == 0 || p + 1 < st(S_ROOM) { put_st(S_ROOM, p + 1) }
+    if free != ALL_FREE { return }
+    let kept = st(S_EMPTY)
+    if kept == 0 || p + 1 < kept { put_st(S_EMPTY, p + 1) }
+    if kept != 0 { page_give(if p + 1 < kept { kept - 1 } else { p }) }
+}
+
+/// A new inode with `mode`, owned `uid`:`gid` (px42), no link yet,
+/// every time now: its index, or NONE (no frame for it).
+fn inode_new(mode: u64, uid: u64, gid: u64) -> u64 {
+    inode_for(mode, uid, gid, false)
+}
+
+/// The same; `over`: it is to stand for a volume's inode (`table_page`).
+fn inode_for(mode: u64, uid: u64, gid: u64, over: bool) -> u64 {
+    let i = place_take(over)
+    if i == NONE { return NONE }
     var w: u64 = 0
     while w < IWORDS {
         ip(i, w, 0)
         w += 1
     }
-    put_side(i, 0)
     let t = now()
     ip_now(i, I_MODE, mode)
     ip(i, I_ATIME, t)
@@ -659,10 +898,10 @@ fn inode_free(i: u64) {
     cut(i, 0)
     let dir = ig(i, I_MODE) & S_IFMT == S_IFDIR
     let p = ig(i, I_PARENT)
+    put_side(i, 0)
     ip_now(i, I_MODE, 0)
     unbar_readers(i)
-    ip(i, I_NEXT, st(S_FREE))
-    put_st(S_FREE, i + 1)
+    place_free(i)
     put_st(S_LIVE, st(S_LIVE) - 1)
     if dir && p != i {
         release(p) // a removed directory held its parent (`..` still led there)
@@ -948,7 +1187,7 @@ fn data_frame(i: u64, pg: u64) -> u64 {
             bcopy(pa + hh(), ig(i, I_BACK) + pg * PAGE, n)
         }
     }
-    ip(i, I_BLOCKS, ig(i, I_BLOCKS) + 1)
+    put_blocks(i, ig(i, I_BLOCKS) + 1)
     pa
 }
 
@@ -1031,7 +1270,7 @@ fn free_leaves(i: u64, tbl: u64, lo: u64) {
         if pa != 0 {
             give(pa & FRAME_MASK)
             wr_now(at, 0)
-            ip(i, I_BLOCKS, ig(i, I_BLOCKS) - 1)
+            put_blocks(i, ig(i, I_BLOCKS) - 1)
         }
         k += 1
     }
@@ -1048,7 +1287,7 @@ fn cut(i: u64, size: u64) {
         if d == 0 {
             if keep == 0 {
                 give(root & FRAME_MASK)
-                ip(i, I_BLOCKS, ig(i, I_BLOCKS) - 1)
+                put_blocks(i, ig(i, I_BLOCKS) - 1)
                 ip_now(i, I_ROOT, 0)
             }
         } else if d == 1 {
@@ -1516,7 +1755,7 @@ fn install_run(i: u64, pg: u64, n: u64, list: u64) {
     ip_now(i, I_ROOT, root)
     ip(i, I_DEPTH, depth)
     unbar_readers(i)
-    ip(i, I_BLOCKS, ig(i, I_BLOCKS) + n)
+    put_blocks(i, ig(i, I_BLOCKS) + n)
     j = used
     while j < RUN_INDEX {
         give(run_index(list, j))
@@ -2486,8 +2725,8 @@ pub fn rename(od: u64, on: u64, ol: u64, nd: u64, nn: u64, nl: u64) -> u64 {
 
 // --- px63: the second store, ext2 volumes ------------------------------------------
 
-// The volumes' frame (S_VOLF), words: the mount table, the side
-// table's frames, the hash's frames, the eviction cursor.
+// The volumes' frame (S_VOLF), words: the mount table, the hash's
+// frames, the eviction cursor.
 const VF_MOUNT: u64 = 0 // MOUNTS records of MW words
 /// The most mounts at once (px67: 8; px63's 4): a volume's, or (px67)
 /// a directory of the memory's mounted over a volume's (`/tmp`).
@@ -2499,9 +2738,6 @@ const M_VOL: u64 = 2 // kernel/ext2's volume; px67: NONE, the memory's
 const M_DEV: u64 = 3 // kernel/block's disk (a volume's)
 const M_SEQ: u64 = 4 // px67: the order it was mounted in (1, 2, …): the halt's reverse order, /proc/self/mounts' order
 const M_HOW: u64 = 5 // px67: what kernel/fstab or mount(2) asked (MH_*), for /proc/self/mounts
-const VF_SIDE: u64 = 64 // the side table's frames, SIDE_FRAMES of them
-const SIDE_FRAMES: u64 = 32 // MAX_INODES / 512
-const SIDE_PER: u64 = 512
 const VF_HASH: u64 = 96 // the hash's two frames: BUCKETS chain heads (a record + 1)
 const BUCKETS: u64 = 1024
 const VF_HAND: u64 = 100 // page clock: the hash's chain to go on with
@@ -2509,11 +2745,6 @@ const VF_FILE: u64 = 102 // the record + 1 in that chain to try next
 const VF_PAGE: u64 = 101 // next leaf in that record
 const VF_CURSOR: u64 = 98
 const VF_SEQ: u64 = 99 // px67: the last mount's M_SEQ
-// Which records stand for a volume's inodes, by number (`vmark` keeps it, `vrec_from` reads it): a bit a record, 256
-// words; a bit for each of those words that has one, 4; and one for each of those, 1.
-const VF_RECS: u64 = 128
-const VF_RECS1: u64 = 384
-const VF_RECS2: u64 = 388
 /// px67: M_HOW's bits: the volume is written through (`sync`); it was
 /// mounted by `root=` (its source reads `/dev/root`, as Linux names it).
 pub const MH_SYNC: u64 = 1
@@ -2530,14 +2761,12 @@ pub const VOL_KEEP: u64 = 2048
 // 32-35; 0: a record of the memory), a shared writable mapping has had
 // its pages (bit 36), the record is a mount point (bit 37) and which
 // (bits 38-39), the system call it was last looked up in modulo 128
-// (bits 41-47), the hash chain's next record + 1 (bits 48-63). px67:
-// which mount, bits 38-40 (MOUNTS is 8).
+// (bits 41-47). px67: which mount, bits 38-40 (MOUNTS is 8).
 const SD_VOL_SHIFT: u64 = 32
 const SD_SHARED: u64 = 0x1000000000
 const SD_POINT: u64 = 0x2000000000
 const SD_MOUNT_SHIFT: u64 = 38
 const SD_GEN_SHIFT: u64 = 41
-const SD_NEXT_SHIFT: u64 = 48
 
 fn vf(w: u64) -> u64 {
     let f = st(S_VOLF)
@@ -2556,85 +2785,50 @@ fn put_mw(m: u64, w: u64, v: u64) {
     put_vf(VF_MOUNT + m * MW + w, v)
 }
 
-fn side_addr(i: u64) -> u64 {
-    known(i)
-    let f = vf(VF_SIDE + i / SIDE_PER)
-    if f == 0 { 0 } else { f + hh() + (i % SIDE_PER) * 8 }
-}
-
 fn side(i: u64) -> u64 {
-    let a = side_addr(i)
-    if a == 0 { 0 } else { rd_now(a) }
+    rd_now(iaddr(i) + I_SIDE * 8)
 }
 
 fn put_side(i: u64, v: u64) {
-    let a = side_addr(i)
-    if a != 0 {
-        // pax#912: every side word is written here, so the count of records with
-        // SD_SHARED moves only when that bit does
-        let was = rd(a) & SD_SHARED
-        if was != v & SD_SHARED {
-            put_st(S_SHARED, if was == 0 { st(S_SHARED) + 1 } else { st(S_SHARED) - 1 })
-        }
-        // and which records are a volume's, likewise
-        let of = (v >> SD_VOL_SHIFT) & 0xf != 0
-        if of != ((rd(a) >> SD_VOL_SHIFT) & 0xf != 0) {
-            vmark(i, of)
-        }
-        wr_now(a, v)
+    let a = iaddr(i) + I_SIDE * 8
+    // pax#912: every side word is written here, so the count of records with
+    // SD_SHARED moves only when that bit does
+    let was = rd(a) & SD_SHARED
+    if was != v & SD_SHARED {
+        put_st(S_SHARED, if was == 0 { st(S_SHARED) + 1 } else { st(S_SHARED) - 1 })
     }
+    // and which records are a volume's, likewise
+    let of = (v >> SD_VOL_SHIFT) & 0xf != 0
+    if of != ((rd(a) >> SD_VOL_SHIFT) & 0xf != 0) {
+        vmark(i, of)
+    }
+    wr_now(a, v)
 }
 
 /// Record `i` begins (`on`) or ends to stand for a volume's inode.
 fn vmark(i: u64, on: bool) {
-    let a = VF_RECS + i / 64
-    let b = VF_RECS1 + i / 4096
-    if on {
-        put_vf(a, vf(a) | (1 << (i % 64)))
-        put_vf(b, vf(b) | (1 << (i / 64 % 64)))
-        put_vf(VF_RECS2, vf(VF_RECS2) | (1 << (i / 4096)))
-        return
-    }
-    put_vf(a, vf(a) & !(1 << (i % 64)))
-    if vf(a) != 0 { return }
-    put_vf(b, vf(b) & !(1 << (i / 64 % 64)))
-    if vf(b) != 0 { return }
-    put_vf(VF_RECS2, vf(VF_RECS2) & !(1 << (i / 4096)))
+    let a = page_va(i / NUM) + PH_DISK * 8
+    let was = rd(a)
+    let all = if on { was | (1 << (i % NUM)) } else { was & !(1 << (i % NUM)) }
+    wr(a, all)
+    if was == 0 && all != 0 { set_add(SET_DISK, i / NUM) }
+    if was != 0 && all == 0 { set_del(SET_DISK, i / NUM) }
 }
 
-/// The lowest bit of word `w` of the volumes' frame at or above bit `from` (at most 64), or 64.
-fn lowest(w: u64, from: u64) -> u64 {
-    if from >= 64 { return 64 }
-    var v = vf(w) >> from
-    if v == 0 { return 64 }
-    var k = from
-    var n: u64 = 32
-    while n != 0 {
-        if v & ((1 << n) - 1) == 0 {
-            v = v >> n
-            k += n
-        }
-        n = n / 2
-    }
-    k
-}
-
-/// The first record at or after number `i` that stands for a volume's inode, any volume's, or NONE: five words read at
-/// the most, however many files are in memory. A walk of the volumes' records goes from `i` to `vrec_from(i + 1)`. All
-/// it keeps is the number, so it may give up the kernel lock on the way: when it goes on, the record it was at may be
+/// The first record at or after number `i` that stands for a volume's inode, any volume's, or NONE: seven words read at
+/// the most (`set_next`), however many files are in memory. A walk of the volumes' records goes from `i` to `vrec_from(i + 1)`.
+/// All it keeps is the number, so it may give up the kernel lock on the way: when it goes on, the record it was at may be
 /// free or another volume's (it asks `side` again), and it still meets, in order, each one that is there from there on.
 fn vrec_from(i: u64) -> u64 {
-    if i >= MAX_INODES || st(S_VOLF) == 0 { return NONE }
-    let a = lowest(VF_RECS + i / 64, i % 64)
-    if a != 64 { return i / 64 * 64 + a }
-    var w = i / 4096
-    var b = lowest(VF_RECS1 + w, i / 64 % 64 + 1)
-    if b == 64 {
-        w = lowest(VF_RECS2, w + 1)
-        if w == 64 { return NONE }
-        b = lowest(VF_RECS1 + w, 0)
+    var p = i / NUM
+    // mostly in the page the walk is in: one word says that page is there and has such a record, the next which
+    if i < st_now(S_NEXT) && (rd(set_word(SET_DISK, 0, p / 64)) >> (p % 64)) & 1 != 0 {
+        let b = low_bit(rd(page_va(p) + PH_DISK * 8), i % NUM)
+        if b != 64 { return p * NUM + b }
+        p += 1
     }
-    (w * 64 + b) * 64 + lowest(VF_RECS + w * 64 + b, 0)
+    p = set_next(SET_DISK, p)
+    if p == NONE { NONE } else { p * NUM + low_bit(rd(page_va(p) + PH_DISK * 8), 0) }
 }
 
 /// px63: whether inode `i` is a volume's (kernel/ext2's), not the memory's.
@@ -2795,7 +2989,7 @@ fn bucket(v: u64, ino: u64) -> u64 {
 
 /// The word that holds chain `b`'s first record + 1.
 fn chain(b: u64) -> u64 {
-    vf(VF_HASH + b / SIDE_PER) + hh() + (b % SIDE_PER) * 8
+    vf(VF_HASH + b / PTRS) + hh() + (b % PTRS) * 8
 }
 
 /// From chain `b` on to the next one that has a record, at most `most` chains
@@ -2810,7 +3004,7 @@ fn onward(b: u64, most: u64) -> (u64, u64) {
         c += 1
         if c == BUCKETS { c = 0 }
         k += 1
-        if rd(if c < SIDE_PER { lo + c * 8 } else { hi + (c - SIDE_PER) * 8 }) != 0 { break }
+        if rd(if c < PTRS { lo + c * 8 } else { hi + (c - PTRS) * 8 }) != 0 { break }
     }
     (c, k)
 }
@@ -2829,8 +3023,8 @@ fn vframe() -> u64 {
     pa
 }
 
-/// The volumes' frame, the side table and the hash, made at the first
-/// mount (35 frames, never given back): whether they are there.
+/// The volumes' frame and the hash, made at the first mount (3 frames,
+/// never given back): whether they are there.
 fn vol_ready() -> bool {
     if st(S_VOLF) != 0 {
         return true
@@ -2841,16 +3035,12 @@ fn vol_ready() -> bool {
     }
     put_st(S_VOLF, f)
     var k: u64 = 0
-    while k < SIDE_FRAMES + 2 {
+    while k < 2 {
         let s = vframe()
         if s == 0 {
             return false
         }
-        if k < SIDE_FRAMES {
-            put_vf(VF_SIDE + k, s)
-        } else {
-            put_vf(VF_HASH + k - SIDE_FRAMES, s)
-        }
+        put_vf(VF_HASH + k, s)
         k += 1
     }
     true
@@ -2859,7 +3049,7 @@ fn vol_ready() -> bool {
 /// The record standing for inode `ino` of volume `v`, made when there is
 /// none (a directory's holds `parent`, the directory it was found in, so
 /// `..` leads back while it lives), stamped with this system call; NONE
-/// when the inode cannot be read or the table is full.
+/// when the inode cannot be read or there is no memory for it.
 // px267 step 1: a volume regular file's read words, kept in the words tmpfs keeps its times in (a volume file's times
 // are its inode's, read through kernel/volume): I_VW the tag and relatime's answer, I_VSA and I_VSB the stamp of the
 // buffers its inode was read from (kernel/ext2's `inode_stamp`); I_SIZE its size. A read takes the size and relatime's
@@ -2874,13 +3064,13 @@ const VW_DUE: u64 = 1 // relatime's touch is due (kernel/ext2's `atime_due`)
 fn vbound(v: u64, ino: u64) -> u64 {
     var r = rd(bucket(v, ino))
     var guard: u64 = 0
-    while r != 0 && guard <= MAX_INODES {
+    while r != 0 && guard <= st(S_VLIVE) {
         let i = r - 1
         let s = side(i)
         if s & 0xffffffff == ino && (s >> SD_VOL_SHIFT) & 0xf == v + 1 {
             return i
         }
-        r = s >> SD_NEXT_SHIFT
+        r = ig(i, I_CHAIN)
         guard += 1
     }
     NONE
@@ -2941,14 +3131,14 @@ fn vrec(v: u64, ino: u64, parent: u64) -> u64 {
     let b = bucket(v, ino)
     var r = rd(b)
     var guard: u64 = 0
-    while r != 0 && guard <= MAX_INODES {
+    while r != 0 && guard <= st(S_VLIVE) {
         let i = r - 1
         let s = side(i)
         if s & 0xffffffff == ino && (s >> SD_VOL_SHIFT) & 0xf == v + 1 {
             stamp(i)
             return i
         }
-        r = s >> SD_NEXT_SHIFT
+        r = ig(i, I_CHAIN)
         guard += 1
     }
     if st(S_VLIVE) >= VOL_KEEP {
@@ -2959,10 +3149,10 @@ fn vrec(v: u64, ino: u64, parent: u64) -> u64 {
         return NONE
     }
     let (u, g) = volume.owner(v, ino)
-    var i = inode_new(m, u, g)
+    var i = inode_for(m, u, g, true)
     if i == NONE {
         evict(VOL_KEEP)
-        i = inode_new(m, u, g)
+        i = inode_for(m, u, g, true)
         if i == NONE {
             return NONE
         }
@@ -2970,7 +3160,8 @@ fn vrec(v: u64, ino: u64, parent: u64) -> u64 {
     put_st(S_LIVE, st(S_LIVE) - 1)
     put_st(S_VLIVE, st(S_VLIVE) + 1)
     ip(i, I_NLINK, volume.nlink(v, ino))
-    put_side(i, ino | ((v + 1) << SD_VOL_SHIFT) | (rd(b) << SD_NEXT_SHIFT))
+    ip(i, I_CHAIN, rd(b))
+    put_side(i, ino | ((v + 1) << SD_VOL_SHIFT))
     wr(b, i + 1)
     stamp(i)
     vwords(v, ino) // px267 step 1: a regular file's read words from its first fetch
@@ -2985,15 +3176,14 @@ fn unhash(i: u64) {
     let b = bucket(vol(i), vino(i))
     var r = rd(b)
     if r == i + 1 {
-        wr(b, side(i) >> SD_NEXT_SHIFT)
+        wr(b, ig(i, I_CHAIN))
         return
     }
     var guard: u64 = 0
-    while r != 0 && guard <= MAX_INODES {
-        let nx = side(r - 1) >> SD_NEXT_SHIFT
+    while r != 0 && guard <= st(S_VLIVE) {
+        let nx = ig(r - 1, I_CHAIN)
         if nx == i + 1 {
-            let keep = side(r - 1) & 0xffffffffffff
-            put_side(r - 1, keep | ((side(i) >> SD_NEXT_SHIFT) << SD_NEXT_SHIFT))
+            ip(r - 1, I_CHAIN, ig(i, I_CHAIN))
             return
         }
         r = nx
@@ -3018,8 +3208,7 @@ fn vdrop(i: u64) {
     put_side(i, 0)
     ip_now(i, I_MODE, 0)
     unbar_readers(i)
-    ip(i, I_NEXT, st(S_FREE))
-    put_st(S_FREE, i + 1)
+    place_free(i)
     put_st(S_VLIVE, st(S_VLIVE) - 1)
     if dir {
         release(p)
@@ -3116,7 +3305,7 @@ pub fn cache_free() -> u64 {
         var r = rd(chain(b))
         while r != 0 {
             if gives(r - 1, true) { n += ig(r - 1, I_BLOCKS) }
-            r = side(r - 1) >> SD_NEXT_SHIFT
+            r = ig(r - 1, I_CHAIN)
         }
     }
     n
@@ -3125,14 +3314,7 @@ pub fn cache_free() -> u64 {
 /// Pages of files that live in memory, and of shared memory: only their end
 /// gives them back (`/proc/meminfo`'s Shmem).
 pub fn in_memory() -> u64 {
-    var n: u64 = 0
-    var i: u64 = 0
-    let top = st_now(S_NEXT)
-    while i < top {
-        if !on_volume(i) && ig(i, I_MODE) != 0 { n += ig(i, I_BLOCKS) }
-        i += 1
-    }
-    n
+    st(S_SHMEM)
 }
 
 /// A thread was refused memory: up to `n` clean pages of disk files go, and
@@ -3143,8 +3325,8 @@ pub fn give_back(n: u64) -> u64 {
 
 /// Take back up to `n` clean leaves without I/O or allocation, from where the
 /// last taking stopped, once round all files of volumes if need be. They are
-/// found by the hash that `vbound` looks them up in, chain by chain: the inode
-/// table has the files in memory too, up to 16,384 of them, which can give
+/// found by the hash that `vbound` looks them up in, chain by chain: the
+/// table of records has the files in memory too, which can give
 /// nothing, and a write that a full file system refuses comes here every time.
 /// Leaves read
 /// since the last look are passed by once, for as long as 4 looks a page
@@ -3161,7 +3343,7 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
     let stop = vf(VF_FILE)
     var r = rd(chain(b))
     var at_stop = r
-    while at_stop != 0 && at_stop != stop { at_stop = side(at_stop - 1) >> SD_NEXT_SHIFT }
+    while at_stop != 0 && at_stop != stop { at_stop = ig(at_stop - 1, I_CHAIN) }
     if at_stop == 0 { pg = 0 } else { r = at_stop }
     var got: u64 = 0
     var passed: u64 = 0 // chains gone through: one more than there are, for the first was entered in its middle
@@ -3183,7 +3365,7 @@ fn back(n: u64, whole: bool, keep: bool) -> u64 {
         }
         let i = r - 1
         if !gives(i, whole) || pg >= cap_pages(ig(i, I_DEPTH)) {
-            r = side(i) >> SD_NEXT_SHIFT
+            r = ig(i, I_CHAIN)
             pg = 0
             continue
         }
@@ -3967,7 +4149,7 @@ fn free_mount() -> u64 {
 fn vroot_new(v: u64) -> u64 {
     let md = volume.mode(v, volume.ROOT_INO)
     let (u, g) = volume.owner(v, volume.ROOT_INO)
-    let r = inode_new(md, u, g)
+    let r = inode_for(md, u, g, true)
     if r == NONE {
         return NONE
     }
@@ -3975,7 +4157,8 @@ fn vroot_new(v: u64) -> u64 {
     put_st(S_VLIVE, st(S_VLIVE) + 1)
     let b = bucket(v, volume.ROOT_INO)
     ip(r, I_NLINK, volume.nlink(v, volume.ROOT_INO))
-    put_side(r, volume.ROOT_INO | ((v + 1) << SD_VOL_SHIFT) | (rd(b) << SD_NEXT_SHIFT))
+    ip(r, I_CHAIN, rd(b))
+    put_side(r, volume.ROOT_INO | ((v + 1) << SD_VOL_SHIFT))
     wr(b, r + 1)
     r
 }
@@ -4264,8 +4447,7 @@ pub fn unmount(m: u64) -> u64 {
         put_side(r, 0)
         ip_now(r, I_MODE, 0)
         ip(r, I_REFS, 0)
-        ip(r, I_NEXT, st(S_FREE))
-        put_st(S_FREE, r + 1)
+        place_free(r)
         put_st(S_VLIVE, st(S_VLIVE) - 1)
         put_mw(m, M_POINT, 0)
     }
@@ -4315,6 +4497,7 @@ pub fn shared_pending() -> bool {
 
 /// The marked pages of volume `v`'s files that the writeback at the halt left, counted as lost (`shared_lost`).
 fn lost_vol(v: u64) {
+    if st(S_SHARED) == 0 { return }
     var i = vrec_from(0)
     while i != NONE {
         if (side(i) >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 {
@@ -4324,8 +4507,10 @@ fn lost_vol(v: u64) {
     }
 }
 
-/// Every marked file of volume `v` written back: 0 or the first error (the others are written all the same).
+/// Every marked file of volume `v` written back: 0 or the first error (the others are written all the same). Nothing to walk
+/// while no record is marked.
 fn writeback_vol(v: u64) -> u64 {
+    if st(S_SHARED) == 0 { return 0 }
     var err: u64 = 0
     var i = vrec_from(0)
     while i != NONE {
@@ -4602,10 +4787,23 @@ pub fn vol_books(which: u64) -> u64 {
 /// The root directory's inode.
 pub const ROOT: u64 = 0
 
+/// The archive does not fit in the tree's share of memory: said with how far it came, and the end of the boot.
+fn no_room(what: str) {
+    log.put("tree: no memory for the whole initramfs: ")
+    log.dec(st(S_LIVE) as int)
+    log.put(" files and directories made, ")
+    log.dec(st(S_HELD) as int)
+    log.put(" pages held of the ")
+    log.dec(st(S_CAP) as int)
+    log.put(" the tree may hold")
+    log.end()
+    panic.fail(what, st(S_HELD))
+}
+
 fn make_dir(d: u64, name: u64, len: u64, perm: u64, uid: u64, gid: u64) -> u64 {
     let i = mkdir(d, name, len, perm, uid, gid)
     if failed(i) {
-        panic.fail("tree: no room for a directory of the initramfs, frames held", st(S_HELD))
+        no_room("tree: no room for a directory of the initramfs, frames held")
     }
     i
 }
@@ -4670,7 +4868,7 @@ fn adopt(e: u64) {
         } else if m & S_IFMT == S_IFREG && c == NONE {
             let i = create(d, a + s, n, m & 0xfff, eu, eg)
             if failed(i) {
-                panic.fail("tree: no room for a file of the initramfs, frames held", st(S_HELD))
+                no_room("tree: no room for a file of the initramfs, frames held")
             }
             let size = initramfs.size(e)
             ip(i, I_SIZE, size)
@@ -4682,7 +4880,7 @@ fn adopt(e: u64) {
             if size >= 1 && size < PAGE {
                 let i = symlink(d, a + s, n, initramfs.data(e), size, eu, eg)
                 if failed(i) {
-                    panic.fail("tree: no room for a link of the initramfs, frames held", st(S_HELD))
+                    no_room("tree: no room for a link of the initramfs, frames held")
                 }
             }
         }
@@ -4691,19 +4889,17 @@ fn adopt(e: u64) {
 }
 
 /// Make the tree (once, at boot, before the first program: kernel/user's
-/// `start`): the cap, the inode table, the page of zeros, the root, and
+/// `start`): the cap, the page of zeros, the root, and
 /// an inode for every entry of the initramfs when there is one.
 pub fn start() {
     if st(S_READY) != 0 {
         return
     }
     put_st(S_CAP, frames.free_count() / 2)
-    let t = grab()
     let z = grab()
-    if t == 0 || z == 0 {
-        panic.fail("tree: no frame for the inode table, frames free", frames.free_count())
+    if z == 0 {
+        panic.fail("tree: no frame for the page of zeros, frames free", frames.free_count())
     }
-    put_st(S_TABLE, t)
     put_st(S_ZERO, z)
     put_st(S_STAMP, 1)
     let r = inode_new(S_IFDIR | 0x1ed, 0, 0)
