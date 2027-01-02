@@ -41,6 +41,7 @@ OWN = ('kernel/vm/', 'kernel/paging/')  # the word's holders by contract: their 
 EXEMPT = {
     ('sched', 'free_area'): 'a kernel-half unmap (the process area)',
     ('sched', 'free_stack'): 'a kernel-half unmap (a kernel stack)',
+    ('vterm', 'free_grids'): "a kernel-half unmap (a text terminal's cells, at addresses made from its number)",
     ('sched', 'make_area'): 'a kernel-half unmap (the process area)',
     ('sched', 'make_stack'): 'a kernel-half unmap (a kernel stack)',
     ('sched', 'tables'): 'a kernel-half unmap',

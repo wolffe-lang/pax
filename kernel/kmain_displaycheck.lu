@@ -16,6 +16,8 @@ use serial
 extern "c" fn pax_exit(v: u8)
 extern "c" let pax_screen_state: *u64
 
+extern "c" let pax_screen_cells: *u64
+
 export fn pax_interrupt(_frame: u64) -> u64 { panic.halt() }
 export fn pax_trace_resume_syscall(_frame: u64) -> u64 { panic.halt() } // boot/isr.S calls these; nothing here runs programs
 export fn pax_trace_finish_syscall(_frame: u64) -> u64 { panic.halt() }
@@ -214,11 +216,100 @@ fn screen_rows() {
     check(deaf && inside, "a fatal end inside the screen's code draws its own lines")
 }
 
+fn line(s: str) { for ch in s.bytes() { screen.line_byte(ch as int as u64) } }
+
+/// The picture the console alone draws of `s`.
+fn picture(s: str) -> u64 {
+    let fb = page()
+    let _a = attach(fb)
+    say(s)
+    fb
+}
+
+/// Whether a write left cells marked to be looked at: words 79 and 80, S_DLO and S_DHI.
+fn marked() -> bool {
+    // # Safety: two words of boot/screen.S's 96.
+    unsafe {
+        let at = pax_screen_state as u64
+        ((at + 79 * 8) as *u64).read_volatile() <= ((at + 80 * 8) as *u64).read_volatile()
+    }
+}
+
+/// A second line, hidden and then shown. Its grids are parts of the boot
+/// grids' storage no 2 by 2 screen reaches.
+fn line_rows() {
+    let console = picture("ab\r\ncd")
+    let said = picture("ab\r\nef")
+    let other = picture("gh\r\nij")
+    let other_blank = picture("")
+    let fb = page()
+    var ok = attach(fb)
+    let _p = past(fb, true)
+    let rec = page()
+    var i: u64 = 0
+    while i < 512 {
+        // # Safety: the frame just taken.
+        unsafe { ((rec + i * 8) as *u64).write_volatile(0) }
+        i += 1
+    }
+    // # Safety: address only; the second grid lies screen.GRID_BYTES on, still inside the storage.
+    screen.start_line(rec, unsafe { pax_screen_cells as u64 + 4096 })
+    say("ab\r\ncd")
+    ok = ok && same(fb, console)
+
+    // Everything a line can draw, while another is on the screen.
+    paint(fb, HOLDER)
+    screen.select_line(rec)
+    line("gh\r\nij\r\nkl\x1b[2J\x1b[H\x1b]P1ff0000\x1b]R\x1b[?1049hmn\x1b[?1049l\x1b[Hgh\r\nij")
+    let unheld = !screen.held()
+    screen.rest()
+    let quiet = all(fb, HOLDER) && unheld && !marked()
+
+    // The same while a process holds the display.
+    let _h = screen.hold()
+    paint(fb, HOLDER)
+    screen.select_line(rec)
+    line("\x1b[2J\x1b[Hgh\r\nij")
+    let kept = screen.held()
+    screen.rest()
+    let behind = kept && screen.held() && all(fb, HOLDER)
+    screen.give_back()
+    let whole = same(fb, console)
+
+    // A kernel line from inside a hidden write.
+    screen.select_line(rec)
+    line("\x1b[2J\x1b[Hgh")
+    say("\x1b[2J\x1b[Hab\r\nef")
+    line("\r\nij")
+    screen.rest()
+    let kernel = same(fb, said)
+
+    // Shown, written while shown, and the console back.
+    screen.show_line(rec)
+    let there = same(fb, other)
+    line("\x1b[?1049h\x1b[H")
+    let second = same(fb, other_blank)
+    line("\x1b[?1049l")
+    say("\x1b[2J\x1b[Hab\r\ncd") // a kernel line now lands on the hidden console
+    let back = same(fb, other)
+    screen.show_line(0)
+    let console_back = same(fb, console) && past(fb, false)
+
+    say("\x1b[2J\x1b[H")
+    check(ok, "a second line made beside the console")
+    check(quiet, "a hidden line's text, scroll, clear, palette and second grid leave nothing")
+    check(behind && whole, "nor while a process holds the display, which stays held")
+    check(kernel, "a kernel line inside a hidden write is on the console at once")
+    check(there && second, "shown, a line is what it wrote, its second grid too")
+    check(back && console_back, "a kernel line behind it waits on the console")
+}
+
 export fn kmain() {
     serial.init()
     log.end()
     let _f = frames.start()
     screen_rows()
+    line_rows()
     monitor_rows()
     log.line("PASS DISPLAY invariants")
     unsafe { pax_exit(0x10) }

@@ -3,7 +3,7 @@
 # (2560 x 1440, a 320 x 90 grid), held as ratios on one boot.
 #
 #   tests/mpx3-conspeed [--images DIR | --no-boot] [--accel auto|kvm|tcg]
-#                       [--firmware bios|uefi|both] [--tier native|release|both] [--uart none|slow|both]
+#                       [--firmware bios|uefi|both] [--tier native|release|both] [--uart none|slow|both] [--count yes|no]
 #
 # The build (C0, each tier): kmain_console (px13's console kernel); conspeed, keylat and cpugaps
 # (tools/mkconspeed: user/elf/conspeed.c is the console's timing program, the same binary a person
@@ -39,6 +39,10 @@
 # /dev/kvm is not the job's to open, so every CI leg runs TCG: the rows against the unit are
 # held by local records under KVM only.
 #
+# C12 (tests/mpx3-conspeed.d/visible.py) reads the source: a byte to the terminal on the screen asks nothing about any other.
+# C13 (counts.py, counts.txt) holds four tests to a count of instructions, the same on every host: the release image booted
+# once more on one processor whose clock counts them (about half a minute; `--count no` leaves it out).
+#
 # Prints `mpx3-conspeed: PASS …` or `FAIL …` a row; exit 0 when all pass, 1 otherwise, 2 on a
 # usage error.
 set -uo pipefail
@@ -46,8 +50,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../tools/lib.sh"
 D=$here/mpx3-conspeed.d
 
-images= noboot=0 accel=auto legs=both tiers=both uarts=both
-usage="usage: tests/mpx3-conspeed [--images DIR | --no-boot] [--accel auto|kvm|tcg] [--firmware bios|uefi|both] [--tier native|release|both] [--uart none|slow|both]"
+images= noboot=0 accel=auto legs=both tiers=both uarts=both counted=yes
+usage="usage: tests/mpx3-conspeed [--images DIR | --no-boot] [--accel auto|kvm|tcg] [--firmware bios|uefi|both] [--tier native|release|both] [--uart none|slow|both] [--count yes|no]"
 while [ $# -gt 0 ]; do
     case $1 in
         --images)   images=$2; shift 2 ;;
@@ -56,6 +60,7 @@ while [ $# -gt 0 ]; do
         --firmware) legs=$2; shift 2 ;;
         --tier)     tiers=$2; shift 2 ;;
         --uart)     uarts=$2; shift 2 ;;
+        --count)    counted=$2; shift 2 ;;
         *)          die "$usage" ;;
     esac
 done
@@ -63,6 +68,7 @@ case $accel in auto|kvm|tcg) ;; *) die "--accel takes auto, kvm or tcg" ;; esac
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
 case $uarts in both) uarts="none slow" ;; none|slow) ;; *) die "--uart takes none, slow or both" ;; esac
+case $counted in yes|no) ;; *) die "--count takes yes or no" ;; esac
 need python3 readelf
 MODE=2560x1440
 GRID=320x90 # px129: the grid's 320 columns at 2560 pixels (pax#357)
@@ -77,6 +83,10 @@ else
     sed 's/^/  /' "$work/rows-selftest.txt" >&2
     bad "C0 rows.py's selftest: $(tail -n 1 "$work/rows-selftest.txt")"
 fi
+
+python3 -I "$D/visible.py" --selftest || bad "C12 visible.py's selftest"
+python3 -I "$D/counts.py" --selftest "$D/counts.txt" || bad "C13 counts.py's selftest"
+visible=$(python3 -I "$D/visible.py" "$PAX_ROOT/kernel/screen/screen.lu") && say "$visible" || bad "${visible#FAIL }"
 
 if [ -z "$images" ]; then
     why=
@@ -157,5 +167,13 @@ for tier in $tiers; do
       done
     done
 done
+case $counted:$tiers in
+    yes:*release*)
+        out=$PAX_BUILD/mpx3-conspeed-release-count
+        python3 -I "$D/screen-run.py" --qemu-run "$PAX_ROOT/tools/qemu-run" --firmware bios --accel tcg --count --mode "$MODE" \
+            --iso "$images/release/conspeed.iso" --font "$PAX_ROOT/font/spleen-8x16.bdf" --out "$out" --timeout 1500 > "$out.run.txt" 2>&1 \
+            || bad "C13: init's end never on the screen ($out.run.txt)"
+        counts=$(python3 -I "$D/counts.py" "$out.txt" "$D/counts.txt") && say "$counts" || bad "${counts#FAIL }" ;;
+esac
 [ "$fail" = 0 ] && say "mpx3-conspeed: PASS" || say "mpx3-conspeed: FAIL"
 exit "$fail"

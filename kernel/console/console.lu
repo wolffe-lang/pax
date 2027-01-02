@@ -921,7 +921,7 @@ pub fn open_line(number: u64, root: bool) -> u64 {
         defaults(t)
         put_sv(t, C_STARTED, 1)
         put_sv(t, C_WINSZ, screen.rows() | screen.cols() << 16)
-        screen.start_line(t + vterm.SCREEN)
+        screen.start_line(t + vterm.SCREEN, vterm.cells(t))
     }
     t
 }
