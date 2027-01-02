@@ -24,7 +24,7 @@ picture of the screen.
                 the memory free is within what one login more costs.
   login-desktop from terminal 2 the display, the keys and the pointer are refused, EACCES, and the terminal stays as it
                 was; the same account at terminal 1 has all three.
-  login-cost    what it takes: the pages of the sleeping watcher, of a terminal with a prompt and with a shell, all back at
+  login-cost    what it takes: at most 32 pages for the sleeping watcher; the pages of a terminal with a prompt and with a shell, all back at
                 the end; one process a switch; and the time from the key to the prompt, ten times. The figures are printed.
   login-cut     the power is cut with an account on terminal 2, `/` on a disk: after the next boot `last` says it crashed
                 then, and no session is still there.
@@ -518,7 +518,8 @@ def prompt_time(g, n):
 
 
 def cost(g, state):
-    g.sleep(2)
+    once(g, 2) # so that what a first use keeps is there before
+    g.sleep(3)
     watch = [p for p, v in processes(g).items() if v[0] == 'init' and v[2] == 1]
     if len(watch) != 1:
         raise ValueError('not one watcher: %r' % watch)
@@ -530,6 +531,9 @@ def cost(g, state):
     login(g, 'pax')
     at_shell = free(g)
     why = []
+    asleep = (two[1] - two[0]) // 4
+    if asleep > 32:
+        why.append('the watcher holds %d pages' % asleep)
     _, pid = spent(g)
     _, next_ = spent(g)
     for i in range(10):
@@ -557,10 +561,12 @@ def cost(g, state):
         g.root('kill -9 %s' % ' '.join(str(p) for p, v in processes(g).items() if v[0] == 'login'))
         g.sleep(1)
     times.sort()
-    return why, ('watcher %d pages; a prompt %d, a shell %d, %+d at the end; %d processes for 10 switches; key to prompt '
+    said = ('watcher %d pages; a prompt %d, a shell %d, %+d at the end; %d processes for 10 switches; key to prompt '
                  '%.0f ms in the middle of ten, %.0f to %.0f, looked at every %.0f ms' % (
-                     (two[1] - two[0]) // 4, (start - at_prompt) // 4, (start - at_shell) // 4, (start - end) // 4, forks,
+                     asleep, (start - at_prompt) // 4, (start - at_shell) // 4, (start - end) // 4, forks,
                      (times[4] + times[5]) * 500, times[0] * 1000, times[-1] * 1000, max(every) * 1000))
+    R.say('login-cost: %s' % said)
+    return why, said
 
 
 def cut(module, work):
