@@ -26,14 +26,8 @@ fn root_label(profile: str) -> str {
 
 const INSTALL_INTERRUPTION: str = "A power cut during installation can leave this disk unusable. Start the installation again; it cannot resume."
 
-fn install_limits(mut lg: Log, profile: str) {
+fn install_limits(mut lg: Log) {
     say(mut lg, INSTALL_INTERRUPTION)
-    if profile == PROFILE_EXT4 {
-        say(
-            mut lg,
-            "PAX can grow the directories it installs. A directory Linux creates with extents may report no space when its blocks fill, even with free disk space.",
-        )
-    }
 }
 
 /// The one confirmation's summary (no model: a virtio disk shows none).
@@ -173,7 +167,7 @@ fn guided_plan(mut lg: Log, disks: List[Disk], seed: str, requested: str) -> Pla
             }
         }
     }
-    install_limits(mut lg, p.profile)
+    install_limits(mut lg)
     say(mut lg, summary_text(p, model, serial))
     flush_log(mut lg)
     if answer(mut lg, "Type yes to install; anything else cancels: ")? != "yes" { return cancelled }
