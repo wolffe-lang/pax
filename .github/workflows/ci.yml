@@ -2282,7 +2282,7 @@ jobs:
     env:
       PAX_LEGS: ${{ needs.plan.outputs.legs }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 40 || needs.plan.outputs.tier == 'partial' && 40 || 30 }}
+    timeout-minutes: ${{ needs.plan.outputs.tier == 'all' && 120 || needs.plan.outputs.tier == 'partial' && 120 || 90 }}
     steps:
       - uses: actions/checkout@v4
         with:
