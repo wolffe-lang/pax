@@ -1008,9 +1008,15 @@ On a machine with a screen, `/dev/tty1` opens the boot console. `pax.vts=N` on t
 many text terminals have names (six by default). Opening another, such as `/dev/tty2`, creates a separate text
 screen, input queue, terminal settings and foreground group. Root can use it as a controlling terminal. Cursor
 queries work there, and its output never goes to COM1. Ctrl+Alt+F2, or Alt+F2 between text terminals, puts it on the
-screen with the keyboard and the mouse; F1 goes back, and so does the end of its session. A number nobody has open
-changes nothing, and nor do the keys while a program holds the display. No terminal has a login of its own yet. Closing an idle line releases its memory; ending its controlling session also retires
-any old open descriptors. Listing the names costs no additional text screens.
+screen with the keyboard and the mouse, and F1 goes back. The keys do nothing while a program holds the display. Closing
+an idle line releases its memory; ending its controlling session also retires any old open descriptors. Listing the
+names costs no additional text screens.
+
+On an installed system each of these terminals has a login of its own. It starts when the terminal is first put on the
+screen, so a terminal nobody has looked at starts nothing. `exit` leaves a new prompt there. A prompt on a hidden
+terminal ends after a minute and comes back at the key. The desktop starts from terminal 1 only. With `pax.vts=1` there
+is one login. Without such a login, when no root process watches `/sys/class/tty/tty0/active`, the key of a terminal
+nobody has open changes nothing, and the end of a terminal's session goes back to terminal 1.
 
 The framebuffer uses the firmware's width, height, row pitch and RGB masks. It draws before the allocator starts, even
 without COM1. Spleen's 8×16 glyphs give 160×50 cells at 1280×800 and 320×90 at 2560×1440; above 2560 pixels wide
