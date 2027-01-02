@@ -22,12 +22,20 @@ picture of the screen.
   login-idle    a prompt left alone on a hidden terminal is gone after login's minute.
   login-many    50 logins and logouts over five terminals: the processes are the same at the end, pid 1 is as large, and
                 the memory free is within what one login more costs.
+  login-desktop from terminal 2 the display, the keys and the pointer are refused, EACCES, and the terminal stays as it
+                was; the same account at terminal 1 has all three.
+  login-cost    what it takes: the pages of the sleeping watcher, of a terminal with a prompt and with a shell, all back at
+                the end; one process a switch; and the time from the key to the prompt, ten times. The figures are printed.
+  login-cut     the power is cut with an account on terminal 2, `/` on a disk: after the next boot `last` says it crashed
+                then, and no session is still there.
   login-off     `pax.vts=1`: the key does nothing, and there is one login.
+  login-old     the same, asked of a kernel or a pid 1 from before this (--rows second-old, not with every other row).
 
 `second.py --selftest` plays the rows against a model of a machine that serves the terminals and one that does not.
 """
 import re
 import runpy
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -37,7 +45,7 @@ R = None  # rows.py's own module
 SEAT = runpy.run_path(str(Path(__file__).with_name('seat.py')))
 SCREEN = runpy.run_path(str(ROOT / 'tests/mpx3-conspeed.d/screen-run.py'))
 ROWS = ('login-quiet', 'login-second', 'login-two', 'login-secret', 'login-out', 'login-message', 'login-leftover', 'login-broken', 'login-watcher', 'login-jobs', 'login-records',
-        'login-idle', 'login-many', 'login-off')
+        'login-idle', 'login-many', 'login-desktop', 'login-cost', 'login-cut', 'login-off')
 SHIFTED = dict(zip('>&$"|:_(){}?*~!', ('dot', '7', '4', 'apostrophe', 'backslash', 'semicolon', 'minus', '9', '0',
                                      'bracket_left', 'bracket_right', 'slash', '8', 'grave_accent', '1')))
 PLAIN = {' ': 'spc', '/': 'slash', '-': 'minus', '.': 'dot', ';': 'semicolon', '=': 'equal', ',': 'comma'}
@@ -448,6 +456,142 @@ def once(g, n):
     g.key(1)
 
 
+def desktop(g, state):
+    prompt(g, 2)
+    login(g, 'pax')
+    g.type('/bin/seat open; echo asked=$?')
+    text = g.see(r'^asked=\d+$')
+    got = re.findall(r'^SEAT open /dev/(\w+) (\d+)$', text or '', re.M)
+    why = [] if got == [('display0', '13'), ('keys0', '13'), ('mouse0', '13')] else ['from terminal 2: %r' % got]
+    g.type('echo still=$((6 * 7))')
+    if not g.see(r'^still=42$'):
+        why.append('terminal 2 does not answer after it')
+    g.key(1)
+    g.leave('exit')
+    if not g.console_prompt() or not R.login(g.con, 'pax', 'login-desktop', prompted=True):
+        raise ValueError('no login of the account on terminal 1')
+    g.con.type('/bin/seat open')
+    for name in ('display0', 'keys0', 'mouse0'):
+        m = g.con.wait(r'^SEAT open /dev/%s (\d+)\n' % name, 15)
+        if not m or m[1] != b'0':
+            why.append('from terminal 1 %s: %r' % (name, m and m[1]))
+    return why, 'refused from terminal 2, given at terminal 1'
+
+
+def worded(rgb, width):
+    """Whether the first line of a picture has more on it than a cursor in its first cell."""
+    return any(len({rgb[at + 24 * k:at + 24 * k + 3] for k in range(1, 12)} | {rgb[at + 3 * x:at + 3 * x + 3] for x in range(8, 96)}) > 1
+               for at in range(0, 16 * width * 3, width * 3))
+
+
+def prompt_time(g, n):
+    """Seconds from the key of terminal n, which has no login, to its prompt's first picture; and between pictures."""
+    def event(name, down):
+        g.mon.call('input-send-event', events=[{'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': name}}}])
+
+    def picture():
+        g.mon.call('screendump', filename=str(path))
+        _, wh, _, rgb = path.read_bytes().split(b'\n', 3)
+        return rgb, int(wh.split()[0])
+    path = (g.con.out / 'second.ppm').resolve()
+    g.key(1)
+    g.sleep(.5)
+    before, _ = picture() # terminal 1's: the prompt of another terminal would look like the one waited for
+    for name in ('ctrl', 'alt'):
+        event(name, True)
+        time.sleep(.05)
+    began, took, looks = time.monotonic(), None, 0
+    event('f%d' % n, True)
+    while took is None and time.monotonic() - began < WAIT:
+        rgb, width = picture()
+        looks += 1
+        if rgb != before and worded(rgb, width):
+            took = time.monotonic() - began
+    for name in ('f%d' % n, 'alt', 'ctrl'):
+        event(name, False)
+        time.sleep(.05)
+    if took is None:
+        raise ValueError('no prompt on terminal %d: %r' % (n, g.text()[-200:]))
+    return took, took / looks
+
+
+def cost(g, state):
+    g.sleep(2)
+    watch = [p for p, v in processes(g).items() if v[0] == 'init' and v[2] == 1]
+    if len(watch) != 1:
+        raise ValueError('not one watcher: %r' % watch)
+    two = [int(k) for k in re.findall(r'^MemFree:\s+(\d+) kB$', g.root('cat /proc/meminfo; kill -9 %d; sleep 0; cat /proc/meminfo' % watch[0]), re.M)]
+    g.sleep(3)
+    start = free(g)
+    prompt(g, 2)
+    at_prompt = free(g)
+    login(g, 'pax')
+    at_shell = free(g)
+    why = []
+    _, pid = spent(g)
+    _, next_ = spent(g)
+    for i in range(10):
+        g.key(1 + i % 2)
+        g.sleep(.3)
+    ticks, after = spent(g)
+    forks = (after - next_) - (next_ - pid)
+    if forks > 10:
+        why.append('%d processes for 10 switches' % forks)
+    g.key(2)
+    g.type('sleep 1; exit')
+    g.key(1)
+    g.sleep(4)
+    end = free(g)
+    if start - end > 64:
+        why.append('%d kB are not back' % (start - end))
+    times, every = [], []
+    for turn in range(2):
+        for n in range(2, 7):
+            took, look = prompt_time(g, n)
+            times.append(took)
+            every.append(look)
+        g.key(1)
+        g.sleep(.5)
+        g.root('kill -9 %s' % ' '.join(str(p) for p, v in processes(g).items() if v[0] == 'login'))
+        g.sleep(1)
+    times.sort()
+    return why, ('watcher %d pages; a prompt %d, a shell %d, %+d at the end; %d processes for 10 switches; key to prompt '
+                 '%.0f ms in the middle of ten, %.0f to %.0f, looked at every %.0f ms' % (
+                     (two[1] - two[0]) // 4, (start - at_prompt) // 4, (start - at_shell) // 4, (start - end) // 4, forks,
+                     (times[4] + times[5]) * 500, times[0] * 1000, times[-1] * 1000, max(every) * 1000))
+
+
+def cut(module, work):
+    """Two boots of one disk: the first ends with QEMU's `quit`, as a machine whose power goes."""
+    img = R.disk(work)
+    image = R.iso(work, 'second-cut', 'quiet root=/dev/vda rw')
+    con = R.Console(R.ARGS.out / 'boot-second-cut', image, str(img), seat=True)
+    g = None
+    try:
+        if not R.login(con, 'root', 'login-cut'):
+            return
+        g = Guest(con)
+        prompt(g, 2)
+        login(g, 'pax')
+        g.sleep(15) # the journal's own time to write
+    finally:
+        if g:
+            g.mon.close()
+        con.quit()
+    con = R.Console(R.ARGS.out / 'boot-second-cut-after', image, str(img))
+    try:
+        if not R.login(con, 'root', 'login-cut'):
+            return
+        text = con.command('last -R -e --time-format iso', 901) or ''
+    finally:
+        con.quit()
+    lines = [l for l in text.splitlines() if l.startswith('pax ')]
+    if len(lines) != 1 or ' tty2 ' not in lines[0] or 'crash' not in lines[0]:
+        R.bad('login-cut', 'after the cut: %r' % text)
+    else:
+        R.ok('login-cut', ' '.join(lines[0].split()))
+
+
 def play(g, rows):
     state = {}
     for row, check in rows:
@@ -478,13 +622,16 @@ BOOTS = (('second', 'quiet', (('login-quiet', quiet), ('login-second', first), (
          ('second-more', 'quiet', (('login-message', message), ('login-leftover', leftover), ('login-broken', broken),
                                    ('login-watcher', watcher), ('login-jobs', jobs), ('login-records', records), ('login-idle', idle))),
          ('second-many', 'quiet', (('login-many', many),)),
+         ('second-desktop', 'quiet', (('login-desktop', desktop),)),
+         ('second-cost', 'quiet', (('login-cost', cost),)),
          ('second-off', 'quiet pax.vts=1', (('login-off', off),)))
+OLD = (('second-old', 'quiet', (('login-old', off),)),)
 
 
-def boots(module, work):
+def boots(module, work, old=False):
     global R
     R = module
-    for name, cmdline, rows in BOOTS:
+    for name, cmdline, rows in OLD if old else BOOTS:
         con = g = None
         try:
             con = R.Console(R.ARGS.out / ('boot-' + name), R.iso(work, name, cmdline), seat=True)
@@ -502,6 +649,15 @@ def boots(module, work):
                 g.mon.close()
             if con:
                 con.quit()
+    if old:
+        return
+    if not all(shutil.which(t) for t in ('mke2fs', 'debugfs', 'e2fsck')):
+        R.say('SKIPPED LOUDLY login-cut: no mke2fs, debugfs or e2fsck on this host')
+        return
+    try:
+        cut(module, work)
+    except Exception as e:
+        R.bad('login-cut', '%s: %s' % (type(e).__name__, e))
 
 
 class Model:
@@ -601,7 +757,7 @@ def selftest():
     for shape in want:
         fails.clear()
         play(Model(shape), BOOTS[0][2])
-        play(Model(shape, 1), BOOTS[3][2])
+        play(Model(shape, 1), BOOTS[-1][2])
         got = {row for row, _ in fails}
         bad += got != want[shape]
         print('%s SECOND-SELFTEST %s: red %s' % ('PASS' if got == want[shape] else 'FAIL', shape, ' '.join(sorted(got)) or 'none'))

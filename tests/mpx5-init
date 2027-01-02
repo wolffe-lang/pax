@@ -8,7 +8,7 @@
 #
 #   tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both]
 #                   [--tier native|release|both] [--accel auto|kvm|tcg]
-#                   [--rows all|lifecycle|hook|services|seat|second]
+#                   [--rows all|lifecycle|hook|services|seat|second|second-old]
 #
 # I14, I15 and I16 use a boot each: an observed adopted child must be reaped
 # within 5000 guest milliseconds, before any logout; a literal exec /bin/login
@@ -65,12 +65,12 @@ while [ $# -gt 0 ]; do
         --tier)     tiers=$2; shift 2 ;;
         --accel)    accel=$2; shift 2 ;;
         --rows)     rows=$2; shift 2 ;;
-        *)          die "usage: tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg] [--rows all|lifecycle|hook|services|seat|second]" ;;
+        *)          die "usage: tests/mpx5-init [--images DIR | --no-boot] [--firmware bios|uefi|both] [--tier native|release|both] [--accel auto|kvm|tcg] [--rows all|lifecycle|hook|services|seat|second|second-old]" ;;
     esac
 done
 case $legs in both) legs="bios uefi" ;; bios|uefi) ;; *) die "--firmware takes bios, uefi or both" ;; esac
 case $tiers in both) tiers="native release" ;; native|release) ;; *) die "--tier takes native, release or both" ;; esac
-case $rows in all|lifecycle|hook|services|seat|second) ;; *) die "--rows takes all, lifecycle, hook, services, seat or second" ;; esac
+case $rows in all|lifecycle|hook|services|seat|second|second-old) ;; *) die "--rows takes all, lifecycle, hook, services, seat, second or second-old" ;; esac
 
 BORE="cat chmod cut id kill ls mkdir rm sleep stat stty touch tr tty"
 work=$PAX_BUILD/mpx5-init
