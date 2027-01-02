@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 
@@ -16,12 +17,18 @@ NO_WRITE = 'No disks were written.'
 CANCELLED = f'PAX installer / Cancelled\n{NO_WRITE}\n'
 NO_DEFAULT = 'No disk selected. Type the displayed disk number.'
 NO_TABLE = 'blank disks are not supported yet'
-SECOND = 'another non-install disk is present'
+ALIKE = 'another disk has the same model and serial number'
 CASES = {
     'keys': ('I-confirm-KEYS', ('data',), 'n\n\nq\n', None),
     'no-table': ('I-confirm-NO-TABLE', ('empty',), 'n\n2\n', NO_TABLE),
     'no-table-dirty': ('I-confirm-NO-TABLE-DIRTY', ('empty',), 'n\n2\n', NO_TABLE),
-    'second': ('I-confirm-SECOND', ('data', 'other'), 'n\n2\n', SECOND),
+    'alike': ('I-confirm-ALIKE', ('data', 'data-twin', 'mounted'), 'n\n2\n', ALIKE),
+}
+# A disk picked among others reaches the layout page that names it: the number it is picked by, and its name.
+PICKS = {
+    'two': ('I-confirm-PICK-TWO', ('data', 'other'), 2, 'vda'),
+    'five': ('I-confirm-PICK-FIVE', ('nvme', 'other', 'other-2', 'other-3', 'data'), 6, 'vdd'),
+    'apart': ('I-confirm-PICK-APART', ('data', 'data-twin', 'mounted'), 4, 'vdc'),
 }
 
 
@@ -40,7 +47,7 @@ def boot(repo, here, stick, drives, kernel, leg, accel, inputs):
     args = ['--no-screen'] if leg == 'serial' else ['--no-serial', '--keyboard', 'ps2',
             '--cmd', f'screendump {here}/framebuffer.ppm']
     for path, serial in drives:
-        args.extend(('--drive', f'{path};serial={serial}'))
+        args.extend(('--nvme' if path.stem == 'nvme' else '--drive', f'{path};serial={serial}'))
     if inputs is not None:
         keys = here/'keys'
         keys.write_text(inputs)
@@ -113,20 +120,49 @@ def check(case, leg, mode, text, typed, same):
     return False
 
 
+def check_pick(case, leg, mode, text, typed, same):
+    row, _, number, node = PICKS[case]
+    if not same:
+        raise RuntimeError('attached whole images differ')
+    picked = ['n'] * (number - 1) + [str(number)]
+    if not input_receipt(typed, picked + ['q'] * (mode == 'normal'), leg, mode == 'normal'):
+        raise RuntimeError('typed input receipt does not match this case')
+    if text.count(DISK) < number or f'Disk {number} of ' not in text or f': /dev/{node}\n' not in text:
+        raise RuntimeError(f'no positive witness that disk {number} was on the screen')
+    if mode == 'refused':
+        # The disk was on the screen and picked, and the installer ended by itself.
+        if LAYOUT in text or NO_WRITE not in text:
+            raise RuntimeError('no positive witness for a refusal')
+        why = next(line for line in text.split('\n') if line.startswith('Refused before writing: '))
+        print(f'FAIL {row}: picking /dev/{node} did not reach its layout: {why}', flush=True)
+        return False
+    if text.count(f'{LAYOUT}\nDisk: /dev/{node}\n') != 1 or text.count(LAYOUT) != 1 or CANCELLED not in text:
+        raise RuntimeError(f'not one layout page, for /dev/{node}, and then a cancellation')
+    print(f'PASS {row}: {leg}; disk {number} reached its own layout; all attached images unchanged', flush=True)
+    return True
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('repo', 'work', 'installer', 'dt', 'mount', 'kernel', 'limine'):
         p.add_argument(name, type=Path)
     p.add_argument('--accel', choices=('kvm', 'tcg'), required=True)
-    p.add_argument('--mode', choices=('normal', 'before', 'plant'), default='normal')
-    p.add_argument('--case', choices=tuple(CASES), required=True)
+    p.add_argument('--mode', choices=('normal', 'before', 'plant', 'refused'), default='normal')
+    p.add_argument('--case', choices=(*CASES, *PICKS), required=True)
     p.add_argument('--console', choices=('serial', 'framebuffer'), default='serial')
     a = p.parse_args()
     if a.mode == 'before' and a.console != 'serial':
         p.error('before witness uses serial, without sending any keys')
-    _, names, keys, _ = CASES[a.case]
+    # `refused` shows a picking row red: what it types ends at a refusal, where the guest halts.
+    if (a.case in PICKS) != (a.mode == 'refused') and a.mode != 'normal':
+        p.error('mode refused is for the picking cases, before and plant for the others')
+    if a.case in PICKS:
+        _, names, number, _ = PICKS[a.case]
+        keys = 'n\n' * (number - 1) + f'{number}\n' + ('^{Layout choice: }q\n' if a.mode == 'normal' else '')
+    else:
+        _, names, keys, _ = CASES[a.case]
     here = a.work / a.case / a.console
-    stick, empty, data, other, _, _ = D['fixture'](
+    stick, empty, data, other, _, mounted = D['fixture'](
         a.repo, here, a.installer, a.dt, a.mount, a.kernel, a.limine,
         screen='guided-install', visits=1, paxpart=a.dt/'paxpart',
         run_prefix='/bin/mount -t tmpfs tmpfs /tmp\n', extra_paths=('/tmp/:1777',))
@@ -134,8 +170,17 @@ def main():
         with empty.open('r+b') as image:
             image.seek(128 * D['MIB'])
             image.write(b'Existing data without a partition table\n')
-    images = {'empty': empty, 'data': data, 'other': other}
-    drives = [(images[name], f'SCREEN-{name.upper()}') for name in names]
+    images = {'empty': empty, 'data': data, 'other': other, 'mounted': mounted}
+    for name, source in (('data-twin', data), ('nvme', other), ('other-2', other), ('other-3', other)):
+        if name in names:
+            images[name] = here/f'{name}.img'
+            shutil.copyfile(source, images[name])
+    if 'data-twin' in names:
+        # Another disk by what is on it: only the model and the serial number are the same.
+        with images['data-twin'].open('r+b') as image:
+            image.seek(128 * D['MIB'])
+            image.write(b'The other one\n')
+    drives = [(images[name], 'SCREEN-' + name.upper().removesuffix('-TWIN')) for name in names]
     disks = [stick, *(p for p, _ in drives)]
     before = digests(here, 'before.sha256', disks)
     if a.mode == 'plant':
@@ -148,7 +193,8 @@ def main():
         after = digests(here, 'after.sha256', disks)
     finally:
         D['publish_guest'](f'{a.case}-{a.console}', here)
-    return not check(a.case, a.console, a.mode, text, typed, before == after)
+    verdict = check_pick if a.case in PICKS else check
+    return not verdict(a.case, a.console, a.mode, text, typed, before == after)
 
 
 if __name__ == '__main__':
