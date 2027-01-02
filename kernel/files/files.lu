@@ -46,10 +46,9 @@
 //! `getrandom`'s (kernel/user). Every device has devtmpfs's mode and is
 //! root's, and `open` and the access family ask the class rule of it
 //! (`checked`): the memory devices and `/dev/tty` 0666, the terminals
-//! and `/dev/dsp` 0600 (measured). Nothing is a symbolic link
-//! but `/proc/self/exe` (px26: `readlink` answers the path the program
-//! was loaded from; there is no `/proc` beside it), and none can be
-//! made (px36: the tree's own links; px50: `/proc/<pid>/fd`'s entries,
+//! and `/dev/dsp` 0600 (measured). The symbolic links
+//! are the tree's own (px36), `/proc/<pid>`'s `cwd`, `exe` and `root`,
+//! `/proc/<pid>/fd`'s entries (px50,
 //! below; px52: `/dev/std*`; px55: `/dev/fd`). `openat` creates, truncates and opens for writing; `write`,
 //! `pwrite64`, `ftruncate`, `mkdir`, `rmdir`, `unlink` and `rename`
 //! change the tree (px27, below); a hard link, a change of mode, owner
@@ -260,6 +259,7 @@ const FIONBIO: u64 = 0x5421 // uapi asm-generic/ioctls.h (px23)
 const FIOASYNC: u64 = 0x5452 // Linux x86-64 ABI, ioctlflags probe
 /// The number dup3 and dup2 take as "too large" (px14): FDS + 1, so
 /// FDS itself can mean "the lowest free" for `dup`.
+const THE_EXE: u64 = FDS // in the walk's note: the process's program file, not one of its descriptors
 pub const FDS: u64 = 1024 // px34: lobo's worker_connections 1024 (128 since px24, 32 before)
 const A_REFUSAL: u64 = 3 // the area's refusal word (kernel/vm's too)
 const A_CWD: u64 = 12 // px17: the working directory's node; 0 the root
@@ -4133,18 +4133,6 @@ fn path_in(pml4: u64, va: u64) -> u64 {
     n
 }
 
-/// Whether the canonical path [NORM, NORM + l) is `s`.
-fn norm_is(l: u64, s: str) -> bool {
-    var k: u64 = 0
-    for b in s.bytes() {
-        if k >= l || kb(NORM + k) != b as int as u64 {
-            return false
-        }
-        k += 1
-    }
-    k == l
-}
-
 /// Whether the path component [s, s + n) of pax_kbuf is `name`.
 fn comp_is(s: u64, n: u64, name: str) -> bool {
     var k: u64 = 0
@@ -4157,62 +4145,6 @@ fn comp_is(s: u64, n: u64, name: str) -> bool {
     k == n
 }
 
-/// Make the absolute raw path [0, rl) canonical as text at NORM (`//`
-/// and `.` dropped, `..` popping a component): its length, or an error
-/// node (ENAMETOOLONG). Only `/proc/self/exe` is still found this way
-/// (px26): every other path is walked a directory at a time (`walk`).
-fn canon(rl: u64) -> u64 {
-    var l: u64 = 0
-    var i: u64 = 0
-    while i < rl {
-        while i < rl && kb(i) == 47 {
-            i += 1
-        }
-        let s = i
-        while i < rl && kb(i) != 47 {
-            i += 1
-        }
-        let n = i - s
-        if n == 0 || (n == 1 && kb(s) == 46) {
-            continue
-        }
-        if n == 2 && kb(s) == 46 && kb(s + 1) == 46 {
-            while l > 0 && kb(NORM + l - 1) != 47 {
-                l -= 1
-            }
-            if l > 0 {
-                l -= 1 // the '/'
-            }
-            continue
-        }
-        if l + 1 + n > PATH_MAX {
-            return err(ENAMETOOLONG)
-        }
-        if l > 0 {
-            put_kb(NORM + l, 47)
-            l += 1
-        }
-        var j: u64 = 0
-        while j < n {
-            put_kb(NORM + l + j, kb(s + j))
-            j += 1
-        }
-        l += n
-    }
-    l
-}
-
-/// Whether the user path at `va` is `/proc/self/exe`, however spelled
-/// (px26: the one symbolic link there is).
-fn is_proc_exe(pml4: u64, va: u64) -> bool {
-    let rl = path_in(pml4, va)
-    if is_err(rl) || rl == 0 || kb(0) != 47 {
-        return false
-    }
-    let l = canon(rl)
-    !is_err(l) && norm_is(l, "proc/self/exe")
-}
-
 fn is_dir_node(n: u64) -> bool {
     let t = ty(n)
     t == T_DEV || (t == T_INO && tree.is_dir(rf(n))) || (t == T_SYN && procfs.is_dir(rf(n))) || (t == T_PTS && rf(n) == PTS_DIR)
@@ -4221,6 +4153,12 @@ fn is_dir_node(n: u64) -> bool {
 /// px34: the entry of /proc or /sys named [s, s + n) of pax_kbuf in `d`
 /// (an entry, or procfs.ROOT), or an error node (ENOENT).
 fn syn_child(d: u64, s: u64, n: u64) -> u64 {
+    if (n == 3 || n == 4) && (d == 1 || (d != procfs.ROOT && procfs.entry(d) == procfs.PIDDIR)) {
+        let e = if comp_is(s, n, "cwd") { procfs.PCWD } else if comp_is(s, n, "exe") { procfs.PEXE } else if comp_is(s, n, "root") { procfs.PROOT } else { 0 }
+        if e != 0 {
+            return (T_SYN << T_SHIFT) | procfs.task_link(if d == 1 { sched.self_pid() } else { procfs.pid_of(d) }, e)
+        }
+    }
     if procfs.trace_dir(d) {
         let c = procfs.trace_child(d, raw() + s, n)
         return if c == procfs.NONE { err(ENOENT) } else { (T_SYN << T_SHIFT) | c }
@@ -4416,6 +4354,86 @@ fn fd_follow(a: u64, c: u64) -> (u64, u64) {
     }
     fdl_note(ta, fd, false)
     (node_of(ta, fd), 0)
+}
+
+/// Whether node `n` is a `/proc/<pid>/cwd`, `exe` or `root`.
+fn is_task_link(n: u64) -> bool {
+    !is_err(n) && ty(n) == T_SYN && procfs.is_task_link(rf(n))
+}
+
+/// Whether node `n` is a link of /proc that leads to a thing and not to a path: an entry of `fd/`, or one of those.
+fn is_thing_link(n: u64) -> bool {
+    is_fd_entry(n) || is_task_link(n)
+}
+
+/// Whether process area `a` may look at task link node `c`, and its process's area: 0, or an errno: -ENOENT once the
+/// process has ended, -EACCES when `ptrace(2)`'s read mode says no.
+fn task_link_ask(a: u64, c: u64) -> (u64, u64) {
+    let ta = pid_area(procfs.pid_of(rf(c)))
+    if ta == 0 || procfs.gone(rf(c)) {
+        return (0, ENOENT)
+    }
+    if !may_trace(a, ta) {
+        return (0, EACCES)
+    }
+    (ta, 0)
+}
+
+/// What task link node `c` leads to: (a node, 0) or (0, an errno). The program's file is noted as an entry of `fd/` is,
+/// with THE_EXE for its descriptor, so opening it records the directory the program was found in.
+fn task_link_follow(a: u64, c: u64) -> (u64, u64) {
+    fdl_note(0, 0, false)
+    let (ta, e) = task_link_ask(a, c)
+    if e != 0 {
+        return (0, e)
+    }
+    let w = procfs.entry(rf(c))
+    if w == procfs.PCWD {
+        // /proc/self is kept by that name, which means whoever asks: here it is the process's own directory
+        let d = cwd(ta)
+        return (if d == (T_SYN << T_SHIFT) | 1 { (T_SYN << T_SHIFT) | procfs.pid_dir(procfs.pid_of(rf(c))) } else { d }, 0)
+    }
+    if w == procfs.PROOT {
+        return (root_node(), 0)
+    }
+    let x = get(ta, A_EXE)
+    if x == 0 {
+        return (0, ENOENT)
+    }
+    fdl_note(ta, THE_EXE, false)
+    (ino_node(exec_inode(x)), 0)
+}
+
+/// Task link node `c`'s text at NORM: its length, or -errno.
+fn task_link_text(a: u64, c: u64, cap: u64) -> u64 {
+    let (ta, e) = task_link_ask(a, c)
+    if e != 0 {
+        return neg(e)
+    }
+    let w = procfs.entry(rf(c))
+    if w == procfs.PROOT {
+        return tput(raw() + NORM, 0, cap, 47)
+    }
+    if w == procfs.PEXE {
+        let x = get(ta, A_EXE)
+        return if x == 0 { neg(ENOENT) } else { ino_text(x, exec_inode(x), raw() + NORM, cap) }
+    }
+    let d = cwd(ta)
+    if ty(d) == T_INO {
+        if tree.nlink(rf(d)) == 0 && tree.gone(rf(d)) == 0 {
+            return neg(ENOENT) // removed, and no memory to keep its path (`mark_gone`)
+        }
+        return ino_text(0, rf(d), raw() + NORM, cap)
+    }
+    if ty(d) == T_SYN && procfs.reaped(rf(d)) {
+        return neg(ENOENT) // as its own getcwd answers
+    }
+    node_text(d, 0, procfs.pid_of(rf(c)), raw() + NORM, cap)
+}
+
+/// The open file (+ 1) that the walk's note names: descriptor `fd` of area `ta`, or its program's file.
+fn noted_file(ta: u64, fd: u64) -> u64 {
+    if fd == THE_EXE { get(ta, A_EXE) } else { of_of(ta, fd) }
 }
 
 /// px50: whether node `d` is the caller's own `/proc/<pid>/fd` or
@@ -4822,8 +4840,9 @@ fn walk_as(a: u64, who: u64, dirfd: u64, rl0: u64, empty_ok: bool, follow: u64) 
         // read, no path is walked: a file removed or moved since is
         // still reached), after ptrace(2)'s read mode; it counts as a
         // link against MAXLINKS.
-        if is_fd_entry(c) && (!last || follow == F_YES || (i < rl && follow == F_NO)) {
-            let (tc, fe) = fd_follow(a, c)
+        // `/proc/<pid>/cwd`, `exe` and `root` are followed the same way.
+        if is_thing_link(c) && (!last || follow == F_YES || (i < rl && follow == F_NO)) {
+            let (tc, fe) = if is_task_link(c) { task_link_follow(a, c) } else { fd_follow(a, c) }
             if fe != 0 {
                 return (err(fe), err(fe), 0, 0, false)
             }
@@ -4837,7 +4856,7 @@ fn walk_as(a: u64, who: u64, dirfd: u64, rl0: u64, empty_ok: bool, follow: u64) 
                     return (err(ENOTDIR), err(ENOTDIR), 0, 0, false)
                 }
                 let (_l, fa, ff) = fdl_read()
-                fdl_note(fa, ff, true)
+                fdl_note(fa, ff, fa != 0) // a directory reached by cwd or root is no open file's
                 return (tc, cur, s, n, trail)
             }
             cur = tc
@@ -5160,8 +5179,7 @@ fn opened_in(o: u64, src: u64, dir: u64) {
 /// a directory that has been removed), O_EXCL with it is -EEXIST for a
 /// name that exists, O_TRUNC cuts a file to nothing, O_WRONLY and
 /// O_RDWR open it for `write`, O_APPEND makes every write go to its
-/// end, O_NOFOLLOW is -ELOOP for the one link there is
-/// (`/proc/self/exe`). A directory opens only to be read (-EISDIR
+/// end, O_NOFOLLOW is -ELOOP for a link. A directory opens only to be read (-EISDIR
 /// otherwise). O_DIRECT, O_SYNC, O_DSYNC, O_NOATIME and O_PATH are
 /// refused by name, -EINVAL, and O_TMPFILE -EOPNOTSUPP: no strace asks
 /// them and PAX would not honour them. Nothing can be made in `/dev`
@@ -5211,9 +5229,6 @@ pub fn open_prepare(a: u64, pml4: u64, dirfd: u64, va: u64, flags: u64) -> (
             return (neg(EINVAL), 0, 0, 0, 0, false)
         }
     }
-    if flags & O_NOFOLLOW != 0 && is_proc_exe(pml4, va) {
-        return (neg(ELOOP), 0, 0, 0, 0, false)
-    }
     // px36: a last symbolic link is followed but for O_NOFOLLOW (then
     // -ELOOP) and O_CREAT|O_EXCL (then -EEXIST, dangling or not).
     let excl = flags & O_CREAT != 0 && flags & O_EXCL != 0
@@ -5250,7 +5265,7 @@ pub fn open_finish(
     // names is reopened (a new open file, as Linux's does).
     let (via, src_area, src_fd) = fdl_read()
     var n = n0
-    if (is_link_node(n) || is_fd_entry(n)) && !excl {
+    if (is_link_node(n) || is_thing_link(n)) && !excl {
         return neg(if flags & O_DIRECTORY != 0 { ENOTDIR } else { ELOOP }) // measured: O_DIRECTORY answers first; px50: an fd/ entry not followed too; px52: /dev/std*
     }
     var made = false
@@ -5319,8 +5334,8 @@ pub fn open_finish(
         // epoll object's -EACCES to whoever their 0600 (root's) mode
         // refuses, else -ENXIO; a pipe's end by its owner and 0600 mode
         // (`proc_pid_fd(5)`'s example), opened as the end asked.
-        sk = kind(src_area, src_fd)
-        srcof = of_of(src_area, src_fd)
+        srcof = noted_file(src_area, src_fd)
+        sk = if src_fd == THE_EXE { K_FILE } else { kind(src_area, src_fd) }
         if sk == K_VT && !vterm.live(ofw(srcof - 1, O_LINE)) { return neg(EIO) }
         if sk == K_SOCK || sk == K_INET || sk == K_TCP || sk == K_UNIX {
             return neg(ENXIO)
@@ -6785,7 +6800,7 @@ pub fn exec_open(a: u64, pml4: u64, dirfd: u64, va: u64, rl: u64, flags: u64) ->
     if is_err(n) {
         return (0, neg(rf(n)))
     }
-    if is_link_node(n) || is_fd_entry(n) {
+    if is_link_node(n) || is_thing_link(n) {
         return (0, neg(ELOOP)) // AT_SYMLINK_NOFOLLOW at a link (execveat(2))
     }
     if ty(n) != T_INO || !tree.is_regular(rf(n)) {
@@ -6805,7 +6820,7 @@ pub fn exec_open(a: u64, pml4: u64, dirfd: u64, va: u64, rl: u64, flags: u64) ->
     tree.run_hold(rf(n))
     var src: u64 = 0
     if via {
-        src = of_of(sa, sf) // reached through an fd/ entry: its open file's directory
+        src = noted_file(sa, sf) // reached through an fd/ entry or a program's exe: its open file's directory
     } else if va != 0 && empty && dirfd != AT_FDCWD && is_err(par) && rf(par) == EBUSY {
         src = of_of(a, dirfd) // AT_EMPTY_PATH: the descriptor's own
     }
@@ -7353,42 +7368,12 @@ pub fn set_exe(a: u64, o: u64) {
     of_drop(old)
 }
 
-/// `readlinkat(dirfd, path, buf, size)` (and `readlink`, with
-/// AT_FDCWD): PAX's tree has one symbolic link, `/proc/self/exe`
-/// (px26), whose text is the absolute path of the file the process was
-/// loaded from (`proc(5)`; wolf's runtime reads it before `main`, and
-/// boreutils' `readlink` prints it): at most `size` bytes, no NUL, the
-/// count answered, a longer path cut silently (`readlink(2)`). There is
-/// no `/proc` directory beside it: every other path under it is
-/// -ENOENT. Anything else that exists is not a link: -EINVAL. (px27:
-/// the text is the path the program was loaded by; a program renamed
-/// since still answers that. px56: the text is the program's open
-/// file's, as an fd/ entry's: a rename is followed, a removal reads
-/// `<path> (deleted)`.)
+/// `readlinkat(dirfd, path, buf, size)` (and `readlink`, with AT_FDCWD): at most `size` bytes of the link's text, no
+/// NUL, the count answered, a longer text cut silently (`readlink(2)`); what exists and is no link, -EINVAL. Links are the
+/// tree's, /dev's and /proc's. `/proc/self/exe` (proc_pid_exe(5); wolf's runtime reads it before `main`) is one of
+/// /proc's: its text is the program's open file's, as an fd/ entry's, so a rename is followed and a removal reads
+/// `<path> (deleted)`.
 pub fn readlinkat(a: u64, pml4: u64, dirfd: u64, va: u64, buf: u64, size: u64) -> u64 {
-    if is_proc_exe(pml4, va) {
-        let x = get(a, A_EXE)
-        if x == 0 {
-            return neg(ENOENT)
-        }
-        if size == 0 || size >= 0x80000000 {
-            return neg(EINVAL)
-        }
-        // px56: the program's open file's text, as an fd/ entry's: its
-        // directory's path and the name it has there now, or `<path>
-        // (deleted)` once it has none (measured on Linux 7.2.8).
-        let cap = KBUF_END - NORM
-        let l = ino_text(x, exec_inode(x), raw() + NORM, cap)
-        let lk = if l < cap { l } else { cap }
-        let k = if lk < size { lk } else { size }
-        if !uaccess.writable(pml4, buf, k) {
-            return neg(EFAULT)
-        }
-        if !uaccess.copy_out(pml4, buf, raw() + NORM, k) {
-            return neg(EFAULT)
-        }
-        return k
-    }
     // px36: a link of the tree: its target, at most `size` bytes, no
     // NUL; its atime moved by relatime's rule (measured).
     if size == 0 || size >= 0x80000000 {
@@ -7421,6 +7406,16 @@ pub fn readlinkat(a: u64, pml4: u64, dirfd: u64, va: u64, buf: u64, size: u64) -
             return neg(EFAULT)
         }
         return k
+    }
+    if is_task_link(n) {
+        let cap = KBUF_END - NORM
+        let l = task_link_text(a, n, cap)
+        if l >= 0x8000000000000000 {
+            return l
+        }
+        let lk = if l < cap { l } else { cap }
+        let k = if lk < size { lk } else { size }
+        return if uaccess.copy_out(pml4, buf, raw() + NORM, k) { k } else { neg(EFAULT) }
     }
     if !is_link_node(n) {
         return neg(EINVAL)
@@ -7550,9 +7545,12 @@ fn syn_text(r: u64, pid: u64, base: u64, at: u64, cap: u64) -> u64 {
 /// `socket:[<st_ino>]`, an eventfd `anon_inode:[eventfd]`, an epoll
 /// object `anon_inode:[eventpoll]`; a /proc or /sys file its path.
 fn fd_text(ta: u64, fd: u64, pid: u64, base: u64, cap: u64) -> u64 {
-    let nd = node_of(ta, fd)
+    node_text(node_of(ta, fd), of_of(ta, fd), pid, base, cap)
+}
+
+/// `fd_text` of node `nd`, open through file `o` (+ 1; 0 none).
+fn node_text(nd: u64, o: u64, pid: u64, base: u64, cap: u64) -> u64 {
     let t = ty(nd)
-    let o = of_of(ta, fd)
     if t == T_INO {
         return ino_text(o, rf(nd), base, cap)
     }
@@ -7615,7 +7613,7 @@ fn fd_text(ta: u64, fd: u64, pid: u64, base: u64, cap: u64) -> u64 {
 /// `/proc/self/exe`'s through the program's open file.
 fn ino_text(o: u64, i: u64, base: u64, cap: u64) -> u64 {
     let fk = if o != 0 { ofw(o - 1, O_KIND) } else { K_CLOSED }
-    let g = if fk == K_FILE || fk == K_DIR { ofile.gone_of(o) } else { 0 }
+    let g = if fk == K_FILE { ofile.gone_of(o) } else { tree.gone(i) }
     if g != 0 {
         // # Safety: the frame `mark_gone` filled: its length, then its bytes.
         let l = unsafe { ((g + frames.hhdm()) as *u64).read_volatile() }
@@ -7651,13 +7649,15 @@ fn ino_text(o: u64, i: u64, base: u64, cap: u64) -> u64 {
 /// px50: once the last name of inode `child` (the name [na, na + nl) of
 /// pax_kbuf in directory `par`) is gone, what the links of its open files
 /// read is kept, `<path> (deleted)` (measured), in one frame for them all,
-/// its node's (given back at the last close of the last of them).
+/// its node's (given back at the last close of the last of them). A directory's is its inode's: a process can work in it
+/// with nobody having it open.
 fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
     if tree.nlink(child) != 0 {
         return
     }
-    let r = ofile.find(ino_node(child))
-    if r == 0 || ofile.gone(r) != 0 {
+    let dir = tree.is_dir(child) // no longer, when nobody held it: its inode is free
+    let r = if dir { 0 } else { ofile.find(ino_node(child)) }
+    if !dir && (r == 0 || ofile.gone(r) != 0) {
         return
     }
     let f = frames.alloc_for(sched.self_root()) else 0 // pax#1103: with none, the name is not told; the removal is done
@@ -7679,7 +7679,7 @@ fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
     t = tstr(base, t, cap, " (deleted)")
     // # Safety: the frame's first word, through the HHDM.
     unsafe { ((f + frames.hhdm()) as *u64).write_volatile(if t < cap { t } else { cap }) }
-    ofile.set_gone(r, f)
+    if dir { tree.set_gone(child, f) } else { ofile.set_gone(r, f) }
 }
 
 /// px50: a file renamed from directory `od` to `nd`: its open files that
@@ -9140,9 +9140,8 @@ fn d_type(c: u64) -> u64 {
         return DT_FIFO // px62 (measured: 1)
     }
     if ty(c) == T_SYN {
-        let (isfd, _n) = procfs.fd_of(rf(c))
-        if isfd {
-            return DT_LNK // px45: a descriptor of /proc/<pid>/fd
+        if is_thing_link(c) {
+            return DT_LNK // px45: a descriptor of /proc/<pid>/fd; a process's cwd, exe and root
         }
     }
     if ty(c) == T_STD {

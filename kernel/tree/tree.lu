@@ -211,6 +211,7 @@ const I_WRMAP: u64 = 10 // a volume file (never archive-backed): shared mappings
 const I_BACK: u64 = 10 // the archive's bytes (a kernel address); 0 none
 const I_BACKLEN: u64 = 11 // how many of them the file still reads
 const I_GUARD: u64 = 10 // pax#599: a directory's: 1 while `guard` holds it (a file's I_BACK or I_WRMAP; no directory used it)
+const I_GONE: u64 = 11 // a removed directory's, while somebody holds it: the frame its links read (a file's I_BACKLEN; no directory used it)
 const I_PARENT: u64 = 12 // a directory's parent; px34: a socket's record (kernel/unix), + 1, while it lives
 const I_RUNNING: u64 = 12 // px56: a regular file's: how many programs run from it (the word no file used)
 const I_ENTRIES: u64 = 13 // a directory's entries; a file: its archive entry + 1
@@ -655,6 +656,7 @@ pub fn gid(i: u64) -> u64 {
 
 /// Inode `i` is gone for good: its bytes given back, its record free.
 fn inode_free(i: u64) {
+    drop_gone(i)
     bar_readers(i)
     cut(i, 0)
     let dir = ig(i, I_MODE) & S_IFMT == S_IFDIR
@@ -698,6 +700,25 @@ pub fn mode(i: u64) -> u64 {
 /// Whether inode `i` is a directory.
 pub fn is_dir(i: u64) -> bool {
     ig(i, I_MODE) & S_IFMT == S_IFDIR
+}
+
+/// The frame with the text the links of removed directory `i` read, or 0. It goes back with the inode.
+pub fn gone(i: u64) -> u64 {
+    if is_dir(i) { ig(i, I_GONE) } else { 0 }
+}
+
+/// Directory `i`, just removed and still held, has the text in frame `f` from here on.
+pub fn set_gone(i: u64, f: u64) {
+    ip(i, I_GONE, f)
+}
+
+/// Inode `i` goes: a removed directory's text first.
+fn drop_gone(i: u64) {
+    let f = gone(i)
+    if f != 0 {
+        ip(i, I_GONE, 0)
+        frames.free(f)
+    }
 }
 
 /// Its link count: 0 once its last name is gone.
@@ -2948,6 +2969,7 @@ fn unhash(i: u64) {
 fn vdrop(i: u64) {
     let w = writeback(i)
     shared_lost(i, w != 0)
+    drop_gone(i)
     bar_readers(i)
     cut(i, 0)
     unhash(i)

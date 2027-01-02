@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Where a process works, and what it runs.** `/proc/PID/cwd`, `exe` and `root` are there for every process, not only the
+  reader's own `exe`, and can be followed: `cd /proc/PID/cwd` works, and a program that was deleted can still be read. A name
+  that was removed reads with ` (deleted)` after it. Whoever may not look into a process is told so.
+
 - **Uptime, load and processor use can be read.** `/proc/uptime`, `/proc/loadavg`, `/proc/stat`, `/proc/version` and
   `/proc/PID/statm` are there, in the form Linux documents, so `top` and `uptime` have numbers to show. The load averages are
   not samples: PAX adds up how long threads run or wait for a processor, so work that starts with the timer's tick is not

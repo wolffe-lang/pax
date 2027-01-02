@@ -934,8 +934,7 @@ by its `#!` line or, with none, by the shell that gets ENOEXEC.
 | `sched/` | two words of the record hold a program's name when no archive memory does (`xname0`, `xname1`; `name` 0): copied by a fork and a thread; `set_self_xname`, `set_xname_of` |
 | `user/` | execveat dispatched |
 
-- What is not there: `execve` of `/proc/self/exe` and of `/proc/<pid>/exe`
-  (not links PAX's walk follows; not asked); a mount's `noexec`; whether
+- What is not there: a mount's `noexec`; whether
   a program run without read permission is dumpable, argv NULL: not
   asked of Linux. (E2BIG: pax#718 below measures Linux's limits and
   takes them.)
@@ -1126,7 +1125,7 @@ programs. `tests/mpx3-tree` holds it to Linux's tmpfs.
   `root_or_none` and its -EINVAL are gone.)
 - What is not there: `utime` and `utimes`
   (refused by name), `mmap` of a file, a second writable file system (`/dev` is
-  fixed), `/proc` and `/sys` beyond `/proc/self/exe`, file locks,
+  fixed), file locks,
   `fallocate`, `statfs`. (px56: `execve` runs a file written since
   boot too; until then only one still the archive's own bytes.)
 
@@ -2530,6 +2529,18 @@ block once, even while the file is locked and unlocked repeatedly.
 | `/proc/PID/statm` | in pages: size and resident as `status` has them, and shared, its RssFile and RssShmem. text is 0, as `status`'s VmExe is: PAX does not keep where a program's code ends |
 
 The first three are made from counters and never walk the threads, so their cost grows with the processors alone.
+
+## Where a process works, and what it runs
+
+`/proc/PID/cwd`, `exe` and `root` are links, listed in `/proc/PID` and answered for every process that `/proc/PID/fd` is
+open to: the same rule says who may read or follow them, and anyone may see that they are there. Each leads to the thing
+itself. Its text is made when it is read, so a directory or program renamed since reads as its new path, and one removed as
+its last path and ` (deleted)`; following it still reaches the directory or the file. `root` is `/` for everyone. An ended
+process that nobody has waited for answers ENOENT.
+
+A program's file is an open file, which keeps its last path itself. A directory someone works in may be open to nobody, so
+the path of a removed directory is kept with its inode (`tree`'s `gone`), in a frame that goes back with it. When there is no
+memory for it, the link answers ENOENT. Links under `/proc/PID/task/TID` are not there.
 
 `times/` holds the processors' time. Each processor tiles its own: at a switch, a tick, and a disk wait's start and
 end, the cycles since the last such point go to one kind, so the kinds add up to the time that passed. A program's slice

@@ -3671,3 +3671,14 @@ No Linux source and no other kernel's source was read; nothing was copied.
 | the static probe `tests/mpx5-monitor.d/monitor.c` as process 1 of a Linux 6.8 guest (Ubuntu's kernel, run and not read) | run | the files' modes, sizes and layout; that threads count as `processes`; that a parent in vfork(2) counts to the load; that an ended process's statm is seven zeros |
 | pax#459's account of the sampled load, and exp(-5/60), exp(-5/300), exp(-5/900) computed | this project | why the count is summed over time; the weights of a five-second period |
 | PAX's own `kernel/sched` (`account`, `checkpoint`, `pause_charge`, `put_field`), `kernel/vm` (`sizes`) and `kernel/block` (`gap`) | this tree | where a time is already taken, and where a state is written |
+
+## A process's directory, program and root
+
+No Linux source and no other kernel's source was read; nothing was copied.
+
+| source | version | read, for |
+|---|---|---|
+| man-pages `proc_pid_cwd(5)`, `proc_pid_exe(5)`, `proc_pid_root(5)`, `readlink(2)`, `ptrace(2)` | 6.x, knowledge | what each link says and leads to, ` (deleted)`, and who may look |
+| the static probe `tests/mpx5-monitor.d/links.c` as process 1 of a Linux 6.8 guest (Ubuntu's kernel, run and not read) | run | every answer in `tests/mpx5-monitor.d/links.py`'s table; a readlink's instructions |
+| `tests/mpx5-users.d/linux/sig.txt` | this tree | who may read the three links, for 30 pairs of reader and process |
+| PAX's own `kernel/files` (`fd_follow`, `ino_text`, `mark_gone`, `getcwd`), `kernel/tree` and `kernel/procfs` | this tree | how a descriptor's link is followed and read, and what a removal keeps |

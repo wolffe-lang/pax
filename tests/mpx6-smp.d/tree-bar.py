@@ -88,6 +88,8 @@ SITES = {
     'rename': {'I_CTIME': [M]},
     'guard': {'I_GUARD': [D]},
     'unguard': {'I_GUARD': [D]},
+    'set_gone': {'I_GONE': [D]},
+    'drop_gone': {'I_GONE': [D]},
     'stamp': {'side': [H]},
     'vframe': {'bytes': [F]},
     'vwords': {'I_VW': [P, B], 'I_SIZE': [B], 'I_VSA': [B], 'I_VSB': [B]},
