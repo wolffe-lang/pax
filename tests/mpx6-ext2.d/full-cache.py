@@ -32,6 +32,11 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 judged, unless the call itself fails.
                 `CF before` and `CF after` are the kernel's own counts of its waits for the disk (/proc/pax-io), right around OP:
                 they tell a wait for the disk from work done under the lock.
+                fsync, msync and sync go through the pages 16 at a time and let the others in between: wanted, no answer later than
+                SYNC_MS, on a volume written back and on one written through. CF-hold-sync-late: written through to a disk of
+                8 MiB/s, where the writes pile up faster than the disk takes them.
+                CF-hold-msync-wide: the 24 MiB lie at the start of a mapping of 512, all of it synced: what a turn costs must
+                not grow with the mapping.
                 CF-hold-copy-one: the copy into free space in pieces of one block, each write a request of its own.
   CF-late-FS    while one process's fsync of 24 MiB written through a mapping waits for the disk, the last writer changes page
                 0 again and unmaps; then sync(2), and the machine is ended. Wanted, after the replay: page 0 as written
@@ -42,7 +47,8 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 have that file open, deletes it. The machine is ended when sync has answered. Wanted: the second file
                 whole. How far a sync had come in one file must not be taken for its place in the next.
   CF-moved-FS   fsync, and while it waits another thread puts another file on the descriptor; the machine is ended when
-                fsync has answered. Wanted: 0, and the file it was called for whole.
+                fsync has answered. Wanted: 0, and the file it was called for whole. When the other thread came too late, all is
+                done again, ten times at most; the row says how often.
   CF-gone-FS    sync(2) with two volumes: 1 MiB written to the first, on a disk of 1 MiB/s, and 64 pages to the second, on a
                 disk with no limit. While sync waits for the first disk another process unmounts that volume; the machine
                 is ended when sync has answered. Wanted: both files whole, each on its volume. CF-worn-FS is the same
@@ -78,9 +84,9 @@ import sys
 import tempfile
 import time
 
-SRC, N, MAP_MIB, HOLD_MS = 55066386, 4, 24, 30
+SRC, N, MAP_MIB, HOLD_MS, SYNC_MS = 55066386, 4, 24, 30, 10
 SHRINK_MIB, SIBLING_S, LATE = 48, 6, 2
-HOLDS = ("hold-fsync", "hold-msync", "hold-sync", "hold-flusher", "hold-copy")
+HOLDS = ("hold-fsync", "hold-msync", "hold-sync", "hold-flusher", "hold-copy", "hold-msync-wide")
 SIZED = ("hold-close", "hold-umount")  # measured only
 MEDDLED = ("late", "next", "moved")
 TWO, TWO_MIB = ("gone", "worn", "both"), 1
@@ -101,7 +107,8 @@ ROWS += [("CF-hold-copy-one-ext4", "pax", "ext4", "hold-copy", "one", "iops")]
 ROWS += [("CF-again-one-free-linux", "linux", "ext4", "again", "one", "free")]
 # one row of each kind of write with each block awaited as it is written (the fstab's `sync`); every other row writes back
 THROUGH = "-written-through"
-ROWS += [(f"CF-{kind}-ext4{THROUGH}", "pax", "ext4", kind, "whole", "slow" if kind == "worn" else "bps") for kind in ("copy", "map", "next", "worn", "hold-sync")]
+ROWS += [(f"CF-{kind}-ext4{THROUGH}", "pax", "ext4", kind, "whole", "slow" if kind == "worn" else "bps") for kind in ("copy", "map", "next", "worn", "hold-sync", "hold-fsync", "hold-msync")]
+ROWS += [(f"CF-hold-sync-late-ext4{THROUGH}", "pax", "ext4", "hold-sync", "whole", "late")]
 PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,"
            "^orphan_file")
 UNTIL = {**{k: r"^CF end$" for k in ("copy", "delete", "again", "shrink", "cut", "offsets", "position", "self", "sibling") + HOLDS + SIZED},
@@ -210,7 +217,12 @@ def judge_meddled(text, kind, pages_wrong, fsck):
     return out
 
 
-def judge_hold(text, fsck):
+def most_ms(who, kind):
+    """How long another process may wait beside `kind`."""
+    return SYNC_MS if who == "pax" and kind in ("hold-fsync", "hold-msync", "hold-msync-wide", "hold-sync") else HOLD_MS
+
+
+def judge_hold(text, fsck, most=HOLD_MS):
     """What is wrong with a row that times another process, or []."""
     m = re.search(r"^CF hold \S+ errno=(\d+) took=[\d.]+ms asked=(\d+) longest=([\d.]+)ms slow=(\d+)$", text, re.M)
     if not m:
@@ -220,7 +232,7 @@ def judge_hold(text, fsck):
         out.append(f"the call answered errno {m[1]}")
     if int(m[2]) < 100:
         out.append(f"the other process asked {m[2]} times only")
-    if float(m[3]) > HOLD_MS:
+    if float(m[3]) > most:
         out.append(f"another process waited {m[3]} ms for the kernel lock ({m[4]} waits of 5 ms or more)")
     if fsck:
         out.append(f"e2fsck -fn exit {fsck}")
@@ -410,6 +422,13 @@ def boot(repo, work, out, who, image, args, until, limit, two=None, through=Fals
     return text
 
 
+def image_mib(kind):
+    """The size of a row's volume: one that holds /src and what is copied of it at one time, else what the writes need."""
+    copies = {"copy": 768, "delete": 768, "again": 384, "hold-copy": 384}
+    small = ("map", "nospace") + TWO + MEDDLED + SIZED + tuple(h for h in HOLDS if h not in ("hold-copy", "hold-msync-wide"))
+    return copies.get(kind, 128 if kind in small else 256)
+
+
 def run_row(repo, work, name, who, fs, kind, pieces, limit):
     out = work / "cf" / name
     shutil.rmtree(out, ignore_errors=True)
@@ -418,11 +437,9 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
     if kind in ("copy", "delete", "again", "hold-copy"):
         (tree / "src").write_bytes(source(SRC))
     image = out / "disk.img"
-    size = {"copy": "768M", "delete": "768M", "again": "384M", "hold-copy": "384M"}
-    size |= {k: "128M" for k in ("map", "nospace") + TWO + MEDDLED + HOLDS[:-1] + SIZED}
     tool(out, "mke2fs", "-q", "-F", "-t", "ext4", "-b", 4096, "-I", 256, "-O",
          PROFILE + ("" if fs == "ext4" else ",^extent"), "-J", "size=16", "-E", "lazy_itable_init=0,lazy_journal_init=0",
-         "-d", tree, image, size.get(kind, "256M"))
+         "-d", tree, image, f"{image_mib(kind)}M")
     tool(out, "e2fsck", "-fn", image)
     if PIECES[pieces]:
         in_pieces(out, image, PIECES[pieces])
@@ -472,7 +489,7 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
             measured, why = f"judged as PAX's row it would say: {'; '.join(why) or 'nothing'}", []
         print(f"NOTE {name} " + " | ".join(re.findall(rf"^CF ({kind} .*)$", text, re.M)), flush=True)
     elif kind in HOLDS + SIZED:
-        why = judge_hold(text, rc)
+        why = judge_hold(text, rc, most_ms(who, kind))
         if kind in SIZED:
             why = [w for w in why if not w.startswith("another process waited")]
         said = re.search(r"^CF hold (.*)$", text, re.M)
@@ -482,6 +499,9 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
     else:
         why = judge_copy(text, rc, 2 * N if kind == "copy" else N, kind == "copy")
     shutil.rmtree(out)
+    tries = re.search(r"^CF tries=(\d+)$", text, re.M)
+    if tries:
+        print(f"NOTE {name} the other's step was tried {tries[1]} times", flush=True)
     waits = re.findall(r"^CF full-waits (.*)$", text, re.M)
     if measured:
         print(f"MEASURED {name}: {measured}", flush=True)
@@ -489,7 +509,7 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
     if who == "pax":
         print(f"NOTE {name} full-waits {' '.join(waits)}", flush=True)
     word = "FAIL" if why else ("MEASURED" if kind in SIZED else "CONTROL" if who == "linux" else "PASS")
-    fine = (f"no answer later than {HOLD_MS} ms" if kind in HOLDS else "its size in the note above" if kind in SIZED else
+    fine = (f"no answer later than {most_ms(who, kind)} ms" if kind in HOLDS else "its size in the note above" if kind in SIZED else
             "waited for the disk, whole and clean" if kind in ("copy", "delete") else "no page missing without an error, clean")
     print(f"{word} {name}: " + ("; ".join(why) if why else fine), flush=True)
     return not why
@@ -623,6 +643,9 @@ def selftest():
     full = "CF filled errno=28 bytes=9\nCF synced msync=28 fsync=0\n"
     held = "CF hold fsync errno=0 took=600.0ms asked=5000 longest=0.4ms slow=0\n"
     assert judge_hold(held, 0) == [] and judge_hold(held, 4) and judge_hold("", 0)
+    for name, _who, _fs, kind, _pieces, _limit in ROWS:  # /src, a copy of it, and the journal's 16 MiB with the inodes' 9
+        assert kind not in ("copy", "delete", "again", "hold-copy") or image_mib(kind) << 20 > 2 * SRC + (25 << 20), name
+    assert most_ms("pax", "hold-sync") < most_ms("pax", "hold-copy") and judge_hold(held.replace("0.4", "28.0"), 0, SYNC_MS) and not judge_hold(held.replace("0.4", "28.0"), 0)
     for old, new in (("errno=0", "errno=5"), ("asked=5000", "asked=9"), ("longest=0.4", "longest=512.0")):
         assert len(judge_hold(held.replace(old, new), 0)) == 1, old
     assert judge_nospace(full, 0) == [] and judge_nospace(full, 4) and judge_nospace(full.replace("=28 f", "=0 f"), 0)
@@ -658,9 +681,9 @@ def selftest():
     assert judge_self(own, 0) == [] and judge_self(own, 4) and judge_self("", 0)
     for old, new in (("errno=0", "errno=5"), ("bytes=9", "bytes=17"), ("from=9", "from=8"), ("to=18", "to=17"), ("length=18", "length=26"), ("wrong=-1", "wrong=3")):
         assert judge_self(own.replace(old, new), 0), old
-    assert len(source(SRC)) == SRC and len(ROWS) == 73
+    assert len(source(SRC)) == SRC and len(ROWS) == 79
     rehearse()
-    print("PASS CF-selftest: the judges, and seventy-three rows from end to end with no machine")
+    print("PASS CF-selftest: the judges, and seventy-nine rows from end to end with no machine")
 
 
 if __name__ == "__main__":

@@ -3262,6 +3262,14 @@ pub fn p1_begin(p1: bool) {
     scratch.put_word(scratch.IO_P2, 0)
 }
 
+/// Beside a disk's number in what `again` keeps: not to be waited for.
+const SOON: u64 = 4294967296
+
+/// `again` for a call that waits for nothing: it only lets the others have the kernel lock (`gap`, no longer than that).
+pub fn again_soon(disk: u64) -> u64 {
+    again(disk | SOON)
+}
+
 /// pax#849: the disk a P1 call answered AGAIN for (`again`), taken: the disk
 /// + 1, 0 none.
 pub fn p1_take() -> u64 {
@@ -3292,8 +3300,10 @@ pub fn p1_on() {
 /// does and gives it back on its way out, never switching this thread
 /// (scratch's OFFLOCK: kernel/user's `hand_back`, kernel/sched's `preempt` and
 /// `kick`). False, nothing given back, where the lock is not this call's
-/// alone to give (a nested entry, an mm word held).
-pub fn gap(disk: u64) -> bool {
+/// alone to give (a nested entry, an mm word held). With SOON beside the
+/// disk (`again_soon`) nothing is waited for: the lock is given and taken back.
+pub fn gap(what: u64) -> bool {
+    let disk = what & !SOON
     if base() == 0 || disk >= count() || !klock.held_here() || klock.level() != 1 ||
         percpu.get(percpu.mine(), percpu.MM_HELD) != 0 {
         return false
@@ -3318,7 +3328,7 @@ pub fn gap(disk: u64) -> bool {
     unsafe { pax_irq_restore(IF_ON) }
     // # Safety: RDTSC, which reads the time-stamp counter alone.
     let t0 = unsafe { pax_rdtsc() }
-    while !done_at(drv, h1, h2) {
+    while what & SOON == 0 && !done_at(drv, h1, h2) {
         // # Safety: as above.
         let now = unsafe { pax_rdtsc() }
         if now - t0 > GAP_TSC {
@@ -3499,6 +3509,13 @@ fn chains_waiting() -> bool {
         k += 1
     }
     false
+}
+
+/// Whether half of `disk`'s chain is taken: a caller that can wait off the kernel lock does so now, before `ch_put` finds
+/// it full and waits under it.
+pub fn chain_long(disk: u64) -> bool {
+    let f = if base() == 0 { 0 } else { dw(disk, D_AIO) }
+    f != 0 && rd(f + CH_TAIL * 8) - rd(f + CH_HEAD * 8) >= CHN / 2
 }
 
 /// pax#957: the chain entries not finished, every disk's (`budget_out_at`).
