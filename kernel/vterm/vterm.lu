@@ -9,6 +9,11 @@
 //! `kernel/screen` keeps one address, not a rule for each kind of line. The
 //! ranges hold every number a device can have. One costs its cells' frames and
 //! a page table, all given back when the line ends.
+//!
+//! A line can be there with nobody on it: a key asked for it, or its session
+//! ended while it was on the screen. Both only while somebody is known to
+//! serve such a line, a root process that holds Linux's file of the shown
+//! terminal open (`watched`). It lasts as long as it is on the screen.
 
 use boot_info
 use frames
@@ -19,14 +24,26 @@ use tlb
 
 extern "c" let pax_con_state: *u64
 
-// Two words in the boot console's unused tail (128 words; devices end at 95).
+// Three words of the boot console's 128 that kernel/console does not use (tests/mpx3-switch.d/words.py).
 const HEAD: u64 = 96
 
 const COUNT: u64 = 97
 
+const WATCHERS: u64 = 103 // how many of root's open files are the shown terminal's (kernel/files)
+
 // In a state frame: 128 words of line discipline, then the screen's 96
 // words. The directory and lifetime occupy the tail.
 pub const SCREEN: u64 = 1024
+
+// A line's owner, uid | gid << 32, and its twelve permission bits: root's,
+// 0600, until login gives it to an account; gone with the line.
+const IDS: u64 = 224
+
+const PERM: u64 = 225
+
+/// What `sched.wait_key` and `wake_obj` call the terminal on the screen,
+/// among the numbered lines' own keys: 1, which no numbered line has.
+pub const SWITCHED: u64 = 1
 
 // PML4 slots 418 to 421: 2 MiB, one page table's reach, for each of the 2^20
 // numbers. The visible grid lies at the start, the alternate GRID_BYTES on.
@@ -112,6 +129,42 @@ pub fn number(t: u64) -> u64 { get(t, NAME) }
 
 pub fn live(t: u64) -> bool { get(t, DEAD) == 0 }
 
+/// Whether anybody is on line `t`: an open description or a session.
+pub fn used(t: u64) -> bool { get(t, OPENS) != 0 || session(t, 0) != 0 }
+
+/// Line `n`'s owner and group (uid | gid << 32) and permission bits; root's,
+/// 0600, with nobody on it.
+pub fn owner(n: u64) -> (u64, u64) {
+    let t = find(n)
+    if t == 0 { (0, 0x180) } else { (get(t, IDS), get(t, PERM)) }
+}
+
+pub fn set_owner(n: u64, ids: u64, perm: u64) {
+    let t = find(n)
+    if t != 0 {
+        put(t, IDS, ids)
+        put(t, PERM, perm & 0xfff)
+    }
+}
+
+/// The number of the terminal on the screen, 1 the console.
+pub fn shown() -> u64 {
+    let s = screen.shown()
+    if s == 0 { 1 } else { number(s - SCREEN) }
+}
+
+/// Moves with every change of the terminal on the screen.
+pub fn changes() -> u64 { screen.switches() }
+
+/// One more of root's open files of the shown terminal, or one fewer.
+pub fn watch(on: bool) {
+    let n = get(control(), WATCHERS)
+    put(control(), WATCHERS, if on { n + 1 } else { n - 1 })
+}
+
+/// Whether somebody would serve a line nobody has opened.
+pub fn watched() -> bool { get(control(), WATCHERS) != 0 }
+
 pub fn ring(t: u64) -> u64 { get(t, RING) }
 
 pub fn session(t: u64, w: u64) -> u64 { get(t, SESSION + w) }
@@ -167,22 +220,8 @@ fn free_grids(n: u64, per: u64) {
     paging.drop_kernel_table(pml4, grids(n))
 }
 
-/// Where the cells of line `t` are, for `screen.start_line`.
-pub fn cells(t: u64) -> u64 { grids(number(t)) }
-
-/// Acquire one open description. Only first open needs storage. Reserve
-/// everything before publishing a handle so failure leaves no partial line.
-pub fn open(n: u64, cols: u64, rows: u64, root: bool) -> (u64, bool) {
-    let item = find(n)
-    if item != 0 {
-        put(item, OPENS, get(item, OPENS) + 1)
-        return (item, false)
-    }
-    let per = (cols * rows + 511) / 512
-    // The state, the input ring, the grids and the page table that maps them.
-    if per == 0 || !frames.charge_for(3 + per * 2, root) {
-        return (0, false)
-    }
+/// A frame for the state of line `n`, promised before: all zero but its name.
+fn state(n: u64) -> u64 {
     let t = frames.hhdm() + frames.alloc_promised()
     var i: u64 = 0
     while i < 512 {
@@ -190,35 +229,91 @@ pub fn open(n: u64, cols: u64, rows: u64, root: bool) -> (u64, bool) {
         i += 1
     }
     put(t, NAME, n)
-    put(t, OPENS, 1)
+    put(t, PERM, 0x180)
+    t
+}
+
+fn publish(t: u64) {
+    put(t, NEXT, get(control(), HEAD))
+    put(control(), HEAD, t)
+}
+
+fn unlink(t: u64) {
+    var prev: u64 = 0
+    var item = get(control(), HEAD)
+    while item != t {
+        prev = item
+        item = get(item, NEXT)
+    }
+    if prev == 0 { put(control(), HEAD, get(t, NEXT)) } else { put(prev, NEXT, get(t, NEXT)) }
+}
+
+/// Acquire one open description of line `n`, made when it is not there; 0
+/// with no memory for it. Its settings are kernel/console's.
+pub fn open(n: u64, cols: u64, rows: u64, root: bool) -> u64 {
+    let found = find(n)
+    let t = if found != 0 { found } else { make(n, cols, rows, root) }
+    if t != 0 { put(t, OPENS, get(t, OPENS) + 1) }
+    t
+}
+
+/// Line `n`, which is not there, at rest with nobody on it; 0 with no memory.
+/// Everything is reserved before the line is published, so a refusal leaves
+/// no part of one.
+pub fn make(n: u64, cols: u64, rows: u64, root: bool) -> u64 {
+    let per = (cols * rows + 511) / 512
+    // The state, the input ring, the grids and the page table that maps them.
+    if per == 0 || !frames.charge_for(3 + per * 2, root) {
+        return 0
+    }
+    let t = state(n)
     put(t, RING, frames.alloc_promised())
     put(t, PAGES, per)
     frames.uncharge(1) // kernel/paging takes the table itself, at the first page
     if !map_grids(n, per) {
         frames.free(ring(t))
         frames.free(t - frames.hhdm())
-        return (0, false)
+        return 0
     }
-    put(t, NEXT, get(control(), HEAD))
-    put(control(), HEAD, t)
-    (t, true)
+    publish(t)
+    screen.start_line(t + SCREEN, grids(n))
+    t
+}
+
+/// The session of line `t`, on the screen, has ended and somebody serves the
+/// next: a fresh line of the same number takes its place there, with its ring
+/// and its grids, emptied. What is still open of the old one keeps the old
+/// state frame, hung up. False with no frame for the new state.
+fn renew(t: u64) -> bool {
+    if !frames.charge_for(1, true) { return false }
+    let n = number(t)
+    let new = state(n)
+    put(new, RING, ring(t))
+    put(new, PAGES, get(t, PAGES))
+    put(t, RING, 0)
+    put(t, PAGES, 0)
+    publish(new)
+    screen.start_line(new + SCREEN, grids(n))
+    screen.show_line(new + SCREEN)
+    true
+}
+
+/// Line `t` has left the screen: with nobody on it, it goes.
+pub fn left(t: u64) {
+    if live(t) && !used(t) { retire(t) }
 }
 
 /// Called after clearing every controlling-terminal reference or on the
 /// last close without a session. A closed generation is never resurrected.
 pub fn retire(t: u64) {
     if live(t) {
-        if screen.shown() == t + SCREEN { screen.show_line(0) } // the console is back
-        var prev: u64 = 0
-        var item = get(control(), HEAD)
-        while item != t {
-            prev = item
-            item = get(item, NEXT)
-        }
-        if prev == 0 { put(control(), HEAD, get(t, NEXT)) } else { put(prev, NEXT, get(t, NEXT)) }
+        if screen.shown() == t + SCREEN && !(watched() && renew(t)) { screen.show_line(0) } // the console is back
+        unlink(t)
         put(t, DEAD, 1)
-        frames.free(ring(t))
-        free_grids(number(t), get(t, PAGES))
+        if ring(t) != 0 { // or `renew` gave both away
+            frames.free(ring(t))
+            free_grids(number(t), get(t, PAGES))
+        }
     }
     if get(t, OPENS) == 0 { frames.free(t - frames.hhdm()) }
 }

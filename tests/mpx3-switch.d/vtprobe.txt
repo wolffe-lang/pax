@@ -1,0 +1,69 @@
+vt: start, to 1: 0
+vt: stat: 0
+vt: mode 100444 uid 0 gid 0 size 4096
+vt: directory: 0
+vt: open to write, as root: -13, both ways -13, truncated -13
+vt: open to read, as a user: a descriptor
+vt: read as a user: 5 "tty1\n"
+vt: open to write, as a user: -13
+vt: read whole: 5 "tty1\n"
+vt: read again: 0 ""
+vt: seek to the start: 0
+vt: read 2: 2 "tt"
+vt: read the rest: 3 "y1\n"
+vt: read at 3: 2 "1\n"
+vt: read at 5: 0 ""
+vt: read at 100: 0 ""
+vt: read 0: 0 ""
+vt: read into nothing: -14
+vt: seek from the end: 4096
+vt: fresh, not read: poll 1 events 0xb
+vt: fresh, read: 5 "tty1\n"
+vt: read, no change: poll 1 events 0x1
+vt: to the terminal shown: 0
+vt: after that: poll 1 events 0x1
+vt: to 2: 0
+vt: after a change: poll 1 events 0xb
+vt: asked again, not read: poll 1 events 0xb
+vt: read at 0: 5 "tty2\n"
+vt: after the read: poll 1 events 0x1
+vt: to 1, to 2: 0 0
+vt: after two changes: poll 1 events 0xb
+vt: read at 0: 5 "tty2\n"
+vt: to 1: 0
+vt: read on, no seek: 5 "tty1\n"
+vt: after that read: poll 1 events 0x1
+vt: read at 0: 5 "tty1\n"
+vt: to 2: 0
+vt: asked for IN 1 0x9, PRI 1 0xa, nothing 1 0x8
+vt: select: 2 read 1 except 1
+vt: read at 0: 5 "tty2\n"
+vt: epoll add: 0
+vt: epoll before 0, to 1 0, after 1 events 0xa
+vt: read at 0: 5 "tty1\n"
+vt: asleep, another process goes to 1: 0 0, not woken
+vt: asleep, another process goes to 2: 1 0xa, woken
+vt: read at 0: 5 "tty2\n"
+vt: back to 1: 0
+vt: root on tty1: GETSTATE 0 active 1 signal 9 mask 0x6; GETMODE 0 0; ACTIVATE 1 0; WAITACTIVE 1 0
+vt: root on tty2: GETSTATE 0 active 1 signal 9 mask 0x6; GETMODE 0 0; ACTIVATE 1 0; WAITACTIVE 1 0
+vt: root on tty0: GETSTATE 0 active 1 signal 9 mask 0x6; GETMODE 0 0; ACTIVATE 1 0; WAITACTIVE 1 0
+vt: root on /dev/null: GETSTATE -25 active 9 signal 9 mask 0; GETMODE -25 77; ACTIVATE 1 -25; WAITACTIVE 1 -25
+vt: root on a pipe: GETSTATE -25 active 9 signal 9 mask 0; GETMODE -25 77; ACTIVATE 1 -25; WAITACTIVE 1 -25
+vt: root on a pseudo-terminal: GETSTATE -25 active 9 signal 9 mask 0; GETMODE -25 77; ACTIVATE 1 -25; WAITACTIVE 1 -25
+vt: root on tty1 read only: GETSTATE 0 active 1 signal 9 mask 0x6; GETMODE 0 0; ACTIVATE 1 0; WAITACTIVE 1 0
+vt: GETSTATE to nowhere -14, GETMODE to nowhere -14
+vt: ACTIVATE 0 -6, 64 -6, 1000 -6, -1 -6
+vt: WAITACTIVE 0 -6, 64 -6, 1000 -6
+vt: to 2: 0
+vt: asked on tty1 with tty2 shown: 0 active 2
+vt: to 1: 0
+vt: WAITACTIVE 2, a signal after 1 s: -4
+vt: WAITACTIVE 2, another process goes there: 0, woken
+vt: to 1: 0
+vt: a user with a descriptor of tty2: GETSTATE 0 active 1 signal 9 mask 0x6; GETMODE 0 0; ACTIVATE 1 -1; WAITACTIVE 1 -1
+vt: a user opens tty2: Permission denied
+vt: a user, tty2 his controlling terminal, on it: GETSTATE 0 active 1 signal 9 mask 0x6; GETMODE 0 0; ACTIVATE 1 0; WAITACTIVE 1 0
+vt: the same user on tty1's descriptor: GETSTATE 0 active 1 signal 9 mask 0x6; GETMODE 0 0; ACTIVATE 1 -1; WAITACTIVE 1 -1
+vt: a user opens tty2: Permission denied
+vt: done
