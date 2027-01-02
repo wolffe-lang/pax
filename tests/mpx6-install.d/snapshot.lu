@@ -14,6 +14,17 @@ fn main() -> int {
             // between the two walks): it rewrites the lease and the resolver file.
             durable_text("{a[0]}/var/lib/dhcp/pax.lease", "state bound\naddress 10.0.2.15\nrenewed\n") else |_| { return 2 }
             durable_text("{a[0]}/etc/resolv.conf", "nameserver 10.0.2.4\n") else |_| { return 2 }
+        } else if a[3] == "run-busy" {
+            // A service makes its directory in /run, and a program of a user writes in its own there.
+            fs_create_dir_mode("{a[0]}/run/later", 448) else |_| { return 2 }
+            durable_text("{a[0]}/run/user/1000/notes", "changed\n") else |_| { return 2 }
+        } else if a[3].starts_with("new:") {
+            // A file that was not there, and the directories above it that were not.
+            let path = "{a[0]}{a[3][4..]}"
+            let at = path.rfind("/") else -1
+            if at < 1 { return 2 }
+            fs_create_dir_all(path[0..at]) else |_| { return 2 }
+            durable_text(path, "made between the two walks\n") else |_| { return 2 }
         } else {
             let name = if a[3] == "bytes" then "/bin/tool" else "/new-file"
             durable_text("{a[0]}{name}", "mutation witness") else |_| { return 2 }

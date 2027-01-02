@@ -64,6 +64,36 @@ fn planned(name: str, new: Manifest, want: str, words: str) -> int {
     check(name, got == want && p.unread.len == 0, "{words} (planned: {got}; unread: {p.unread})")
 }
 
+const RULE: str = "/etc/sudoers.d/pax-setup"
+
+/// What the upgrade does with RULE, which the target has and the old
+/// manifest lists, when the new image is the tree `stick`, which has it too.
+fn stray_rule() -> (str, bool, bool) ! {io} {
+    for top in ["target", "stick"] {
+        if !fs_exists("{top}/etc") { fs_create_dir_all("{top}/etc") else |_| { return io } }
+        fs_create_dir_mode("{top}/etc/sudoers.d", 493) else |_| { return io }
+        durable_text("{top}{RULE}", "a rule of the install stick\n")?
+        durable_text("{top}/etc/sudoers.d/wheel", "another rule\n")?
+    }
+    var rows = List[Row]()
+    for path in [RULE, "/etc/sudoers.d/wheel"] { (mut rows).push(target_row(path)?) }
+    let old = manifest_of(rows)
+    let walked = source_snapshot("stick") else |_| { return io }
+    let p = plan_paths(old, image_manifest("stick", walked, "the new image"))?
+    var op = "left"
+    var other = false
+    for a in p.acts {
+        if a.path == RULE { op = a.op }
+        if a.path == "/etc/sudoers.d/wheel" { other = true }
+    }
+    var told = false
+    for path in removal_candidates(old) { if path == RULE { told = true } }
+    // The rows below take the target's /etc away as they left it.
+    for path in [RULE, "/etc/sudoers.d/wheel"] { fs_remove("target{path}") else |_| { return io } }
+    fs_remove_dir("target/etc/sudoers.d") else |_| { return io }
+    (op, other, told)
+}
+
 fn setup() -> () ! {io} {
     fs_create_dir_mode("target", 493) else |_| { return io }
     fs_create_dir_mode("target/etc", 493) else |_| { return io }
@@ -84,6 +114,13 @@ fn main() -> int {
     var long = "/"
     for _i in 0..300 { long += "n" }
     var bad = 0
+    let (op, other, told) = stray_rule() else |_| ("the plan itself failed", false, false)
+    bad += check(
+        "S1-stray-rule",
+        op == "delete" && !other,
+        "the install stick's sudo rule on an installed system is removed, another rule stays (planned: {op})",
+    )
+    bad += check("S2-stray-rule-told", told, "the review of the upgrade names it among what goes")
     bad += refused(
         "R1-file-unreadable",
         one("f", "/loop/notes"),
@@ -177,6 +214,6 @@ fn main() -> int {
         print("FAIL upgrade-read: {bad} row(s)")
         return 1
     }
-    print("PASS upgrade-read: 12 rows")
+    print("PASS upgrade-read: 14 rows")
     0
 }
