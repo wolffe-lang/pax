@@ -4,7 +4,7 @@
 #   tests/mpx6-smp [--tier native|release|both] [--firmware bios|uefi|both]
 #   (or SMP_TIER, SMP_FIRMWARE; SMP_COUNTS='2 4 16' the default kind's processor counts;
 #    SMP_STRESS_BOOTS=10 and SMP_STRESS_SECS=20 the stress; SMP_SCALING=gate|report|skip SMP-BUILD;
-#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck pat text rp3b acct clock stackgive exitnotice readoff readfast drawn' (or commas) the boots
+#    SMP_KINDS='rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec memreturn execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck pat text rp3b acct clock stackgive exitnotice readoff readfast drawn' (or commas) the boots
 #    run, every kind by default, fewer for a plant's take, each kind left out said `NOT-RUN … SMP_KINDS`;
 #    SMP_TRACE_COUNTS='1 2 4' (or commas) the trace kind's processor counts, SMP_TRACE_BOOTS=1 its boots at each;
 #    SMP_ROWS_CAP=N a development knob, never the gate: `pax.cpus=N` on the rows, stress and end boots (rows-cap.sh);
@@ -174,6 +174,10 @@
 #     and again with a signal owed, when every call ends under the lock) and MEM-SYS-TIME (a loop of them charged as it took);
 #     and in the rp3b kind MEM-BACK-SIGNAL: a signal raised between a munmap's look for a duty and its commit sends the call
 #     back under the lock, its work done once and the handler run by its return;
+#   - the memreturn kind (tests/mpx6-smp.d/memret.c, memret.py; the shipped kernel, under KVM alone, once a tier): MM-RETURN-*
+#     (mmaps and munmaps of 1, 4 and 16 processes at once: at most one in ten takes the kernel lock again) and
+#     MM-RETURN-INTERRUPTED (2,000 signals, 300 stops, 300 attaches and 200 ends that meet such calls: none lost, none late,
+#     no call's work done twice);
 #   - px259 (Car 3a): the acct kind (`acct`, a staged test image, tests/mpx6-smp.d/acct-stage.py, at 4 and 16): a fast
 #     return's deferred charge (fake returns charged through kernel/sched's fast_charge, the lock given back):
 #     ACCT-DEFER-SELF (getrusage's system time rises by the charge, once), ACCT-DEFER-REMOTE (a sibling's task and group
@@ -245,7 +249,7 @@ set -euo pipefail
 cd "$PAX_ROOT"
 tiers=${SMP_TIER:-native} firmware=${SMP_FIRMWARE:-bios uefi}
 counts=${SMP_COUNTS:-2 4 16} boots=${SMP_STRESS_BOOTS:-10} secs=${SMP_STRESS_SECS:-20} scaling=${SMP_SCALING:-report}
-kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck pat text rp3b acct clock stackgive exitnotice readoff readfast drawn}
+kinds=${SMP_KINDS:-rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec memreturn execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck pat text rp3b acct clock stackgive exitnotice readoff readfast drawn}
 tcounts=${SMP_TRACE_COUNTS:-1 2 4} tboots=${SMP_TRACE_BOOTS:-1}
 tcounts=${tcounts//,/ }
 case $tboots in ''|*[!0-9]*|0) die "SMP_TRACE_BOOTS is a count of boots, not $tboots" ;; esac
@@ -257,8 +261,8 @@ rows_cap=${SMP_ROWS_CAP:-}
 rows_cap_check "$rows_cap" || exit 2
 [ -z "$rows_cap" ] || echo "NOT-A-GATE SMP_ROWS_CAP=$rows_cap: pax.cpus=$rows_cap on the rows, stress and end boots; a development take, not the gate"
 for k in $kinds; do
-    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|sigprompt|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck|pat|text|rp3b|acct|clock|stackgive|exitnotice|readoff|readfast|drawn) ;;
-        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck pat text rp3b acct clock stackgive exitnotice readoff readfast drawn, not $k" ;; esac
+    case $k in rows|end|nosmp|one|detail|cap2|cap1|trace|stress|nooff|panic|panic2|testwords|leave|share|sigprompt|ledger|rank|memory|memplain|panicbusy|stop|vforkexec|memreturn|execspace|owncall|wake|pickdeaf|placework|pickwork|pickclash|picksame|exitoff|futexoff|remap|rsscheck|tscwait|zerocheck|pat|text|rp3b|acct|clock|stackgive|exitnotice|readoff|readfast|drawn) ;;
+        *) die "SMP_KINDS names rows end nosmp one detail cap2 cap1 trace stress nooff panic panic2 testwords leave share sigprompt ledger rank memory memplain panicbusy stop vforkexec memreturn execspace owncall wake pickdeaf placework pickwork pickclash picksame exitoff futexoff remap rsscheck tscwait zerocheck pat text rp3b acct clock stackgive exitnotice readoff readfast drawn, not $k" ;; esac
 done
 asked() { # KIND: 0 when SMP_KINDS asks it, else its NOT-RUN line and 1
     case " $kinds " in *" $1 "*) return 0 ;; esac
@@ -324,6 +328,7 @@ python3 -I -B tests/mpx6-smp.d/futex-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/fkey-runtime.py --selftest
 python3 -I -B tests/mpx6-smp.d/fcount-runtime.py --selftest
 python3 -I -B tests/mpx6-smp.d/memcall-runtime.py --selftest
+python3 -I -B tests/mpx6-smp.d/memret.py --selftest
 python3 -I -B tests/mpx6-smp.d/fcount-static.py --selftest
 python3 -I -B tests/mpx6-smp.d/fwake-runtime.py --selftest
 python3 -I -B tests/mpx6-smp.d/worder-runtime.py --selftest
@@ -932,6 +937,24 @@ for tier in $tiers; do
             for n in 1 2 16; do
                 BOOT_ROW=MEM-EXEC-SPACE BOOT_MARKER='halt|PANIC .*' elf=$img/test/kmain_console.elf boot "$work/smp-$fw-execspace-$n.log" "$fw" "$img/execspace.iso" 180 0 --kind execspace --smp "$n" --lockled -- -smp "$n" -m 512
             done
+        fi
+        if asked memreturn && [ "$fw" = "$first_fw" ]; then
+            if [ -w /dev/kvm ]; then
+                gcc -O2 -static -no-pie -pthread -Wall -Wextra -Werror -o "$work/memret" tests/mpx6-smp.d/memret.c
+                conf "$work/limine-memreturn.conf" ''
+                for spec in '4:1 4 hit' '16:16'; do
+                    n=${spec%%:*}
+                    printf '/bin/memret %s\n' "${spec#*:}" > "$work/run-memreturn"
+                    tools/mkinitramfs "$work/root-memreturn.cpio" /bin/memret="$work/memret":0755 /etc/pax-run="$work/run-memreturn" > "$work/root-memreturn.txt"
+                    tools/mkimage --conf "$work/limine-memreturn.conf" --add "$work/root-memreturn.cpio" initramfs.cpio "$elf" "$work/memreturn.iso"
+                    rm -rf "$work/memreturn-$n"; mkdir "$work/memreturn-$n"
+                    printf '%s %s memreturn-%s:\n' "$tier" "$fw" "$n"
+                    python3 -I -B tests/mpx6-smp.d/memret.py run "$work/memreturn-$n" "$work/memreturn.iso" "$n"
+                    python3 -I -B tests/mpx6-smp.d/memret.py judge "$work/memreturn-$n" || { echo "FAIL MM-RETURN smp=$n"; rc=1; }
+                done
+            else
+                printf 'NOT-RUN memreturn %s: no KVM\n' "$tier $fw"
+            fi
         fi
         if asked vforkexec; then
             for n in 1 2 16; do
