@@ -497,7 +497,8 @@ fn serve(mut t: Terminal, prog: List[str], saved: bool, ask: int) -> int {
             return LOOK_SOON_MS
         }
         if t.state == KILLS {
-            print(
+            say(
+                t.number,
                 "init: the session of pid {t.leader}: SIGKILL to {t.killed} of {t.hung} still there {HANGUP_MS} ms after its SIGHUP",
             )
         }
@@ -537,6 +538,22 @@ fn leader_ended(mut t: Terminal, st: int) {
     t.due = now_ms() + HANGUP_MS
 }
 
+/// A line about terminal `n`: on the console for the console's own, which
+/// has no session then; else a notice in the kernel's log, for somebody
+/// else may be at work on the console.
+fn say(n: int, line: str) {
+    if n == 1 {
+        print(line)
+        return
+    }
+    let fd = fs_open_mode("/dev/kmsg", 2) else |_| {
+        return
+    }
+    fs_write(fd, "<5>{line}\n") else |_| {
+    }
+    close_fd(fd)
+}
+
 /// Nobody is left in `t`'s session: the next one starts, at once, or after
 /// a pause when this one was over within QUICK_MS of its start.
 fn session_over(mut t: Terminal, prog: List[str]) {
@@ -552,7 +569,8 @@ fn session_over(mut t: Terminal, prog: List[str]) {
     }
     t.due = now_ms() + t.pause
     let on = if t.number > 1 then " on {t.line}" else ""
-    print(
+    say(
+        t.number,
         "init: {prog[0]}{on} ended within {QUICK_MS / 1000} s of its start; again in {t.pause / 1000} s",
     )
 }
