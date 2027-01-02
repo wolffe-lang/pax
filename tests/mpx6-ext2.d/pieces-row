@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# The FP rows: a copy into a volume whose free space lies in pieces, and what
+# it costs. tests/mpx6-ext2.d/pieces.py says what each row is and holds every
+# expectation; tests/mpx6-ext2.d/find-same.py holds the search for a free
+# block itself against the one before it, on this host.
+#
+#   pieces-row build WORK [KERNEL.elf]   the static program and the kernel
+#   pieces-row run WORK [ROW...]         every row, or those named
+#   pieces-row same                      find-same.py's rows, no guest
+#   pieces-row plants                    the same with each fault put in: all seen
+#
+# PAX_LINUX_KERNEL names the Linux kernel of the rows beside Linux. mke2fs,
+# debugfs, dumpe2fs and e2fsck come from PATH.
+set -euo pipefail
+. "$(dirname "$0")/../../tools/lib.sh"
+[ "$#" -ge 1 ] || die 'pieces-row build|run|same|plants [WORK [KERNEL.elf|ROW...]]'
+mode=$1
+case $mode in same|plants)
+    need python3
+    wolf=$("$PAX_ROOT/tools/fetch-wolf")
+    if [ "$mode" = same ]; then exec python3 -I -B "$PAX_ROOT/tests/mpx6-ext2.d/find-same.py" "$wolf"; fi
+    exec python3 -I -B "$PAX_ROOT/tests/mpx6-ext2.d/find-same.py" "$wolf" --plants
+    ;;
+esac
+[ "$#" -ge 2 ] || die 'pieces-row build|run WORK [KERNEL.elf|ROW...]'
+work=$2
+shift 2
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+D=$PAX_ROOT/tests/mpx6-ext2.d
+case $mode in
+build)
+    need cc readelf
+    cc -static -no-pie -O1 -Wall -Wextra -Werror -Wl,--build-id=none -Wl,-z,noexecstack \
+        "$D/pieces.c" -o "$work/pieces"
+    readelf -lW "$work/pieces" > "$work/pieces.segments"
+    if grep -q INTERP "$work/pieces.segments"; then die 'the program is not static'; fi
+    "$PAX_ROOT/tools/fetch-limine"
+    kernel=${1:-}
+    if [ -z "$kernel" ]; then
+        export PAX_WOLF
+        PAX_WOLF=$("$PAX_ROOT/tools/fetch-wolf")
+        kernel=$("$PAX_ROOT/tools/build-kernel" --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/kernel")
+    fi
+    cp "$kernel" "$work/kernel.elf"
+    ;;
+run)
+    need python3 qemu-system-x86_64
+    python3 -I -B "$D/pieces.py" selftest
+    python3 -I -B "$D/pieces.py" run "$PAX_ROOT" "$work" "$@"
+    ;;
+*) die 'pieces-row takes build, run, same or plants' ;;
+esac

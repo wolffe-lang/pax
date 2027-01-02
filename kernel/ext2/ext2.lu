@@ -395,6 +395,8 @@ const V_IALLOC: u64 = 23
 const V_IFREE: u64 = 24
 const V_ERRS: u64 = 25 // structures found wrong (a block out of range, a free block freed)
 const V_CURSOR: u64 = 26 // the block after the last allocated
+const V_BARE: u64 = 47 // the groups with no XW_RUN free blocks in a row (`bare_word`): the frame of their frames, 0 none yet
+const V_BARES: u64 = 48 // how many groups are noted there
 const V_RBLOCKS: u64 = 27
 const V_STATE: u64 = 28 // s_state as found
 const V_MNT: u64 = 29 // s_mnt_count after this mount
@@ -1100,6 +1102,8 @@ fn mount_claimed(v: u64, dev: u64, ro: bool, now: u64, kind: u64) -> u64 {
     put_vw(v, V_RBLOCKS, rblocks)
     put_vw(v, V_GEN, now)
     put_vw(v, V_CURSOR, 0)
+    put_vw(v, V_BARE, 0)
+    put_vw(v, V_BARES, 0)
     put_vw(v, V_BALLOC, 0)
     put_vw(v, V_BFREE, 0)
     put_vw(v, V_IALLOC, 0)
@@ -2139,6 +2143,7 @@ pub fn unmount(v: u64, now: u64) -> u64 {
     block.order_end(dev)
     block.forget(dev)
     block.release(dev)
+    bare_drop(v)
     put_vw(v, V_USED, 0)
     r
 }
@@ -2184,6 +2189,7 @@ fn unmount_gone(v: u64) -> u64 {
     block.forget(dev)
     block.release(dev)
     block.lost_reset(dev)
+    bare_drop(v)
     put_vw(v, V_USED, 0)
     0
 }
@@ -3285,6 +3291,7 @@ fn bfree(v: u64, b: u64) {
         return
     }
     w8(a + k / 8, byte & !(1 << (k % 8)))
+    bare_clear(v, g)
     dirty(v, bm, C_MAP, a)
     counts(v, g, GD_FREE_BLOCKS, SB_FREE_BLOCKS, true)
     bump(v, V_BFREE)
@@ -3310,6 +3317,7 @@ fn release_block(v: u64, b: u64) {
         return
     }
     w8(a + k / 8, byte & !(1 << (k % 8)))
+    bare_clear(v, g)
     dirty(v, bm, C_MAP, a)
     counts(v, g, GD_FREE_BLOCKS, SB_FREE_BLOCKS, true)
     bump(v, V_BFREE)
@@ -6270,71 +6278,188 @@ fn xw_free_at(v: u64, b: u64, p: u64) -> bool {
     both & (1 << (k % 8)) == 0
 }
 
+// --- groups with no long free run -------------------------------------------------------
+//
+// A new extent wants XW_RUN free blocks in a row, anywhere on the volume, before it takes a shorter piece. Where free
+// space is in pieces no group has them, and the search went through every bitmap for each extent. So a group found to have
+// no such run is noted, one bit a group, and passed by until a block of it is given back.
+//
+// When a note holds: a block can be taken when its bit is clear in the group's bitmap and in kernel/journal's kept bitmap
+// (`journal.guard`). Taking blocks makes no run. Each place that clears a bit takes the group's note away (`bare_clear`:
+// `bfree`, `release_block`, `xw_give`). A kept bitmap that is dropped or loses bits, by any commit, can make a run too, so
+// no group is noted while it has one: a kept bitmap begins only where a block is freed, which took the note away. Nor is a
+// group noted whose bitmap could not be read. A program that writes to the disk below a mounted volume can only make the
+// search pass a run by.
+
+const BARE_BITS: u64 = PAGE * 8 // the groups one frame has notes for
+const ALL_BARE: u64 = 0xffffffffffffffff
+
+/// The 64 notes that group `g`'s is one of: their address, their frames had first when `make`; 0 when there are none.
+fn bare_word(v: u64, g: u64, make: bool) -> u64 {
+    if vw(v, V_BARE) == 0 {
+        if !make {
+            return 0
+        }
+        put_vw(v, V_BARE, frame())
+    }
+    let k = g / BARE_BITS
+    if vw(v, V_BARE) == 0 || k >= PAGE / 8 {
+        return 0 // no frame to be had: the group is looked through each time (2^32 blocks are 131072 groups: 4 frames)
+    }
+    let at = vw(v, V_BARE) + frames.hhdm() + k * 8
+    if hr64(at) == 0 && make {
+        hw64(at, frame())
+    }
+    if hr64(at) == 0 { 0 } else { hr64(at) + frames.hhdm() + g % BARE_BITS / 64 * 8 }
+}
+
+fn bare(v: u64, g: u64) -> bool {
+    let w = bare_word(v, g, false)
+    w != 0 && hr64(w) & (1 << (g % 64)) != 0
+}
+
+/// Group `g` has no XW_RUN free blocks in a row.
+fn bare_note(v: u64, g: u64) {
+    let w = bare_word(v, g, true)
+    if w != 0 && hr64(w) & (1 << (g % 64)) == 0 {
+        hw64(w, hr64(w) | (1 << (g % 64)))
+        bump(v, V_BARES)
+    }
+}
+
+/// A block of group `g` is free again: the group is looked through again.
+fn bare_clear(v: u64, g: u64) {
+    let w = bare_word(v, g, false)
+    if w != 0 && hr64(w) & (1 << (g % 64)) != 0 {
+        hw64(w, hr64(w) & !(1 << (g % 64)))
+        put_vw(v, V_BARES, vw(v, V_BARES) - 1)
+    }
+}
+
+/// The volume goes: its notes' frames given back.
+fn bare_drop(v: u64) {
+    let pa = vw(v, V_BARE)
+    var k: u64 = 0
+    while pa != 0 && k < PAGE / 8 {
+        let f = hr64(pa + frames.hhdm() + k * 8)
+        if f != 0 {
+            frames.free(f)
+        }
+        k += 1
+    }
+    if pa != 0 {
+        frames.free(pa)
+    }
+    put_vw(v, V_BARE, 0)
+    put_vw(v, V_BARES, 0)
+}
+
+/// The bits set in bitmap `a` or in kept bitmap `gu` (0 none), 64 of them from bit `k`, a multiple of 64.
+fn used64(a: u64, gu: u64, k: u64) -> u64 {
+    hr64(a + k / 8) | (if gu != 0 { hr64(gu + k / 8) } else { 0 })
+}
+
+/// From bit `k` of the bitmaps `a` and `gu`, at most to bit `n`: the first that is free (`free`), or in use.
+fn next_bit(a: u64, gu: u64, k: u64, n: u64, free: bool) -> u64 {
+    let pass: u64 = if free { ALL_BARE } else { 0 }
+    var i = k
+    while i < n {
+        let w = used64(a, gu, i - i % 64)
+        if i % 64 == 0 && w == pass {
+            i += 64
+            continue
+        }
+        if ((w >> (i % 64)) & 1 == 0) == free {
+            return i
+        }
+        i += 1
+    }
+    n
+}
+
 /// The first bit of group g's `n` from bit `from` whose block is free with `want` free blocks from it
-/// (all in the group), or n.
+/// (all in the group), or n; n + 1 when its bitmap could not be read. The bitmap is looked up once, and no other block
+/// while its address is in use.
 fn xw_scan(v: u64, g: u64, from: u64, n: u64, want: u64, p: u64) -> u64 {
     let gs = vw(v, V_FIRST) + g * vw(v, V_BPG)
     let bm = gd_word(v, g, GD_BBITMAP)
     let gu = journal.guard(v, g)
-    var k = from
-    while k < n {
-        let a = get(v, bm)
-        if a == 0 {
-            return n
-        }
-        let both = if gu != 0 { r8(a + k / 8) | r8(gu + k / 8) } else { r8(a + k / 8) }
-        if both == 0xff && k % 8 == 0 {
-            k += 8
+    let a = if bm == 0 { 0 } else { get(v, bm) }
+    if a == 0 {
+        return n + 1
+    }
+    var k = next_bit(a, gu, from, n, true)
+    while k + want <= n {
+        let end = next_bit(a, gu, k, k + want, false)
+        if end < k + want {
+            k = next_bit(a, gu, end, n, true)
             continue
         }
-        if both & (1 << (k % 8)) != 0 {
-            k += 1
-            continue
-        }
-        var j: u64 = 0
-        var ok = true
-        while ok && j < want {
-            if k + j >= n || !xw_free_at(v, gs + k + j, p) {
-                ok = false
-            } else {
-                j += 1
-            }
+        // what the bitmap says, and as `xw_free_at` asks: never the volume's metadata, its journal or a block of this step
+        var i: u64 = 0
+        var ok = !meta(v, gs + k, want) && !journal.holds(v, gs + k, want)
+        while ok && i < want {
+            ok = !xw_chosen(p, gs + k + i)
+            i += 1
         }
         if ok {
             return k
         }
-        k += if j > 0 { j } else { 1 }
+        k = next_bit(a, gu, k + 1, n, true)
     }
     n
 }
 
 /// A free block at or after `goal`, round the volume: the first with `run` free blocks from it in its
 /// group when there is one, else the first free one. Its number, or 0 when the volume has none.
+/// For a run of XW_RUN the groups noted to have none are passed by, and those with fewer free blocks by their descriptor.
+/// The one block is looked for in every group whatever its count says: a count found wrong never makes a volume full.
 fn xw_find(v: u64, goal: u64, run: u64, p: u64) -> u64 {
     let first = vw(v, V_FIRST)
     let bpg = vw(v, V_BPG)
     let groups = vw(v, V_GROUPS)
     let at = if goal >= first && goal < vw(v, V_BLOCKS) { goal } else { first }
+    // a step that has chosen blocks finds fewer than there are: nothing is noted from it
+    let notes = run == XW_RUN && r32(p + XW_Q) == 0 && r32(p + XW_N) == 0
     var want = run
-    var pass: u64 = 0
-    while pass < 2 {
+    while want != 0 {
         var g = (at - first) / bpg
         var from = (at - first) % bpg
-        var tried: u64 = 0
+        var tried = if want == XW_RUN && vw(v, V_BARES) >= groups { groups + 1 } else { 0 } // every group noted
         while tried <= groups {
+            if want == XW_RUN && g % 64 == 0 && g + 64 <= groups {
+                let w = bare_word(v, g, false)
+                if w != 0 && hr64(w) == ALL_BARE {
+                    g = (g + 64) % groups
+                    from = 0
+                    tried += 64
+                    continue
+                }
+            }
             let n = group_blocks(v, g)
-            let k = xw_scan(v, g, from, n, want, p)
+            var k = n + 1
+            if want != XW_RUN || (!bare(v, g) && xw_count_of(v, g) >= want) {
+                k = xw_scan(v, g, from, n, want, p)
+            }
             if k < n {
                 return first + g * bpg + k
+            }
+            if notes && want == XW_RUN && k == n && from == 0 && journal.guard(v, g) == 0 {
+                bare_note(v, g)
             }
             g = (g + 1) % groups
             from = 0
             tried += 1
         }
-        want = 1
-        pass += 1
+        want = if want > 1 { 1 } else { 0 }
     }
     0
+}
+
+/// Group g's free blocks as its descriptor has them, those the running transaction freed among them; 0 when it cannot be read.
+fn xw_count_of(v: u64, g: u64) -> u64 {
+    let a = gd(v, g)
+    if a == 0 { 0 } else { r16(a + GD_FREE_BLOCKS) }
 }
 
 /// Where a file's new extent looks first when it has no extent before the block: the allocation cursor,
@@ -6507,6 +6632,7 @@ fn xw_give(v: u64, tok: u64, b: u64) -> u64 {
         return 0
     }
     w8(a + k / 8, bits & !(1 << (k % 8)))
+    bare_clear(v, g)
     bump(v, V_BFREE)
     xw_count(v, tok, g, true)
 }

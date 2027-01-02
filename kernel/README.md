@@ -2205,6 +2205,12 @@ had. Now `kernel/ext2`'s `walk` follows the map without reading, names the first
   follow it for every block, as before: they keep nothing, and that is what keeps the map's buffers from the clock hand.
   The answer only says what to ask for: the bytes are copied through the map block by block, as before. The run after it
   is read from the same table when it is there (`next_run`), so a file in which no two blocks adjoin costs one look a block.
+- A new extent takes the first 128 free blocks in a row on the volume, else the nearest free block (`xw_find`). A group
+  found to have no such run is noted, a bit a group, and passed by until one of its blocks is given back, so what a block
+  costs does not grow with the volume when the free space is in pieces. No group is noted while kernel/journal keeps a
+  bitmap for it (a block freed there is not free before the commit), nor one whose bitmap could not be read.
+  `tests/mpx6-ext2.d/find-same.py` runs these functions beside the search as it was. A program that writes to the disk
+  below a mounted volume can make the search pass a run by, never take a block in use.
 - A write waits the same way, at its start, for the inode and the tables it goes through (`write_lacks`), and keeps them over
   its wait for room. It starts again after every request it waits for, some 16 times for a call of 64 KiB, so what it looks up
   at a start counts: it holds what it keeps over all its waits (`hold`), and the next write to the same part of the file

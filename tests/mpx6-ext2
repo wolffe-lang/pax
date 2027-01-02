@@ -172,6 +172,11 @@
 #      either an error or, after the machine is ended and the journal
 #      replayed, every page as written. e2fsck clean. Its self-test (the
 #      judges, no boot) first. The Linux controls and the copies run by hand.
+#   E20 (every tier of rows) a copy into a volume whose free space is in
+#      pieces costs no more a block on a larger volume: tests/mpx6-ext2.d/
+#      pieces-row's rows for pieces of 1 and 8 blocks on the first tier's
+#      kernel, BIOS, and, with no guest, kernel/ext2's search for a free block
+#      beside the one before it. The rows beside Linux run by hand.
 #   E19 (every tier of rows) ordinary calls that make, link, rename, shorten
 #      and remove answer as they should: tests/mpx6-ext2.d/plain-calls.py's
 #      PAX rows on the first tier's kernel, BIOS, with nothing synced between
@@ -1072,6 +1077,20 @@ elif bash "$D/full-cache-row" run "$cw" CF-map-ext4 CF-map-ext3 CF-nospace-ext4 
     say "PASS E18 $cut_tier bios: a page written through a shared mapping that gets no block is said by msync, ext4 and ext3"
 else
     bad "E18 $cut_tier bios: full-cache-row (its named rows above)"
+fi
+# --- a copy into free space in pieces (E20) --------------------------------------
+fw=$PAX_BUILD/mpx6-ext2-pieces
+rm -rf "$fw" && mkdir -p "$fw"
+if ! bash "$D/pieces-row" same; then
+    bad "E20: the search for a free block (its named rows above)"
+elif [ ! -f "$k" ]; then
+    bad "E20: no $cut_tier kernel at $k"
+elif ! bash "$D/pieces-row" build "$fw" "$k" > "$fw.build.log" 2>&1; then
+    bad "E20 build: $(tail -n 3 "$fw.build.log" | tr '\n' '|')"
+elif bash "$D/pieces-row" run "$fw" FP-cost-1-384 FP-cost-8-768; then
+    say "PASS E20 $cut_tier bios: a copy into free space in pieces of 1 and 8 blocks is whole, and what a block costs does not grow with the volume"
+else
+    bad "E20 $cut_tier bios: pieces-row (its named rows above)"
 fi
 # --- ordinary calls that change names and sizes (E19) ----------------------------
 pw=$PAX_BUILD/mpx6-ext2-plain-calls
