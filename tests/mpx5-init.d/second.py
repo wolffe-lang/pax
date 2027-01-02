@@ -31,8 +31,10 @@ picture of the screen.
   login-off     `pax.vts=1`: the key does nothing, and there is one login.
   login-old     the same, asked of a kernel or a pid 1 from before this (--rows second-old, not with every other row).
 
+PAX_SECOND_BOOTS names the boots to run (`second second-cut`); empty, every one.
 `second.py --selftest` plays the rows against a model of a machine that serves the terminals and one that does not.
 """
+import os
 import re
 import runpy
 import shutil
@@ -631,7 +633,10 @@ OLD = (('second-old', 'quiet', (('login-old', off),)),)
 def boots(module, work, old=False):
     global R
     R = module
+    wanted = os.environ.get('PAX_SECOND_BOOTS', '').split()
     for name, cmdline, rows in OLD if old else BOOTS:
+        if wanted and name not in wanted:
+            continue
         con = g = None
         try:
             con = R.Console(R.ARGS.out / ('boot-' + name), R.iso(work, name, cmdline), seat=True)
@@ -649,7 +654,7 @@ def boots(module, work, old=False):
                 g.mon.close()
             if con:
                 con.quit()
-    if old:
+    if old or wanted and 'second-cut' not in wanted:
         return
     if not all(shutil.which(t) for t in ('mke2fs', 'debugfs', 'e2fsck')):
         R.say('SKIPPED LOUDLY login-cut: no mke2fs, debugfs or e2fsck on this host')
