@@ -478,3 +478,9 @@ pub fn journal_sequence(v: u64) -> u64 {
 pub fn journal_size(v: u64) -> u64 {
     journal.size(v)
 }
+
+/// The most ticks a due journal boundary waited for its locked entry since the boot, over every volume, and whether one
+/// is due now (/proc/pax-cpus' `journal due-longest` line).
+pub fn journal_due_longest() -> (u64, u64) {
+    journal.due_longest()
+}

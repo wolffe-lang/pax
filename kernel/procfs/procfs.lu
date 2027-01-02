@@ -132,7 +132,6 @@ use frames
 use fstab
 use heap
 use identity
-use journal
 use klock
 use kmsg
 use latency
@@ -1454,7 +1453,7 @@ fn fa_sum(off: u64) -> u64 {
 /// waiting W`: the count table of private futex waiters and the threads
 /// found waiting on one (kernel/sched's `fcount_snapshot`); and `journal
 /// due-longest N due-now W`: the most ticks a due journal boundary waited
-/// (kernel/journal's `due_longest`), and whether one is due.
+/// (kernel/volume's `journal_due_longest`), and whether one is due.
 fn paxcpus(base: u64) -> u64 {
     var n = put_s(base, 0, "available ")
     if cpus.valid() { n = put_dec(base, n, cpus.available()) }
@@ -1538,7 +1537,7 @@ fn paxcpus(base: u64) -> u64 {
     n = put_dec(base, n, counted)
     n = put_s(base, n, " waiting ")
     n = put_dec(base, n, waiting)
-    let (due_most, due_now) = journal.due_longest()
+    let (due_most, due_now) = volume.journal_due_longest()
     n = put_s(base, n, "\njournal due-longest ")
     n = put_dec(base, n, due_most)
     n = put_s(base, n, " due-now ")
