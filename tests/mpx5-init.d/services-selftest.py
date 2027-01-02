@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""tests/mpx5-init.d/services-selftest.py — the service rows (I30-I41, services.py) against a simulated machine,
+"""tests/mpx5-init.d/services-selftest.py — the service rows (I30-I44, services.py) against a simulated machine,
 no QEMU: what each case's boot would write, and what its shell would answer to the commands the rows type.
 
-Five shapes of the machine:
+Six shapes of the machine:
   trunk  init reads no choice and runs every hook: red at every row that wants alpha or a line of init's;
   head   init as it should be: every row green;
-  plant  init never starts alpha again: I31 alone red;
+  plant  init never starts alpha again: I31 red, and I42 and I43, which wait for it;
   stuck  init as it should be, but alpha does not end at SIGTERM: I35 alone red;
+  waits  init as it should be, but it does nothing else while it hangs up a session or pauses: I42, I43 and
+         I44 alone red;
   blind  init as it should be, but /proc lists no process: every row that asks who runs is red, the ones that want
          no alpha too.
 And the driver's `quit` against a stand-in for QEMU's monitor (monitor.py).
@@ -35,6 +37,7 @@ rows, services = load('rows'), load('services')
 services.R = rows
 services.QUIET = services.HOLD = services.AGAIN = 0
 ALPHA = 9
+BUILTIN = 'echo exit if then else fi for do done while read kill'.split()
 
 
 def stat(pid, name, ppid, pgid, sid, start):
@@ -73,7 +76,9 @@ class Machine:
         units = self.kind in ('later', 'exits1', 'exits2')
         kept = False
         if mode == 'alpha':
-            if self.kind == 'none':
+            if self.kind == 'late':
+                pass
+            elif self.kind == 'none':
                 self.out("init: there is no /bin/alpha; the boot's hooks run\n")
             elif self.kind == 'plain':
                 self.out("init: /bin/alpha not started (denied); the boot's hooks run\n")
@@ -118,6 +123,8 @@ class Machine:
         return m
 
     def type(self, line):
+        if self.at == 'shell':
+            self.known(line)
         if self.at == 'name':
             self.out(line + '\n' + ('Password: ' if line else 'pax login: '))
             self.at = 'password' if line else 'name'
@@ -125,6 +132,28 @@ class Machine:
             assert line == rows.PASSWORDS['root']
             self.out('\n$ ')
             self.at = 'shell'
+        elif line == ': > /run/refuse; while [ ! -f /run/late.ran ]; do sleep 1; done; exit':
+            self.replaced = ['local', 'shipped']
+            self.out(line + "\ninit: /bin/alpha ended with status 1 at its start; the boot's hooks run\n")
+            if self.shape in ('waits', 'trunk'):
+                self.out('init: /etc/pax-boot.d/shipped still runs after 10 s; left running\n')
+            self.out('pax login: ')
+            self.at = 'name'
+        elif 'waits ' in line:
+            hangup = line.startswith('waits stay & ')
+            assert line == '%swaits %s /run/waits %d; exit' % ('waits stay & ' if hangup else '', 'hangup' if hangup else 'pause', self.pid)
+            late = self.shape in ('waits', 'plant')
+            if hangup:
+                self.out('init: the session of pid 7: SIGKILL to 1 of 1 still there 2000 ms after its SIGHUP\n')
+                self.waits = '0 leader 7\n1 killed-alpha 9\n%s%d orphans 30 unreaped 0 longest 25\nover\n' % (
+                    '2015 stay-gone 20\n2040 login 41\n2045 alpha 40\n' if late else '1020 alpha 40\n2015 stay-gone 20\n2040 login 41\n', 2600)
+            else:
+                self.out('init: /bin/login ended within 2 s of its start; again in 2 s\n')
+                self.waits = ('0 leader 7\n30 login 30\n31 killed-login 30\n1090 login 31\n1091 killed-login 31\n1091 killed-alpha 9\n'
+                              '%s3600 orphans 36 unreaped 0 longest 55\nover\n' % (
+                                  '3110 login 32\n3115 alpha 40\n' if late else '2110 alpha 40\n3110 login 32\n'))
+            self.out('pax login: ')
+            self.at = 'name'
         elif line == 'reboot -h':
             self.out(line + '\n')
             if self.pid:
@@ -137,7 +166,12 @@ class Machine:
         else:
             raise AssertionError('typed %r' % line)
 
+    def known(self, line):
+        for w in re.findall(r'(?:^|[;&|] *|do |then )([a-z][a-z-]*)(?= |$)', line):
+            assert w in BUILTIN or w in services.NEEDS, 'these boots have no %s' % w
+
     def command(self, line, n, timeout=120):
+        self.known(line)
         if line == 'cat /proc/cmdline':
             return self.cmdline_text + '\n'
         if line.startswith('for d in /proc/'):
@@ -148,6 +182,11 @@ class Machine:
             return 'hook\n'
         if line.startswith('if [ -f /var/log/replaced.calls ]'):
             return ''.join(r + '\n' for r in self.replaced)
+        if line == ': > /run/go':
+            self.out('late: over\n')
+            return ''
+        if line == 'cat /run/waits':
+            return self.waits
         if line == 'cat /run/alpha-state':
             return self.state + '\n' if self.state else 'cat: /run/alpha-state: No such file or directory\n'
         if line == "tr '\\0' ' ' < /proc/1/cmdline; echo":
@@ -187,17 +226,18 @@ def take(shape):
         for case in services.cases():
             services.judge(Machine(shape, case), case, book)
         book.close()
-    lines = said.getvalue().splitlines()
+    lines = [l for l in said.getvalue().splitlines() if ' timeline: ' not in l]
     return set(rows.FAILS), len(lines), lines
 
 
 ALL = set(services.PARTS)
 WANT = {
-    'trunk': {'I30', 'I31', 'I32', 'I33', 'I35', 'I36', 'I37', 'I38', 'I40'},
+    'trunk': {'I30', 'I31', 'I32', 'I33', 'I35', 'I36', 'I37', 'I38', 'I40', 'I42', 'I43', 'I44'},
     'head': set(),
-    'plant': {'I31'},
+    'plant': {'I31', 'I42', 'I43'},
+    'waits': {'I42', 'I43', 'I44'},
     'stuck': {'I35'},
-    'blind': ALL - {'I37', 'I38', 'I39'},
+    'blind': ALL - {'I37', 'I38', 'I39', 'I44'},
 }
 bad = 0
 for shape, want in WANT.items():

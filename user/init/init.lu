@@ -88,6 +88,21 @@
 //!    as a server does) is not touched; it is init's child once its parent
 //!    ends, and init reaps it when it ends. Then the loop starts again:
 //!    `HOST login:`.
+//! 8. The other text terminals (/dev/tty2 and on, when the kernel has any)
+//!    are served as 7 serves the console, each from its first use: a login
+//!    starts on a terminal when it is shown and has none, and after a
+//!    session's end only if it is shown still. Which one is shown is what
+//!    /sys/class/tty/tty0/active says; a child of pid 1 sleeps in poll(2)
+//!    on that file and ends at a change, which wakes wait4(2). A terminal's
+//!    modes, owner and mode are the kernel's own, new with each session.
+//!    While pid 1 has the file open, the kernel makes a terminal at its key;
+//!    with an older kernel there is no such file and the console is all.
+//!
+//! Nothing in 7 waits inside a call: a session's hangup, the pause before
+//! the next start, alpha's next start and a hook that runs late are states
+//! with a time each (`Terminal`, `Keeper`, `Hooks`), and one loop sleeps in
+//! wait4(2) for any child, or looks again every 50 ms (20 ms during a
+//! hangup) while one of them is due. None waits for another.
 //!
 //! A session that ends within 2 s of its start makes the next start wait,
 //! 1 s doubling to 60 s, with one line (a missing /bin/login never spins
@@ -119,6 +134,18 @@ extern "c" fn init_tcsave(fd: int) -> int
 extern "c" fn init_tcrestore(fd: int) -> int
 extern "c" fn init_mount_run() -> int
 extern "c" fn init_reboot(cmd: int) -> int
+extern "c" fn init_active() -> int
+extern "c" fn init_await(fd: int) -> int
+extern "c" fn init_proc_open(pid: int) -> int
+extern "c" fn init_proc_list(fd: int) -> int
+extern "c" fn init_proc_list_byte(i: int) -> int
+extern "c" fn init_proc_text(fd: int) -> int
+extern "c" fn init_proc_text_byte(i: int) -> int
+extern "c" fn init_proc_close(fd: int) -> int
+extern "c" fn init_look(fd: int) -> int
+extern "c" fn init_look_byte(i: int) -> int
+extern "c" fn init_tty_byte(i: int, b: int)
+extern "c" fn init_take() -> int
 extern "c" fn init_uname() -> int
 extern "c" fn init_uname_byte(i: int) -> int
 
@@ -194,6 +221,20 @@ fn mount_run() -> int {
     unsafe { init_mount_run() }
 }
 
+/// The file of the terminal shown, close-on-exec, or a negative errno.
+fn active_open() -> int {
+    // # Safety: as above; the path is init.S's own.
+    unsafe { init_active() }
+}
+
+/// A child that sleeps until the terminal shown changes and then ends: its
+/// pid, or a negative errno.
+fn active_await(fd: int) -> int {
+    // # Safety: as above; the child runs init.S's own code alone, on a copy
+    // of this stack, and never returns from it.
+    unsafe { init_await(fd) }
+}
+
 /// The kernel's release, uname(2)'s third field (init.S keeps the
 /// utsname), or "" when uname fails.
 fn kernel_release() -> str {
@@ -238,60 +279,340 @@ fn main() -> int {
     if services_mode() == "alpha" {
         k = alpha_first()
     }
-    boot_hooks(if k.on then HOOKS_NO_UNIT else HOOKS_ALL)
+    var h = Hooks { paths: List[str](), at: 0, late: false, pid: 0, until: 0 }
+    hooks_add(mut h, if k.on then HOOKS_NO_UNIT else HOOKS_ALL)
+    hooks_first(mut h, mut k)
     if k.on {
-        reap(mut k) // a refusal at its start is seen here, before the first login, when the hooks took as long
+        reap(mut h, mut k) // a refusal at its start is seen here, before the first login, when the hooks took as long
+        hooks_first(mut h, mut k)
     }
     let _dropped = ioctl(0, TIOCNOTTY, 0)
-    var pause = 0
+    var ts = [terminal(1)]
+    var w = Watch { woken: -1, ask: -1, new: 0, pid: 0, began: 0, due: 0, pause: 0 }
+    if fs_exists("/dev/tty2") {
+        w.woken = active_open()
+        w.ask = active_open()
+    }
+    // What a turn reads and says is gone with its region; what outlives it
+    // is plain numbers, and is made here, or pid 1 would grow for ever.
     loop {
-        console_back(saved)
-        let t0 = now_ms()
-        let leader = start(prog)
-        if leader > 0 {
-            let st = wait_for(leader, mut k)
-            session_end(line, leader, st)
-            hang_up(leader, mut k)
+        if h.late {
+            h.late = false
+            hooks_add(mut h, HOOKS_UNIT)
         }
-        if now_ms() - t0 < QUICK_MS {
-            pause = if pause == 0 then 1000 else pause * 2
-            if pause > PAUSE_MAX_MS {
-                pause = PAUSE_MAX_MS
-            }
-            print("init: {prog[0]} ended within {QUICK_MS / 1000} s of its start; again in {pause / 1000} s")
-            nap(pause, mut k)
-        } else {
-            pause = 0
+        if w.new > 0 {
+            keep(mut ts, w.new)
+            w.new = 0
+        }
+        region turn {
+            one_turn(mut ts, mut w, mut h, mut k, prog, line, saved)
         }
     }
+}
+
+/// What is due for the hooks, alpha, the watcher and each terminal, then
+/// one wait: for any child, or until something is due.
+fn one_turn(
+    mut ts: List[Terminal],
+    mut w: Watch,
+    mut h: Hooks,
+    mut k: Keeper,
+    prog: List[str],
+    line: str,
+    saved: bool,
+) {
+    alpha_due(mut k)
+    var look = if hooks_step(mut h) || k.due > 0 then LOOK_MS else 0
+    look = sooner(look, watch_step(mut w, ts))
+    for i in 0..ts.len {
+        look = sooner(look, serve(mut ts[i], prog, saved, w.ask))
+    }
+    if w.new > 0 {
+        return // its line in the table comes before any wait
+    }
+    let p = wait(-1, if look > 0 then WNOHANG else 0)
+    if p > 0 {
+        let st = status()
+        var led = false
+        for i in 0..ts.len {
+            if ts[i].state == RUNS && p == ts[i].leader {
+                leader_ended(mut ts[i], line, st)
+                led = true
+            }
+        }
+        if p == w.pid {
+            watch_ended(mut w, st)
+        } else if !led {
+            ended(p, st, mut h, mut k)
+        }
+    } else if p == 0 {
+        time_sleep_ms(look)
+    } else {
+        for i in 0..ts.len {
+            if p == 0 - ECHILD && ts[i].state == RUNS {
+                leader_ended(mut ts[i], line, -1)
+            }
+        }
+        time_sleep_ms(if look > 0 then look else 100)
+    }
+}
+
+/// Terminal `n` in the table, where one that is gone was, or after them.
+fn keep(mut ts: List[Terminal], n: int) {
+    for i in 0..ts.len {
+        if ts[i].state == GONE {
+            ts[i].number = n
+            ts[i].state = STARTS
+            ts[i].due = 0
+            ts[i].pause = 0
+            return
+        }
+    }
+    (mut ts).push(terminal(n))
+}
+
+/// The shorter of two waits, 0 being none.
+fn sooner(a: int, b: int) -> int {
+    if a == 0 || (b > 0 && b < a) then b else a
+}
+
+/// Terminals nobody has opened (the module's 8): the two open files of the
+/// terminal shown, one the watcher is woken by (`woken`), one only asked
+/// (`ask`), for a read takes the notice of a change away from its own file;
+/// -1 each when there are no more terminals than the console. A terminal
+/// that is shown and not in the table yet (`new`, 0 none). The watcher's
+/// pid, when it began, and when the next is due after one that was ended.
+struct Watch {
+    woken: int,
+    ask: int,
+    new: int,
+    pid: int,
+    began: int,
+    due: int,
+    pause: int,
+}
+
+/// The number of the terminal shown, read from `fd` (`ttyN` and a newline);
+/// 0 when it cannot be. `fd` is the system's own number, which no `fs_`
+/// call takes: those number the files they opened themselves.
+fn shown(fd: int) -> int {
+    // # Safety: as above; at most 16 bytes go to init.S's own buffer.
+    let n = unsafe { init_look(fd) }
+    var v = 0
+    for i in 3..n {
+        // # Safety: i < n <= 16, inside that buffer.
+        let d = unsafe { init_look_byte(i) } - 48
+        if d < 0 || d > 9 {
+            return if d == 10 - 48 && i == n - 1 then v else 0
+        }
+        v = v * 10 + d
+    }
+    0
+}
+
+/// With no watcher: a login for the terminal shown, when it has none, then
+/// a watcher. A change after the read wakes it at once, so none is lost.
+/// How many ms until this must be looked at again, 0 when it need not.
+fn watch_step(mut w: Watch, ts: List[Terminal]) -> int {
+    if w.woken < 0 || w.ask < 0 || w.pid > 0 {
+        return 0
+    }
+    if now_ms() < w.due {
+        return LOOK_MS
+    }
+    let n = shown(w.woken)
+    w.began = now_ms()
+    if n == 0 {
+        watch_later(mut w) // unread, the file would wake a watcher at once, for ever
+        return LOOK_MS
+    }
+    var served = n < 2
+    for i in 0..ts.len {
+        served = served || (ts[i].number == n && ts[i].state != GONE)
+    }
+    if !served {
+        w.new = n
+    }
+    let pid = active_await(w.woken)
+    if pid <= 0 {
+        watch_later(mut w)
+        return LOOK_MS
+    }
+    w.pid = pid
+    0
+}
+
+/// The watcher ended: with 0 for a change, and the next one is due now.
+fn watch_ended(mut w: Watch, st: int) {
+    w.pid = 0
+    if st == 0 {
+        w.due = 0
+        w.pause = 0
+    } else {
+        watch_later(mut w)
+    }
+}
+
+/// The next watcher after 1 s, doubling to PAUSE_MAX_MS while each ends
+/// within QUICK_MS of its start.
+fn watch_later(mut w: Watch) {
+    w.pause = if w.pause == 0 || now_ms() - w.began >= QUICK_MS then 1000 else w.pause * 2
+    if w.pause > PAUSE_MAX_MS {
+        w.pause = PAUSE_MAX_MS
+    }
+    w.due = now_ms() + w.pause
+}
+
+// A terminal's session is about to start (at `due`), runs, or ended with
+// processes still in it: these were sent SIGHUP, then SIGKILL. Each is a
+// state, and pid 1 sleeps in wait4 for any child or looks again after
+// LOOK_MS, so no terminal's wait is another's, nor alpha's, nor a hook's.
+const STARTS: int = 0
+const RUNS: int = 1
+const HANGS_UP: int = 2
+const KILLS: int = 3
+const GONE: int = 4
+const LOOK_MS: int = 50
+const LOOK_SOON_MS: int = 20
+
+/// A terminal and the session on it: its number, 1 the console, the
+/// session's leader and when it began, when the state is over, the pause
+/// after a session that ended at once, and how many processes its hangup
+/// and its SIGKILL met.
+struct Terminal {
+    number: int,
+    state: int,
+    leader: int,
+    began: int,
+    due: int,
+    pause: int,
+    hung: int,
+    killed: int,
+}
+
+fn terminal(n: int) -> Terminal {
+    Terminal {
+        number: n,
+        state: STARTS,
+        leader: 0,
+        began: 0,
+        due: 0,
+        pause: 0,
+        hung: 0,
+        killed: 0,
+    }
+}
+
+/// What terminal `t` is due for now; then how many ms until it must be
+/// looked at again, 0 when only its leader's end matters. A session starts
+/// on another terminal than the console only while that one is shown.
+fn serve(mut t: Terminal, prog: List[str], saved: bool, ask: int) -> int {
+    if t.state == HANGS_UP || t.state == KILLS {
+        let left = members(t.leader)
+        let over = now_ms() >= t.due
+        if left.len > 0 && t.state == HANGS_UP && over {
+            for p in left {
+                let _k = kill(p, SIGKILL)
+            }
+            t.killed = left.len
+            t.state = KILLS
+            t.due = now_ms() + KILL_MS
+            return LOOK_SOON_MS
+        }
+        if left.len > 0 && !over {
+            return LOOK_SOON_MS
+        }
+        if t.state == KILLS {
+            say(
+                t.number,
+                "init: the session of pid {t.leader}: SIGKILL to {t.killed} of {t.hung} still there {HANGUP_MS} ms after its SIGHUP",
+            )
+        }
+        session_over(mut t, prog)
+    }
+    if t.state == STARTS && now_ms() >= t.due && t.number > 1 && shown(ask) != t.number {
+        t.state = GONE
+        return 0
+    }
+    if t.state == STARTS && now_ms() >= t.due {
+        if t.number == 1 {
+            console_back(saved)
+        }
+        t.began = now_ms()
+        t.leader = start(prog, t.number)
+        if t.leader > 0 {
+            t.state = RUNS
+        } else {
+            session_over(mut t, prog)
+        }
+    }
+    if t.state == STARTS then LOOK_MS else 0
+}
+
+/// The leader of `t`'s session ended with wait status `st` (-1: no child
+/// was left to wait for): the login records, then SIGHUP and SIGCONT to
+/// every process still in the session.
+fn leader_ended(mut t: Terminal, console: str, st: int) {
+    session_end(if t.number == 1 then console else "tty{t.number}", t.leader, st)
+    let left = members(t.leader)
+    for p in left {
+        let _h = kill(p, SIGHUP)
+        let _c = kill(p, SIGCONT)
+    }
+    t.hung = left.len
+    t.state = HANGS_UP
+    t.due = now_ms() + HANGUP_MS
+}
+
+/// A line about terminal `n`: on the console for the console's own, which
+/// has no session then; else a notice in the kernel's log, for somebody
+/// else may be at work on the console.
+fn say(n: int, line: str) {
+    if n == 1 {
+        print(line)
+        return
+    }
+    let fd = fs_open_mode("/dev/kmsg", 2) else |_| {
+        return
+    }
+    fs_write(fd, "<5>{line}\n") else |_| {
+    }
+    close_fd(fd)
+}
+
+/// Nobody is left in `t`'s session: the next one starts, at once, or after
+/// a pause when this one was over within QUICK_MS of its start.
+fn session_over(mut t: Terminal, prog: List[str]) {
+    t.state = STARTS
+    t.due = 0
+    if now_ms() - t.began >= QUICK_MS {
+        t.pause = 0
+        return
+    }
+    t.pause = if t.pause == 0 then 1000 else t.pause * 2
+    if t.pause > PAUSE_MAX_MS {
+        t.pause = PAUSE_MAX_MS
+    }
+    t.due = now_ms() + t.pause
+    let on = if t.number > 1 then " on tty{t.number}" else ""
+    say(
+        t.number,
+        "init: {prog[0]}{on} ended within {QUICK_MS / 1000} s of its start; again in {t.pause / 1000} s",
+    )
 }
 
 fn now_ms() -> int {
     os_clock_ns() / 1000000
 }
 
-/// Sleep `ms`, reaping what ends meanwhile, alpha started again when due.
-fn nap(ms: int, mut k: Keeper) {
-    let until = now_ms() + ms
-    while now_ms() < until {
-        reap(mut k)
-        alpha_due(mut k)
-        time_sleep_ms(50)
-    }
-}
-
-/// Every child that has ended, reaped (an orphan handed to pid 1 among
-/// them; alpha's end read by the keeper); returns when none is left to
-/// reap now.
-fn reap(mut k: Keeper) {
+/// Every child that has ended by now, reaped.
+fn reap(mut h: Hooks, mut k: Keeper) {
     loop {
         let p = wait(-1, WNOHANG)
         if p <= 0 {
             return
         }
-        if p == k.pid {
-            alpha_ended(mut k, status())
-        }
+        ended(p, status(), mut h, mut k)
     }
 }
 
@@ -419,19 +740,27 @@ const HOOKS_ALL: int = 0
 const HOOKS_NO_UNIT: int = 1
 const HOOKS_UNIT: int = 2
 
-/// The boot's hooks: each file of /etc/pax-boot.d in name order, in a
-/// process group of its own, standard input /dev/null, waited for at most
-/// HOOK_MS: every one (HOOKS_ALL), those with no alpha unit of their name
+/// The boot's hooks, in order, the place of the next or of the one that runs
+/// (`at`; its `pid`, 0 none, until `until`), and whether those alpha was to
+/// start must join them (`late`): pid 1 steps through them (`hooks_step`) between
+/// its other work.
+struct Hooks {
+    paths: List[str],
+    at: int,
+    late: bool,
+    pid: int,
+    until: int,
+}
+
+/// The boot's hooks added to `h`: each file of /etc/pax-boot.d in name
+/// order, every one (HOOKS_ALL), those with no alpha unit of their name
 /// (HOOKS_NO_UNIT: alpha starts the others) or only those with one
-/// (HOOKS_UNIT: alpha refused at its start). A hook that cannot start, or
-/// ends other than 0, is one line on the console; the boot goes on either
-/// way.
-fn boot_hooks(which: int) {
-    var names = fs_read_dir(HOOK_DIR) else |_| {
+/// (HOOKS_UNIT: alpha refused at its start).
+fn hooks_add(mut h: Hooks, which: int) {
+    let names = fs_read_dir(HOOK_DIR) else |_| {
         return
     }
-    names = hook_order(names)
-    for n in names {
+    for n in hook_order(names) {
         let path = "{HOOK_DIR}/{n}"
         if n.starts_with(".") || !fs_is_file(path) {
             continue
@@ -439,39 +768,81 @@ fn boot_hooks(which: int) {
         if which != HOOKS_ALL && has_unit(n) != (which == HOOKS_UNIT) {
             continue
         }
+        (mut h.paths).push(path)
+    }
+}
+
+/// The hook that runs left to run after HOOK_MS, and the next one started,
+/// in a process group of its own, standard input /dev/null. A hook that
+/// cannot start is one line on the console; the boot goes on either way.
+/// Whether one runs now.
+fn hooks_step(mut h: Hooks) -> bool {
+    if h.pid > 0 && now_ms() >= h.until {
+        print("init: {h.paths[h.at]} still runs after {HOOK_MS / 1000} s; left running")
+        hook_over(mut h)
+    }
+    while h.pid == 0 && h.at < h.paths.len {
+        let path = h.paths[h.at]
         let null = fs_open("/dev/null") else |_| {
             print("init: {path}: no /dev/null; not run")
+            hook_over(mut h)
             continue
         }
-        let h = os_spawn_job(path, List[str](), [0, null], 0, -1, 0) else |e| {
-            fs_close(null) else |_| {
-            }
+        let job = os_spawn_job(path, List[str](), [0, null], 0, -1, 0) else |e| {
+            close_fd(null)
             print("init: {path}: not started ({e})")
+            hook_over(mut h)
             continue
         }
-        fs_close(null) else |_| {
+        close_fd(null)
+        h.pid = os_proc_pid(job) else 0
+        h.until = now_ms() + HOOK_MS
+        if h.pid <= 0 {
+            hook_over(mut h)
         }
-        let pid = os_proc_pid(h) else -1
-        let until = now_ms() + HOOK_MS
-        var ended = pid <= 0
-        while !ended && now_ms() < until {
-            let p = wait(pid, WNOHANG)
-            if p == pid {
-                ended = true
-                let st = status()
-                let code = if (st & 0x7f) == 0 then (st >> 8) & 0xff else 128 + (st & 0x7f)
-                if code != 0 {
-                    print("init: {path} ended with status {code}")
-                }
-            } else if p < 0 {
-                ended = true
-            } else {
-                time_sleep_ms(20)
-            }
+    }
+    h.pid > 0
+}
+
+/// The first hook of `h` is done with.
+fn hook_over(mut h: Hooks) {
+    h.at += 1
+    h.pid = 0
+}
+
+/// The hook that ran ended with wait status `st`: one line unless it is 0.
+fn hook_ended(mut h: Hooks, st: int) {
+    let code = if (st & 0x7f) == 0 then (st >> 8) & 0xff else 128 + (st & 0x7f)
+    if code != 0 {
+        print("init: {h.paths[h.at]} ended with status {code}")
+    }
+    hook_over(mut h)
+}
+
+/// Before the first login: every hook of `h` in turn.
+fn hooks_first(mut h: Hooks, mut k: Keeper) {
+    while hooks_step(mut h) || h.late {
+        if h.late {
+            h.late = false
+            hooks_add(mut h, HOOKS_UNIT)
+            continue
         }
-        if !ended {
-            print("init: {path} still runs after {HOOK_MS / 1000} s; left running")
+        let p = wait(-1, WNOHANG)
+        if p > 0 {
+            ended(p, status(), mut h, mut k)
+        } else {
+            time_sleep_ms(LOOK_SOON_MS)
         }
+    }
+}
+
+/// Child `p` ended with wait status `st`: a hook, alpha, or an orphan
+/// handed to pid 1, which is reaped and no more.
+fn ended(p: int, st: int, mut h: Hooks, mut k: Keeper) {
+    if p == h.pid {
+        hook_ended(mut h, st)
+    } else if p == k.pid {
+        alpha_ended(mut k, st, mut h)
     }
 }
 
@@ -525,15 +896,19 @@ fn console_back(saved: bool) {
     }
 }
 
-/// The session's program in a child that leads a new session with the
-/// console as its controlling terminal: the child's pid, or -1.
-fn start(prog: List[str]) -> int {
+/// The session's program in a child that leads a new session with terminal
+/// `n` as its controlling terminal and its descriptors 0, 1 and 2 (the
+/// console's are pid 1's own): the child's pid, or -1.
+fn start(prog: List[str], n: int) -> int {
     let (pid, _h) = os_fork() else |e| {
         print("init: {prog[0]}: no fork ({e})")
         return -1
     }
     if pid == 0 {
         let _s = setsid()
+        if n > 1 && !take_terminal("/dev/tty{n}") {
+            os_exit(127)
+        }
         let _t = ioctl(0, TIOCSCTTY, 1)
         os_exec(prog[0], prog, env_vars(), List[int]()) else |e| {
             eprint("init: {prog[0]}: not run ({e})")
@@ -543,27 +918,20 @@ fn start(prog: List[str]) -> int {
     pid
 }
 
-/// Wait until `leader` ends, reaping every other child as it ends (alpha's
-/// end read by the keeper, and alpha started again when due: the wait
-/// then looks every 50 ms instead of sleeping in the kernel): the leader's
-/// wait status, or -1 when there is no child left to wait for.
-fn wait_for(leader: int, mut k: Keeper) -> int {
-    loop {
-        alpha_due(mut k)
-        let p = wait(-1, if k.due > 0 then WNOHANG else 0)
-        if p == leader {
-            return status()
-        }
-        if p > 0 && p == k.pid {
-            alpha_ended(mut k, status())
-        } else if p == 0 {
-            time_sleep_ms(50)
-        } else if p == 0 - ECHILD {
-            return -1
-        } else if p < 0 {
-            time_sleep_ms(100)
-        }
+/// The terminal at `path` as descriptors 0, 1 and 2, in a session's child.
+fn take_terminal(path: str) -> bool {
+    let b = path.bytes()
+    for i in 0..b.len {
+        // # Safety: as above; a path of /dev/tty and a number is shorter
+        // than init.S's buffer, whose last byte stays 0.
+        unsafe { init_tty_byte(i, b[i] as int) }
     }
+    // # Safety: as above.
+    let r = unsafe { init_take() }
+    if r < 0 {
+        eprint("init: {path}: not opened ({r})")
+    }
+    r == 0
 }
 
 /// The console's line as login's records name it (`console`): what standard
@@ -607,63 +975,91 @@ fn session_end(line: str, leader: int, st: int) {
 }
 
 /// The processes in session `sid` that have not ended (/proc/PID/stat's
-/// sixth field; a zombie left out).
+/// sixth field; a zombie left out). Read through init.S's own buffers: this
+/// is asked at every logout and every 20 ms of a hangup, and what the
+/// runtime's own file calls keep of each listing is never given back.
 fn members(sid: int) -> List[int] {
     var out = List[int]()
-    let names = fs_read_dir("/proc") else |_| {
+    // # Safety: as above; the paths are init.S's own.
+    let dir = unsafe { init_proc_open(0) }
+    if dir < 0 {
         return out
     }
-    for n in names {
-        let pid = number(n)
-        if pid <= 1 {
-            continue
+    loop {
+        // # Safety: whole entries, at most 4096 bytes, in init.S's buffer.
+        let n = unsafe { init_proc_list(dir) }
+        if n <= 0 {
+            break
         }
-        let st = fs_read_text("/proc/{n}/stat") else ""
-        let at = st.rfind(")") else -1
-        if at < 0 || at + 2 >= st.len {
-            continue
-        }
-        let f = st[at + 2..].split(" ")
-        if f.len < 4 || f[0] == "Z" {
-            continue
-        }
-        if number(f[3]) == sid {
-            (mut out).push(pid)
+        var at = 0
+        while at < n {
+            // An entry: its length at 16, its name at 19.
+            let pid = list_number(at + 19)
+            if pid > 1 && session_of(pid) == sid {
+                (mut out).push(pid)
+            }
+            at += list_byte(at + 16) + list_byte(at + 17) * 256
         }
     }
+    // # Safety: as above.
+    let _c = unsafe { init_proc_close(dir) }
     out
 }
 
-/// The end of session `sid`: SIGHUP and SIGCONT to every process still in
-/// it; SIGKILL, HANGUP_MS later, to any still there (one line then).
-fn hang_up(sid: int, mut k: Keeper) {
-    let first = members(sid)
-    if first.len == 0 {
-        return
-    }
-    for p in first {
-        let _h = kill(p, SIGHUP)
-        let _c = kill(p, SIGCONT)
-    }
-    let until = now_ms() + HANGUP_MS
-    while now_ms() < until {
-        reap(mut k)
-        if members(sid).len == 0 {
-            return
+fn list_byte(i: int) -> int {
+    // # Safety: i is inside an entry the kernel wrote.
+    unsafe { init_proc_list_byte(i) }
+}
+
+/// The name at `i` of the listing as a number, or -1.
+fn list_number(i: int) -> int {
+    var v = 0
+    var at = i
+    while list_byte(at) != 0 {
+        let d = list_byte(at) - 48
+        if d < 0 || d > 9 {
+            return -1
         }
-        time_sleep_ms(20)
+        v = v * 10 + d
+        at += 1
     }
-    let left = members(sid)
-    for p in left {
-        let _k = kill(p, SIGKILL)
+    if at == i then -1 else v
+}
+
+/// The session of process `pid`; -1 when it has ended.
+fn session_of(pid: int) -> int {
+    // # Safety: as above.
+    let fd = unsafe { init_proc_open(pid) }
+    if fd < 0 {
+        return -1
     }
-    let gone = now_ms() + KILL_MS
-    while now_ms() < gone && members(sid).len != 0 {
-        reap(mut k)
-        time_sleep_ms(20)
+    // # Safety: at most 512 bytes go to init.S's own buffer.
+    let n = unsafe { init_proc_text(fd) }
+    // # Safety: as above.
+    let _c = unsafe { init_proc_close(fd) }
+    var at = n - 1
+    while at >= 0 && text_byte(at) != 41 {
+        at -= 1 // the name may hold a `)`: the last one ends it
     }
-    reap(mut k)
-    print("init: the session of pid {sid}: SIGKILL to {left.len} of {first.len} still there {HANGUP_MS} ms after its SIGHUP")
+    if at < 0 || at + 2 >= n || text_byte(at + 2) == 90 {
+        return -1
+    }
+    at += 3
+    var v = 0
+    for _field in 0..3 { // its parent, its group, its session
+        at += 1
+        v = 0
+        while at < n && text_byte(at) >= 48 && text_byte(at) <= 57 {
+            v = v * 10 + text_byte(at) - 48
+            at += 1
+        }
+    }
+    v
+}
+
+fn text_byte(i: int) -> int {
+    // # Safety: 0 <= i < 512, inside init.S's buffer.
+    unsafe { init_proc_text_byte(i) }
 }
 
 /// The boot's services (the module's 5): "alpha" or "hooks", from the kernel
@@ -777,14 +1173,14 @@ fn alpha_start(mut k: Keeper) {
 /// own refusal at its start: one line, the hooks it was to replace run, and
 /// it is not started again. Any other end: one line, and a start again
 /// after the pause.
-fn alpha_ended(mut k: Keeper, st: int) {
+fn alpha_ended(mut k: Keeper, st: int, mut h: Hooks) {
     k.pid = 0
     let sig = st & 0x7f
     let code = (st >> 8) & 0xff
     if k.runs == 1 && sig == 0 && (code == 1 || code == 2) {
         k.on = false
         print("init: {ALPHA} ended with status {code} at its start; the boot's hooks run")
-        boot_hooks(HOOKS_UNIT)
+        h.late = true
         return
     }
     let how = if sig == 0 then "exit {code}" else "killed by signal {sig}"

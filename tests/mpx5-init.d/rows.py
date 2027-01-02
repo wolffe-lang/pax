@@ -87,8 +87,11 @@ the boot.
       or `login:` within 20 s. Never a kill or a trap: if the console does not
       give way, the row is red and says what the console showed.
 
-The service boots, a boot a case (--rows services runs them alone): which boots start alpha, and how init keeps it,
-I30-I41. tests/mpx5-init.d/services.py has the rows and their header.
+The second login, two boots (--rows second runs them alone): a login at a text terminal's key, typed at the keyboard and
+read off the screen. tests/mpx5-init.d/second.py has the rows and their header.
+
+The service boots, a boot a case (--rows services runs them alone): which boots start alpha, how init keeps it and
+what init still does while it waits, I30-I44. tests/mpx5-init.d/services.py has the rows and their header.
 
 Exit 0 when every selected row held, 1 otherwise. A row that cannot be reached (the
 machine halted at a logout) fails by name with what the console said.
@@ -948,7 +951,7 @@ def main():
     a = argparse.ArgumentParser()
     for k in ('images', 'elf', 'tier', 'leg', 'accel', 'out'):
         a.add_argument('--' + k, required=True)
-    a.add_argument('--rows', choices=('all', 'most', 'lifecycle', 'hook', 'services', 'seat'), default='all')
+    a.add_argument('--rows', choices=('all', 'most', 'lifecycle', 'hook', 'services', 'seat', 'second', 'second-old'), default='all')
     ARGS = a.parse_args()
     ARGS.images = pathlib.Path(ARGS.images)
     ARGS.out = pathlib.Path(ARGS.out)
@@ -967,6 +970,11 @@ def main():
         seat = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(seat)
         seat.boots(sys.modules[__name__], work)
+    if ARGS.rows in ('all', 'most', 'second', 'second-old'):
+        spec = importlib.util.spec_from_file_location('second', HERE / 'second.py')
+        second = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(second)
+        second.boots(sys.modules[__name__], work, ARGS.rows == 'second-old')
     if ARGS.rows in ('all', 'most', 'lifecycle'):
         lifecycle_boots(the_iso)
     if ARGS.rows in ('all', 'most', 'hook'):
