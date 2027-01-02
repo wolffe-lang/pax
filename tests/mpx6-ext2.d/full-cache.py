@@ -30,6 +30,9 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 HOLD_MS. A wait for the disk under the lock holds up every processor that long. `close` and `umount`
                 (the mapping and the file closed, the volume unmounted) still write back under the lock: MEASURED, not
                 judged, unless the call itself fails.
+                `CF before` and `CF after` are the kernel's own counts of its waits for the disk (/proc/pax-io), right around OP:
+                they tell a wait for the disk from work done under the lock.
+                CF-hold-copy-one: the copy into free space in pieces of one block, each write a request of its own.
   CF-late-FS    while one process's fsync of 24 MiB written through a mapping waits for the disk, the last writer changes page
                 0 again and unmaps; then sync(2), and the machine is ended. Wanted, after the replay: page 0 as written
                 last. A sync that goes on where it was must not take the pages behind it for clean. The
@@ -52,6 +55,7 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
   CF-shrink-ext4   a file in memory copied by one sendfile while another process cuts it to 1 MiB. Wanted: no error, a
                 copy as long as the count that was answered, each byte the source's, never a zero, and 0 when asked
                 again. A cut that comes when the copy is over proves nothing, and the row says so.
+  CF-cut-ext4      the same with the source on the volume, so that the copy waits for its blocks too. Linux's shrink row is this.
   CF-offsets-ext4  a copy whose offsets lie in memory, changed by a sibling during it. Wanted: read once, at the start, as
                 copy_file_range(2) has it: the whole copy in its place, and both offsets at its end.
   CF-position-ext4 a copy to an open file whose position another process shares and writes a page at. Wanted: the page
@@ -88,18 +92,19 @@ ROWS = [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "bps") for fs in ("ext4", 
 ROWS = [r[:5] + ("late",) if r[3] == "late" else r for r in ROWS]
 ROWS += [(f"CF-again-{p}-{limit}", "pax", "ext4", "again", p, limit) for p, limit in
          (("whole", "free"), ("one", "free"), ("eight", "free"), ("whole", "iops"), ("one", "iops"), ("eight", "bps"))]
-ROWS += [(f"CF-{kind}-ext4", "pax", "ext4", kind, "whole", "bps") for kind in ("shrink", "offsets", "position", "self", "sibling")]
+ROWS += [(f"CF-{kind}-ext4", "pax", "ext4", kind, "whole", "bps") for kind in ("shrink", "cut", "offsets", "position", "self", "sibling")]
 ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map", "shrink", "offsets", "position", "self") + MEDDLED[1:] + HOLDS + SIZED]
 ROWS += [("CF-late-ext4-linux", "linux", "ext4", "late", "whole", "late")]
 ROWS += [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "slow") for fs in ("ext4", "ext3") for kind in TWO]
 ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "slow") for kind in TWO]
+ROWS += [("CF-hold-copy-one-ext4", "pax", "ext4", "hold-copy", "one", "iops")]
 ROWS += [("CF-again-one-free-linux", "linux", "ext4", "again", "one", "free")]
 # one row of each kind of write with each block awaited as it is written (the fstab's `sync`); every other row writes back
 THROUGH = "-written-through"
-ROWS += [(f"CF-{kind}-ext4{THROUGH}", "pax", "ext4", kind, "whole", "slow" if kind == "worn" else "bps") for kind in ("copy", "map", "next", "worn")]
+ROWS += [(f"CF-{kind}-ext4{THROUGH}", "pax", "ext4", kind, "whole", "slow" if kind == "worn" else "bps") for kind in ("copy", "map", "next", "worn", "hold-sync")]
 PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,"
            "^orphan_file")
-UNTIL = {**{k: r"^CF end$" for k in ("copy", "delete", "again", "shrink", "offsets", "position", "self", "sibling") + HOLDS + SIZED},
+UNTIL = {**{k: r"^CF end$" for k in ("copy", "delete", "again", "shrink", "cut", "offsets", "position", "self", "sibling") + HOLDS + SIZED},
          "map": r"^CF (synced .*|map-failed .*|end)$",
          "nospace": r"^CF (synced .*|map-failed .*|end)$"}
 UNTIL |= {k: rf"^CF ({k} .*|map-failed .*|end)$" for k in MEDDLED + TWO}
@@ -239,7 +244,7 @@ def judge_nospace(text, fsck):
 
 def judge_shrink(text, fsck):
     """What is wrong with the row whose source is cut, or []."""
-    m = re.search(r"^CF shrink errno=(\d+) bytes=(-?\d+) of=(\d+) cut=(\d) next=(-?\d+) length=(\d+) wrong=(-?\d+)$", text, re.M)
+    m = re.search(r"^CF (?:shrink|cut) errno=(\d+) bytes=(-?\d+) of=(\d+) cut=(\d) next=(-?\d+) length=(\d+) wrong=(-?\d+)$", text, re.M)
     if not m or not re.search(r"^CF end$", text, re.M):
         return ["the copy never answered"]
     e, r, of, cut, again, length, bad = map(int, m.groups())
@@ -310,7 +315,7 @@ def judge_sibling(text, fsck):
     return out + ([f"e2fsck -fn exit {fsck}"] if fsck else [])
 
 
-OURS = {"shrink": judge_shrink, "offsets": judge_offsets, "position": judge_position, "self": judge_self, "sibling": judge_sibling}
+OURS = {"shrink": judge_shrink, "cut": judge_shrink, "offsets": judge_offsets, "position": judge_position, "self": judge_self, "sibling": judge_sibling}
 
 
 def tool(work, *args, ok=(0,)):
@@ -425,7 +430,7 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
     two = out / "two.img" if kind in TWO else None
     if two:
         shutil.copy(image, two)
-    n = {"map": MAP_MIB, "nospace": MAP_MIB, "again": ROUNDS.get(limit), "shrink": SHRINK_MIB, "offsets": SHRINK_MIB,
+    n = {"map": MAP_MIB, "nospace": MAP_MIB, "again": ROUNDS.get(limit), "shrink": SHRINK_MIB, "cut": SHRINK_MIB, "offsets": SHRINK_MIB,
          "position": SHRINK_MIB, "self": SHRINK_MIB, "sibling": SIBLING_S}
     n = n.get(kind, TWO_MIB if two else MAP_MIB if kind in MEDDLED + HOLDS + SIZED else N)
     text = boot(repo, work, out / "guest", who, image, [fs, kind, str(n)], UNTIL[kind], limit, two, name.endswith(THROUGH))
@@ -461,6 +466,8 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
         why = judge_nospace(text, rc)
     elif kind in OURS:
         why = OURS[kind](text, rc)
+        if not re.search(r"^CF umount errno=0$", text, re.M):
+            why.append("the volume was not unmounted")
         if who == "linux" and kind == "position" and re.search(r"^CF position .*$", text, re.M):
             measured, why = f"judged as PAX's row it would say: {'; '.join(why) or 'nothing'}", []
         print(f"NOTE {name} " + " | ".join(re.findall(rf"^CF ({kind} .*)$", text, re.M)), flush=True)
@@ -521,12 +528,13 @@ def said_well(kind, limit):
         return f"CF hold {kind[5:]} errno=0 took=600.0ms asked=5000 longest=0.4ms slow=0\nCF end\n"
     return {"map": "CF synced msync=0 fsync=0\n",
             "nospace": "CF filled errno=28 bytes=9\nCF synced msync=28 fsync=0\n",
-            "shrink": "CF shrink errno=0 bytes=9 of=48 cut=1 next=0 length=9 wrong=-1\nCF end\n",
-            "offsets": "CF offsets errno=0 bytes=9 of=9 moved=1 from=9 to=9 length=9 wrong=-1\nCF end\n",
-            "position": "CF position errno=0 bytes=9 of=9 written=1 page=4 length=4105 wrong=-1\nCF end\n",
-            "self": "CF self errno=0 bytes=9 of=9 from=9 to=18 length=18 wrong=-1\nCF end\n",
+            "shrink": "CF shrink errno=0 bytes=9 of=48 cut=1 next=0 length=9 wrong=-1\nCF umount errno=0\nCF end\n",
+            "cut": "CF cut errno=0 bytes=9 of=48 cut=1 next=0 length=9 wrong=-1\nCF umount errno=0\nCF end\n",
+            "offsets": "CF offsets errno=0 bytes=9 of=9 moved=1 from=9 to=9 length=9 wrong=-1\nCF umount errno=0\nCF end\n",
+            "position": "CF position errno=0 bytes=9 of=9 written=1 page=4 length=4105 wrong=-1\nCF umount errno=0\nCF end\n",
+            "self": "CF self errno=0 bytes=9 of=9 from=9 to=18 length=18 wrong=-1\nCF umount errno=0\nCF end\n",
             "sibling": "CF sibling copying=0 errno=0 calls=0 bytes=0 asked=9 late=1 most_us=40000\n"
-                       "CF sibling copying=1 errno=0 calls=3 bytes=9 asked=9 late=1 most_us=40000\nCF end\n"}[kind]
+                       "CF sibling copying=1 errno=0 calls=3 bytes=9 asked=9 late=1 most_us=40000\nCF umount errno=0\nCF end\n"}[kind]
 
 
 def rehearse():
@@ -650,9 +658,9 @@ def selftest():
     assert judge_self(own, 0) == [] and judge_self(own, 4) and judge_self("", 0)
     for old, new in (("errno=0", "errno=5"), ("bytes=9", "bytes=17"), ("from=9", "from=8"), ("to=18", "to=17"), ("length=18", "length=26"), ("wrong=-1", "wrong=3")):
         assert judge_self(own.replace(old, new), 0), old
-    assert len(source(SRC)) == SRC and len(ROWS) == 70
+    assert len(source(SRC)) == SRC and len(ROWS) == 73
     rehearse()
-    print("PASS CF-selftest: the judges, and seventy rows from end to end with no machine")
+    print("PASS CF-selftest: the judges, and seventy-three rows from end to end with no machine")
 
 
 if __name__ == "__main__":

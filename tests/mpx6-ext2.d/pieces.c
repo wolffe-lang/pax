@@ -126,7 +126,7 @@ static int mounted(void) {
     ssize_t n = fd < 0 ? 0 : read(fd, a, sizeof a - 1);
     if (fd >= 0) close(fd);
     a[n > 0 ? n : 0] = 0;
-    return strstr(a, "/dev/vda /mnt ") != NULL;
+    return strstr(a, " /mnt ext4 ") != NULL; /* whichever disk it is on */
 }
 
 int main(int argc, char **argv) {

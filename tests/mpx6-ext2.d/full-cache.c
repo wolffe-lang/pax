@@ -32,6 +32,7 @@
  *   full-cache FS nospace M  the same after /fill has taken every block of the volume
  *   full-cache FS shrink M   M MiB of a file in memory, no byte of them 0, copied by sendfile(2) while another process
  *                            cuts it to 1 MiB: what the call answered, the copy's length and its first wrong byte
+ *   full-cache FS cut M      the same with the source on the volume, all of it on the disk before the copy
  *   full-cache FS offsets M  the same by copy_file_range(2) with both offsets in memory, which a sibling thread changes
  *   full-cache FS position M the same by sendfile(2), while another process writes a page through the same open file
  *   full-cache FS self M     a file of M MiB on the disk copied onto its own end by one copy_file_range(2) of 1 GiB
@@ -214,6 +215,23 @@ static void again(int n) {
     printf("CF free before=%lld after=%lld\n", before, blocks_free());
 }
 
+/* The kernel's own line of /proc/pax-io that begins with `what`, when there is one: why a wait was under the lock. */
+static void said(const char *when, const char *what) {
+    int fd = open("/proc/pax-io", O_RDONLY);
+    ssize_t n = fd < 0 ? 0 : read(fd, a, sizeof a - 1);
+    if (fd >= 0) close(fd);
+    a[n > 0 ? n : 0] = 0;
+    char *p = strstr(a, what);
+    if (p) printf("CF %s %.*s\n", when, (int)strcspn(p, "\n"), p);
+}
+
+/* What the disk was waited for, under the lock and off it, by origin and by how long, and the budgets spent. */
+static void waits(const char *when) {
+    said(when, "io-under ");
+    said(when, "io-late ");
+    said(when, "io under-klock ");
+}
+
 struct seen { volatile int on, stop; unsigned long long longest, slow, asked, limit; };
 
 static double tsc_per_ms(void) {
@@ -261,6 +279,8 @@ static void hold(const char *op, size_t len) {
     }
     if (pid < 0) { printf("CF hold-failed errno=%d\n", errno); return; }
     usleep(200000);
+    waits("before");
+    fflush(stdout);
     unsigned long long t0 = __rdtsc();
     s->on = 1;
     errno = 0;
@@ -282,6 +302,7 @@ static void hold(const char *op, size_t len) {
     int e = r ? errno : 0;
     s->on = 0;
     unsigned long long took = __rdtsc() - t0;
+    waits("after");
     s->stop = 1;
     waitpid(pid, NULL, 0);
     if (p) munmap(p, len);
@@ -352,9 +373,11 @@ static void after_a_while(void) {
     nanosleep(&t, NULL);
 }
 
-static void shrink(size_t len) {
+static void shrink(size_t len, const char *what) {
+    if (!strcmp(what, "cut")) from_path = "/mnt/s";
     int in = in_memory(len), out = open("/mnt/t", O_RDWR | O_CREAT | O_EXCL | waits_flag, 0644);
-    if (in < 0 || out < 0 || lseek(in, 0, SEEK_SET) != 0) { printf("CF shrink-failed errno=%d\n", errno); return; }
+    if (in < 0 || out < 0 || lseek(in, 0, SEEK_SET) != 0) { printf("CF %s-failed errno=%d\n", what, errno); return; }
+    if (!strcmp(what, "cut")) sync();
     fflush(stdout);
     pid_t p = fork();
     if (p == 0) {
@@ -366,7 +389,7 @@ static void shrink(size_t len) {
     int e = r < 0 ? errno : 0, st = 1;
     waitpid(p, &st, 0);
     ssize_t next = sendfile(out, in, NULL, len);
-    printf("CF shrink errno=%d bytes=%zd of=%zu cut=%d next=%zd length=%lld wrong=%lld\n", e, r, len, st == 0, next,
+    printf("CF %s errno=%d bytes=%zd of=%zu cut=%d next=%zd length=%lld wrong=%lld\n", what, e, r, len, st == 0, next,
            (long long)lseek(out, 0, SEEK_END), wrong(out, NULL));
 }
 
@@ -661,12 +684,13 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[2], "again")) again(n);
         else if (!strcmp(argv[2], "late") || !strcmp(argv[2], "next") || !strcmp(argv[2], "moved")) meddled(argv[2], (size_t)n << 20);
         else if (!strcmp(argv[2], "gone") || !strcmp(argv[2], "worn") || !strcmp(argv[2], "both")) two_volumes(argv[2], argv[1], (size_t)n << 20);
-        else if (!strcmp(argv[2], "shrink")) shrink((size_t)n << 20);
+        else if (!strcmp(argv[2], "shrink") || !strcmp(argv[2], "cut")) shrink((size_t)n << 20, argv[2]);
         else if (!strcmp(argv[2], "offsets")) offsets((size_t)n << 20);
         else if (!strcmp(argv[2], "position")) position((size_t)n << 20);
         else if (!strcmp(argv[2], "self")) self((size_t)n << 20);
         else if (!strcmp(argv[2], "sibling")) sibling(n);
         else copies(n, !strcmp(argv[2], "delete"));
+        for (int k = 3; k < 256; k++) close(k); /* a row's own files: an open one keeps the volume mounted */
         int u = umount("/mnt");
         printf("CF umount errno=%d\nCF end\n", u ? errno : 0);
     }

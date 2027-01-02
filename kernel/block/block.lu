@@ -91,8 +91,8 @@
 //! to the disk's own driver and wait for its completion. `rw_pages`
 //! (px75) is one request of up to `max_sectors` (kernel/nvme's 256, 128
 //! KiB, or its controller's MDTS) through the page list; to a virtio
-//! disk, whose requests are one frame each here, it is one request a
-//! page. The
+//! disk it is one request a page (the queue's own requests and the
+//! chains' hold up to 32 pages there too: `most_buffers`). The
 //! completion is the record's state word, written by the driver when it
 //! takes the request back from the used ring; the wait looks for it
 //! (polled: kernel/vblk says why) and a request that never comes back is
@@ -247,7 +247,7 @@ const AIO_LIST: u64 = 8
 const AIO_SLOTS: u64 = 40
 const AIO_N: u64 = 72
 const AIO_DATA: u64 = 73
-const AIO_MAX: u64 = 32 // buffers a request at most (128 KiB of 4 KiB blocks)
+pub const AIO_MAX: u64 = 32 // buffers a request at most (128 KiB of 4 KiB blocks)
 // pax#957: the request with the driver's hand-over (TSC, `hand`) and the moment a gap's spin saw it over (TSC; 0 not
 // seen), for its latency (`reap`)
 const AIO_T0: u64 = 76
@@ -1991,6 +1991,12 @@ pub fn max_sectors(d: u64) -> u64 {
     if dw(disk, D_DRV) == DRV_NVME { nvme.max_sectors(dw(disk, D_UNIT)) } else if dw(disk, D_DRV) == DRV_AHCI { 256 } else if dw(disk, D_DRV) == DRV_USB { usb_storage.MAX_SECTORS } else { 8 }
 }
 
+/// The most 4 KiB buffers a request of the queue's or a chain's may hold on device `d`'s disk, AIO_MAX at the most.
+fn most_buffers(d: u64) -> u64 {
+    let n = if driver(d) == DRV_VIRTIO { vblk.segments(dw(disk_of(d), D_UNIT)) } else { max_sectors(d) / 8 }
+    if n > AIO_MAX { AIO_MAX } else if n == 0 { 1 } else { n }
+}
+
 /// px75: BLKROTATIONAL's answer (measured on the guest: 1 for a virtio
 /// disk, 0 for an NVMe namespace).
 pub fn rotational(d: u64) -> u64 {
@@ -2602,9 +2608,7 @@ fn launch(disk: u64) {
     let per = bsize / 512
     var most: u64 = 1
     if bsize == PAGE {
-        most = max_sectors(d) / per
-        if most > AIO_MAX { most = AIO_MAX }
-        if most == 0 { most = 1 }
+        most = most_buffers(d)
     }
     var n: u64 = 0
     var data: u64 = 0
@@ -3103,7 +3107,9 @@ pub const CP_IN: u64 = 1
 pub const CP_OUT: u64 = 2
 pub const CP_FILES: u64 = 3
 pub const CP_ALL: u64 = 4
-const CP_WORDS: u64 = 5
+/// Its waits off the lock are used up: the next page is copied with its waits under it, and then it waits apart again.
+pub const CP_SPENT: u64 = 5
+const CP_WORDS: u64 = 6
 /// Twice the most blocks a lookup has: the descriptor, the inode and five levels of an extent tree.
 const LOOKUPS_MOST: u64 = 14
 /// pax#970: a P1 read's lookup lacks block `blk` of device `d` (a group's descriptor, an inode's, the map's): queued to
@@ -3268,6 +3274,13 @@ pub fn p1_take() -> u64 {
 /// rounds spent, or `gap` refused.
 pub fn p1_off() {
     scratch.put_word(scratch.IO_P1, 0)
+}
+
+/// The call waits off the kernel lock again: a copy between files after a stretch of its source that could not be waited
+/// for so (kernel/tree's `copy_ready`), or after the one page that a spent budget lets it copy so (CP_SPENT). Never after
+/// `gap` was refused: such a call has no clean point to wait at.
+pub fn p1_on() {
+    scratch.put_word(scratch.IO_P1, 1)
 }
 
 /// pax#849: a wait for disk `disk` off the kernel lock, from a clean
@@ -3489,6 +3502,22 @@ fn chains_waiting() -> bool {
 }
 
 /// pax#957: the chain entries not finished, every disk's (`budget_out_at`).
+/// The writes and reads that stand before what a call asks for now: queued, or in a disk's chain.
+pub fn standing_before() -> u64 {
+    if base() == 0 { 0 } else { chains_owed() + st(S_AIOQ) }
+}
+
+/// How many requests the disks have ended since the boot.
+pub fn ended() -> u64 {
+    var n: u64 = 0
+    var k: u64 = 0
+    while base() != 0 && k < disks() {
+        n += dw(k * DPD, D_READS) + dw(k * DPD, D_WRITES) + dw(k * DPD, D_FLUSHES)
+        k += 1
+    }
+    n
+}
+
 fn chains_owed() -> u64 {
     var n: u64 = 0
     var k: u64 = 0
@@ -3670,8 +3699,7 @@ fn launch_chain(disk: u64) -> bool {
     var sectors = ew(e0, E_N)
     wr(f + AIO_LIST * 8, ew(e0, E_PA))
     if (op == vblk.T_OUT || op == vblk.T_IN) && sectors == 8 && !(op == vblk.T_OUT && (split_entry(e0) || head < rd(f + CH_TWICE * 8))) {
-        var most = max_sectors(d) / 8
-        if most > AIO_MAX { most = AIO_MAX }
+        let most = most_buffers(d)
         while n < most && head + n < rd(f + CH_TAIL * 8) {
             let e = ch_entry(f, head + n)
             if ew(e, E_OP) != op || ew(e, E_DEV) != d || ew(e, E_N) != 8 || ew(e, E_SECTOR) != ew(e0, E_SECTOR) + n * 8 ||

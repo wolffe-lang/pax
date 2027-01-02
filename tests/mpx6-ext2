@@ -174,7 +174,7 @@
 #      judges, no boot) first. The Linux controls and the copies run by hand.
 #   E20 (every tier of rows) a copy into a volume whose free space is in
 #      pieces costs no more a block on a larger volume: tests/mpx6-ext2.d/
-#      pieces-row's rows for pieces of 1 and 8 blocks on the first tier's
+#      pieces-row's rows for pieces of 1 and 8 blocks, virtio and AHCI, on the first tier's
 #      kernel, BIOS, and, with no guest, kernel/ext2's search for a free block
 #      beside the one before it. The rows beside Linux run by hand.
 #   E19 (every tier of rows) ordinary calls that make, link, rename, shorten
@@ -1087,7 +1087,7 @@ elif [ ! -f "$k" ]; then
     bad "E20: no $cut_tier kernel at $k"
 elif ! bash "$D/pieces-row" build "$fw" "$k" > "$fw.build.log" 2>&1; then
     bad "E20 build: $(tail -n 3 "$fw.build.log" | tr '\n' '|')"
-elif bash "$D/pieces-row" run "$fw" FP-cost-1-384 FP-cost-8-768; then
+elif bash "$D/pieces-row" run "$fw" FP-cost-1-384 FP-cost-8-768 FP-cost-1-384-ahci FP-cost-8-768-ahci; then
     say "PASS E20 $cut_tier bios: a copy into free space in pieces of 1 and 8 blocks is whole, and what a block costs does not grow with the volume"
 else
     bad "E20 $cut_tier bios: pieces-row (its named rows above)"
