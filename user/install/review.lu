@@ -137,22 +137,44 @@ fn kept_because(d: Disk) -> str {
     d.reason
 }
 
-fn print_disk(d: DiskFacts, erased: bool, because: str) {
+/// A disk and what is on it. `verdict` is the disk's last fields, and
+/// `fate` its partitions' last one, or "".
+fn print_facts(d: DiskFacts, verdict: str, fate: str) {
     let q = reader.quoted
-    let fate = if erased then "erased" else "kept"
     print(
         "{{\"v\":1,\"record\":\"disk\",\"disk\":{q(d.name)},\"model\":{q(d.model)},\"serial\":{q(d.serial)}," +
             "\"bytes\":\"{d.bytes}\",\"size\":{q(review_size(d.bytes))},\"table\":{q(d.table)}," +
-            "\"table_id\":{q(d.table_id)},\"fate\":\"{fate}\",\"because\":{q(because)}}}",
+            "\"table_id\":{q(d.table_id)},{verdict}}}",
     )
-    let lost = if erased then "lost" else "kept"
     for p in d.parts {
         let bytes = (p.last - p.first + 1) * reader.SECTOR
         print(
             "{{\"v\":1,\"record\":\"volume\",\"disk\":{q(d.name)},\"slot\":{p.slot},\"bytes\":\"{bytes}\"," +
-                "\"size\":{q(review_size(bytes))},\"system\":{q(p.system)},\"name\":{q(p.label)},\"fate\":\"{lost}\"}}",
+                "\"size\":{q(review_size(bytes))},\"system\":{q(p.system)},\"name\":{q(p.label)}{fate}}}",
         )
     }
+}
+
+fn print_disk(d: DiskFacts, erased: bool, because: str) {
+    let fate = if erased then "erased" else "kept"
+    let lost = if erased then "lost" else "kept"
+    print_facts(
+        d,
+        "\"fate\":\"{fate}\",\"because\":{reader.quoted(because)}",
+        ",\"fate\":\"{lost}\"",
+    )
+}
+
+/// `--choices`: every disk, whether it can be chosen, and why. Read only.
+fn choices_main(disks: List[Disk]) -> int {
+    print("{{\"v\":1,\"record\":\"choices\"}}")
+    for d in disks {
+        let can = d.reason.len == 0
+        let because = if can then "on the install allow-list" else d.reason
+        print_facts(disk_facts(d.target), "\"can\":{can},\"because\":{reader.quoted(because)}", "")
+    }
+    print("{{\"v\":1,\"record\":\"end\",\"disks\":{disks.len}}}")
+    0
 }
 
 fn print_write(entry: int, phase: str, disk: str, what: str, ranges: List[List[int]]) {

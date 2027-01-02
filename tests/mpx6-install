@@ -30,7 +30,7 @@ while [ $# -gt 0 ]; do
         --rows) rows=$2; shift 2 ;;
         --tier) tier=$2; shift 2 ;;
         --firmware) firmware=$2; shift 2 ;;
-        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|upgrade-read|upgrade-impact|upgrade-esp|apply-progress|fit|inventory|snapshot|ui|executor|prepare|pax-upgrade|target-lock|target-lock-guest|boot-lock-guest|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
+        *) die 'usage: mpx6-install [--only ci|inputs|planner|allow|upgrade-kinds|upgrade-read|upgrade-impact|upgrade-esp|apply-progress|fit|review|inventory|snapshot|ui|executor|prepare|pax-upgrade|target-lock|target-lock-guest|boot-lock-guest|pax-boot|pax-boot-boot|pax-boot-trial|kernel-rescue|rollback-replay|confirm-replay|pax-rescue|disk-screen|layout-screen|confirm-screen|provenance|noserial|metal] [--work DIR] [--kernel ELF] [--v1-kernel ELF] [--inputs LANE] [--rows smoke|full] [--tier native|release|both] [--firmware bios|uefi|both]' ;;
     esac
 done
 case $tier in native|release|both) ;; *) die 'bad tier' ;; esac
@@ -105,6 +105,21 @@ fit_guest() { # KERNEL
     rm -rf "$work/fit"
     python3 -I "$PAX_ROOT/tests/mpx6-install.d/fit-guest.py" "$PAX_ROOT" "$work/fit" "$work/bin" \
         "$work/fit-disktools" "$work/fit-mount" "$1" "$LIMINE_DIR" "$work/fit-witness"
+}
+# The disks to choose from and the review list, and an install held to a review
+# (tests/mpx6-install.d/review-guest.py).
+review_guest() { # KERNEL
+    "$PAX_ROOT/tools/mkinstall" "$work/bin"
+    "$PAX_ROOT/tools/mkdisktools" "$work/review-disktools" paxgpt paxfat paxext2 paxpart
+    "$PAX_ROOT/tools/mklimine-static" "$work/review-disktools"
+    "$PAX_ROOT/tools/mkmount" "$work/review-mount"
+    "$PAX_ROOT/tools/fetch-limine"
+    load_limine_pin
+    cc -static -no-pie -O1 -Wall -Wextra -Werror "$PAX_ROOT/tests/mpx6-install.d/review-guest-witness.c" \
+        -o "$work/review-witness"
+    rm -rf "$work/review"
+    python3 -I "$PAX_ROOT/tests/mpx6-install.d/review-guest.py" "$PAX_ROOT" "$work/review" "$work/bin" \
+        "$work/review-disktools" "$work/review-mount" "$1" "$LIMINE_DIR" "$work/review-witness"
 }
 # The one update lock's shared code against its shared cases (tests/target-lock.d/cases.py). Rows that change an owner
 # need root: they run under sudo where it asks for nothing, and print SKIP where it does not.
@@ -201,6 +216,11 @@ case $only in
         [ -f "$kernel" ] || die 'fit needs --kernel ELF'
         export SOURCE_DATE_EPOCH=1700000000
         fit_guest "$kernel"
+        exit ;;
+    review)
+        [ -f "$kernel" ] || die 'review needs --kernel ELF'
+        export SOURCE_DATE_EPOCH=1700000000
+        review_guest "$kernel"
         exit ;;
     apply-progress)
         [ -f "$kernel" ] || die 'apply-progress needs --kernel ELF'
@@ -390,6 +410,7 @@ pax_boot_boots "$(cat "$inputs/build/disktools/$first.elf.path")" "$work/rescue/
 pax_boot_trial "$(cat "$inputs/build/disktools/$first.elf.path")"
 apply_progress_guest "$(cat "$inputs/build/disktools/$first.elf.path")"
 fit_guest "$(cat "$inputs/build/disktools/$first.elf.path")"
+review_guest "$(cat "$inputs/build/disktools/$first.elf.path")"
 python3 -I "$D/inventory.py" "$PAX_ROOT" "$work/inventory" "$inputs/build/install-gate/bin" "$(cat "$inputs/build/disktools/$first.elf.path")"
 # px87 (pax#243, #265, #266): --check, reboot and poweroff as uid 1000 (su),
 # each refusal named; then poweroff by name as root, ending by ACPI S5.

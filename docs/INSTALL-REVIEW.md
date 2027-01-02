@@ -39,8 +39,9 @@ The records, in this order:
 ```
 
 - `disk`: `disk` is the name today, `model` and `serial` as the system gives
-  them, `table` is `gpt`, `mbr` or `none`, `fate` is `erased` or `kept`, and
-  `because` says why in words.
+  them, `table` is `gpt`, `mbr`, `none` or `unreadable`, `fate` is `erased` or
+  `kept`, and `because` says why in words. A table that is `none` or
+  `unreadable` does not show that the disk is empty.
 - `volume`: `system` is what was recognized (`ext2`, `ext3`, `ext4`, `FAT32`,
   or `not recognized`), `name` is its label or empty, `fate` is `lost` or
   `kept`. A system that is not recognized is not shown to be unused.
@@ -51,6 +52,23 @@ The records, in this order:
   stick's first partition as its range. It is not a step with progress events. Where the
   formatter chooses the blocks, the range is the whole partition. Steps that
   only read back have no record.
+
+## The disks to choose from
+
+`pax-install --choices [--allow-list FILE]` prints the disks before one is
+chosen, in the same form. It writes nothing, to any disk. The first record is
+`choices`, with no other field. Then comes each disk with its volumes, with
+the fields of the review but for `fate`: a `disk` has `can` instead, `true` if
+it can be named as `--target`, and `because` says why or why not. The last is
+`end` with `disks`, the number of `disk` records; a list without it is cut
+short and must not be shown.
+
+```
+{"v":1,"record":"choices"}
+{"v":1,"record":"disk","disk":"vda","model":"","serial":"SCREEN-DATA","bytes":"268435456","size":"0.3 GB","table":"gpt","table_id":"0f3c...","can":true,"because":"on the install allow-list"}
+{"v":1,"record":"volume","disk":"vda","slot":1,"bytes":"16777216","size":"less than 0.1 GB","system":"ext2","name":"Archive"}
+{"v":1,"record":"end","disks":1}
+```
 
 ## A review that is refused
 
