@@ -4389,7 +4389,9 @@ fn task_link_follow(a: u64, c: u64) -> (u64, u64) {
     }
     let w = procfs.entry(rf(c))
     if w == procfs.PCWD {
-        return (cwd(ta), 0)
+        // /proc/self is kept by that name, which means whoever asks: here it is the process's own directory
+        let d = cwd(ta)
+        return (if d == (T_SYN << T_SHIFT) | 1 { (T_SYN << T_SHIFT) | procfs.pid_dir(procfs.pid_of(rf(c))) } else { d }, 0)
     }
     if w == procfs.PROOT {
         return (root_node(), 0)
