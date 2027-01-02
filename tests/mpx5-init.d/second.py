@@ -422,9 +422,9 @@ def free(g):
     return int(re.search(r'^MemFree:\s+(\d+) kB$', g.root('cat /proc/meminfo'), re.M)[1])
 
 
-def size(g):
-    """Pid 1's pages in memory."""
-    return int(g.root('cat /proc/1/stat').rsplit(')', 1)[1].split()[21])
+def size(g, pid='1'):
+    """A process's pages in memory: pid 1's, or with `$$` those of root's shell on terminal 1."""
+    return int(g.root('cat /proc/%s/stat' % pid).rsplit(')', 1)[1].split()[21])
 
 
 def many(g, state):
@@ -525,6 +525,7 @@ def cost(g, state):
         raise ValueError('not one watcher: %r' % watch)
     two = [int(k) for k in re.findall(r'^MemFree:\s+(\d+) kB$', g.root('cat /proc/meminfo; kill -9 %d; sleep 0; cat /proc/meminfo' % watch[0]), re.M)]
     g.sleep(3)
+    own = size(g, '$$') # the rows type into this shell, and what it keeps of that is no login's
     start = free(g)
     prompt(g, 2)
     at_prompt = free(g)
@@ -548,8 +549,10 @@ def cost(g, state):
     g.key(1)
     g.sleep(4)
     end = free(g)
-    if start - end > 64:
-        why.append('%d kB are not back' % (start - end))
+    own = size(g, '$$') - own
+    lost = start - end - 4 * own
+    if lost > 64:
+        why.append('%d kB are not back, and %d pages more are in root\'s shell' % (lost, own))
     times, every = [], []
     for turn in range(2):
         for n in range(2, 7):
@@ -561,9 +564,9 @@ def cost(g, state):
         g.root('kill -9 %s' % ' '.join(str(p) for p, v in processes(g).items() if v[0] == 'login'))
         g.sleep(1)
     times.sort()
-    said = ('watcher %d pages; a prompt %d, a shell %d, %+d at the end; %d processes for 10 switches; key to prompt '
+    said = ('watcher %d pages; a prompt %d, a shell %d, %+d at the end and %+d in root\'s own shell; %d processes for 10 switches; key to prompt '
                  '%.0f ms in the middle of ten, %.0f to %.0f, looked at every %.0f ms' % (
-                     asleep, (start - at_prompt) // 4, (start - at_shell) // 4, (start - end) // 4, forks,
+                     asleep, (start - at_prompt) // 4, (start - at_shell) // 4, lost // 4, own, forks,
                      (times[4] + times[5]) * 500, times[0] * 1000, times[-1] * 1000, max(every) * 1000))
     R.say('login-cost: %s' % said)
     return why, said
