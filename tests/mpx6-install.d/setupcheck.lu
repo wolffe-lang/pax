@@ -1,0 +1,338 @@
+//! What pax-setup decides before it touches anything (user/setup): its words, whether this is an install stick, and
+//! whether an install is still at work. On texts and on small trees made here, in the directory it is started in.
+
+const ID: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+fn check(name: str, got: bool, want: bool) -> int {
+    if got == want { print("PASS {name}"); return 0 }
+    print("FAIL {name}: got {got}")
+    1
+}
+
+fn taken(args: List[str]) -> bool {
+    let _w = words_of(args) else |_| { return false }
+    true
+}
+
+fn review() -> List[str] { ["--review", "--target", "vda", "--user", "pax", "--games", "no"] }
+
+fn install() -> List[str] {
+    [
+        "--install",
+        "--target",
+        "vda",
+        "--user",
+        "pax",
+        "--games",
+        "no",
+        "--reviewed",
+        ID,
+        "--person-agreed",
+        ID,
+        "--report",
+        "install-1-2",
+    ]
+}
+
+/// `args` with `word` in place `at`.
+fn with(args: List[str], at: int, word: str) -> List[str] {
+    var out = List[str]()
+    for i in 0..args.len { (mut out).push(if i == at then word else args[i]) }
+    out
+}
+
+/// `args` with `words` before place `at`, and without `less` of those that follow.
+fn cut(args: List[str], at: int, words: List[str], less: int) -> List[str] {
+    var out = List[str]()
+    for i in 0..at { (mut out).push(args[i]) }
+    for w in words { (mut out).push(w) }
+    for i in at + less..args.len { (mut out).push(args[i]) }
+    out
+}
+
+/// The first place where a word of `bad` is taken, or -1.
+fn first_taken(args: List[str], at: int, bad: List[str]) -> int {
+    for i in 0..bad.len { if taken(with(args, at, bad[i])) { return i } }
+    -1
+}
+
+fn words_rows() -> int {
+    var bad = 0
+    let none = List[str]()
+    bad += check("setup-words-choices", taken(["--choices"]), true)
+    bad += check("setup-words-review", taken(review()), true)
+    bad += check("setup-words-install", taken(install()), true)
+    bad += check("setup-words-none", taken(none), false)
+    bad += check("setup-words-empty", taken([""]), false)
+    bad += check(
+        "setup-words-more",
+        taken(["--choices", "--choices"]) ||
+            taken(cut(review(), 7, ["x"], 0)) ||
+            taken(cut(install(), 13, ["x"], 0)),
+        false,
+    )
+    var short = false
+    for args in [review(), install()] {
+        for i in 0..args.len { if taken(cut(args, i, none, 1)) { short = true } }
+    }
+    bad += check("setup-words-fewer", short, false)
+    // Two neighbors change places.
+    var moved = false
+    for args in [review(), install()] {
+        for i in 0..args.len - 1 {
+            if args[i] != args[i + 1] && taken(with(with(args, i, args[i + 1]), i + 1, args[i])) {
+                moved = true
+            }
+        }
+    }
+    bad += check("setup-words-moved", moved, false)
+    bad += check(
+        "setup-words-pairs-moved",
+        taken(["--review", "--user", "pax", "--target", "vda", "--games", "no"]),
+        false,
+    )
+    // A pair of the installer's own in place of each of ours, and beside them.
+    var foreign = false
+    for w in [
+        "--tool-dir",
+        "--source",
+        "--payload",
+        "--allow-list",
+        "--seed",
+        "--progress",
+        "--confirm",
+        "--upgrade",
+        "--armed",
+        "--ext4-preview",
+        "--dry-run",
+        "--guided-install",
+        "--leaves-out",
+        "--check",
+        "--help",
+        "-h",
+        "--version",
+        "--tar",
+        "--target=vda",
+    ] {
+        for args in [review(), install()] {
+            for at in 0..args.len {
+                if taken(with(args, at, w)) { foreign = true }
+                if taken(cut(args, at, [w, "/tmp/x"], 0)) { foreign = true }
+                if at + 1 < args.len && taken(cut(args, at, [w, "/tmp/x"], 2)) { foreign = true }
+            }
+        }
+        if taken([w]) || taken(["--choices", w]) { foreign = true }
+    }
+    bad += check("setup-words-foreign", foreign, false)
+    var long = ""
+    for _i in 0..129 { long += "a" }
+    bad += check(
+        "setup-words-disk",
+        first_taken(
+            review(),
+            2,
+            [
+                "",
+                ".",
+                "..",
+                "/dev/vda",
+                "../x",
+                "a/b",
+                "v da",
+                "vda\n",
+                "vda\t",
+                "vdé",
+                "-x",
+                "--seed",
+                long,
+            ],
+        ) <
+            0,
+        true,
+    )
+    bad += check("setup-words-disk-longest", taken(with(review(), 2, long[0..128])), true)
+    bad += check(
+        "setup-words-disk-odd",
+        taken(with(review(), 2, "nvme0n1")) && taken(with(review(), 2, "a_b-c.d")),
+        true,
+    )
+    bad += check(
+        "setup-words-user",
+        first_taken(
+            review(),
+            4,
+            ["", "root", "0a", "-a", "Pax", "p x", "pax\n", "a/b", "a.b", "é", long[0..33]],
+        ) <
+            0,
+        true,
+    )
+    bad += check(
+        "setup-words-user-odd",
+        taken(with(review(), 4, "_a-0")) && taken(with(review(), 4, long[0..32])),
+        true,
+    )
+    bad += check(
+        "setup-words-games",
+        first_taken(review(), 6, ["", "y", "YES", "Yes", "no ", "maybe", "true"]) < 0,
+        true,
+    )
+    let other = "1" + ID[1..]
+    let upper = ID.replace("a", "A")
+    var ids = taken(with(install(), 8, other)) || taken(with(install(), 10, other))
+    for text in ["", ID[1..], ID + "0", upper, "g" + ID[1..], ID[0..63] + "\n"] {
+        if taken(with(with(install(), 8, text), 10, text)) { ids = true }
+    }
+    bad += check("setup-words-id", ids, false)
+    bad += check("setup-words-id-other", taken(with(with(install(), 8, other), 10, other)), true)
+    bad += check(
+        "setup-words-report",
+        first_taken(
+            install(),
+            12,
+            [
+                "",
+                "install",
+                "install-1",
+                "install--1",
+                "install-1-",
+                "install-1-2-3",
+                "install-1-x",
+                "Install-1-2",
+                "x-1-2",
+                "install-1-2.out",
+                "../install-1-2",
+                "install-/-2",
+                "install-1-123456789012345678901",
+                "install-1-2\n",
+            ],
+        ) <
+            0,
+        true,
+    )
+    bad += check(
+        "setup-words-report-longest",
+        taken(with(install(), 12, "install-12345678901234567890-12345678901234567890")),
+        true,
+    )
+    bad
+}
+
+/// What the installer is given, in one line.
+fn given(args: List[str]) -> str {
+    let w = words_of(args) else |_| { return "refused" }
+    var line = ""
+    for word in engine_words(w, "SEED", "FILE") { line += " {word}" }
+    line
+}
+
+fn engine_rows() -> int {
+    var bad = 0
+    bad += check(
+        "setup-engine-choices",
+        given(["--choices"]) == " /bin/pax-install --choices",
+        true,
+    )
+    bad += check(
+        "setup-engine-review",
+        given(review()) == " /bin/pax-install --review --target vda --user pax --games no",
+        true,
+    )
+    bad += check(
+        "setup-engine-install",
+        given(install()) ==
+            " /bin/pax-install --install --target vda --user pax --games no --reviewed {ID} --person-agreed {ID} --seed SEED --progress FILE",
+        true,
+    )
+    bad
+}
+
+const MEMORY: str = "rootfs / rootfs rw,size=1024k,nr_inodes=9 0 0\n"
+
+fn place_rows() -> int ! {io} {
+    var bad = 0
+    bad += check("setup-place-memory", memory_root(MEMORY), true)
+    bad += check("setup-place-unread", memory_root("") || to_install(""), false)
+    bad += check("setup-place-disk", memory_root("/dev/root / ext3 rw 0 0\n"), false)
+    bad += check(
+        "setup-place-target",
+        memory_root(MEMORY + "/dev/sda2 /mnt/target ext3 rw 0 0\n"),
+        false,
+    )
+    bad += check("setup-place-words", to_install("quiet\n"), true)
+    bad += check("setup-place-upgrade", to_install("quiet pax.upgrade\n"), false)
+    fs_create_dir_all("sys/vda/vda1") else |_| { return io }
+    fs_create_dir_all("sys/vda/queue") else |_| { return io }
+    fs_write_text("sys/vda/dev", "254:0\n") else |_| { return io }
+    fs_write_text("sys/vda/vda1/partition", "1\n") else |_| { return io }
+    fs_write_text("sys/vda/vda1/dev", "254:1\n") else |_| { return io }
+    bad += check(
+        "setup-place-number",
+        device_text(0xfe01) == "254:1" &&
+            device_text(1) == "0:1" &&
+            device_text(0x12345678) == "1110:74616",
+        true,
+    )
+    bad += check("setup-place-disk-number", on_a_disk("254:0", "sys") else |_| false, true)
+    bad += check("setup-place-partition-number", on_a_disk("254:1", "sys") else |_| false, true)
+    bad += check("setup-place-other-number", on_a_disk("0:1", "sys") else |_| true, false)
+    bad += check("setup-place-no-list", on_a_disk("0:1", "none") else |_| true, true)
+    fs_create_dir_all("sys/vdb") else |_| { return io }
+    bad += check("setup-place-disk-without-number", on_a_disk("0:1", "sys") else |_| true, true)
+    bad
+}
+
+fn stat_file(root: str, pid: int, rest: str) -> () ! {io} {
+    fs_create_dir_all("{root}/{pid}") else |_| { return io }
+    fs_write_text("{root}/{pid}/stat", "{pid} ({rest}\n") else |_| { return io }
+}
+
+fn session_rows() -> int ! {io} {
+    var bad = 0
+    bad += check("setup-session-own", own_session("41 (pax-setup) S 7 41 41 0 -1 0 0", 41), true)
+    bad += check("setup-session-other", own_session("41 (pax-setup) S 7 41 40 0 -1 0 0", 41), false)
+    bad += check(
+        "setup-session-terminal",
+        own_session("41 (pax-setup) S 7 41 41 1088 41 0 0", 41),
+        false,
+    )
+    bad += check(
+        "setup-session-unread",
+        own_session("", 41) || own_session("41 (pax-setup) S 7 41", 41),
+        false,
+    )
+    bad += check(
+        "setup-session-forged",
+        own_session("41 () S 7 41 41 0 ) S 7 41 40 1088 41 0 0", 41),
+        false,
+    )
+    bad += check("setup-number-empty", (held_number("") else |_| -1) == 0, true)
+    bad += check("setup-number", (held_number("77\n") else |_| -1) == 77, true)
+    var odd = false
+    for text in ["77", "\n", "x\n", "-7\n", "7 7\n", "77\n\n", "0\n", "1\n", "12345678901\n"] {
+        if (held_number(text) else |_| -1) != -1 { odd = true }
+    }
+    bad += check("setup-number-odd", odd, false)
+    stat_file("p", 1, "init) S 0 0 0 0 -1")?
+    stat_file("p", 20, "pax-install) Z 1 20 20 0 -1")?
+    stat_file("p", 30, "pelt) S 1 30 30 1088 30")?
+    fs_create_dir_all("p/self") else |_| { return io }
+    bad += check("setup-alive-other", session_alive(77, "p") else |_| true, false)
+    bad += check("setup-alive-zombie", session_alive(20, "p") else |_| true, false)
+    stat_file("p", 21, "pax ext2) 3) D 1 20 20 0 -1")?
+    bad += check("setup-alive-tool", session_alive(20, "p") else |_| false, true)
+    bad += check("setup-alive-no-list", session_alive(20, "none") else |_| true, true)
+    fs_create_dir_all("empty") else |_| { return io }
+    bad += check("setup-alive-empty-list", session_alive(20, "empty") else |_| true, true)
+    fs_create_dir_all("p/40") else |_| { return io }
+    bad += check("setup-alive-unread", session_alive(77, "p") else |_| true, true)
+    bad
+}
+
+fn main() -> int {
+    var bad = words_rows() + engine_rows()
+    bad += place_rows() else |_| { print("FAIL setupcheck: no tree could be made"); return 1 }
+    bad += session_rows() else |_| { print("FAIL setupcheck: no tree could be made"); return 1 }
+    if bad != 0 { print("FAIL setupcheck: {bad} of 49"); return 1 }
+    print("PASS setupcheck: 49")
+    0
+}

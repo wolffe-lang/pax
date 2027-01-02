@@ -1,0 +1,138 @@
+//! pax-setup: starts pax-install for the account of an install stick.
+//!
+//!     pax-setup --choices
+//!     pax-setup --review  --target DISK --user NAME --games yes|no
+//!     pax-setup --install --target DISK --user NAME --games yes|no --reviewed ID --person-agreed ID --report REPORT
+//!
+//! The stick's desktop runs as an ordinary account, and the disks are root's. One rule of sudo's, which only the stick has,
+//! lets that account run this program and no other. A rule cannot limit the words, so this program does: each word at its
+//! place, no path and no program among them (words.lu). It runs on a stick that was started to install and nowhere else
+//! (place.lu), one install at a time (session.lu), and then becomes /bin/pax-install, which asks its own questions again.
+//!
+//! An install outlives the window that started it: it has to lead a session of its own, and what it says goes to
+//! /run/pax-setup/REPORT.out. The installer's events are in REPORT.progress beside it, for everybody to read.
+//!
+//! It ends with 2 for wrong words, and with 1 for every other refusal, in one line on standard error. Before the last
+//! refusal is past nothing on a disk is touched: that is the installer's alone.
+
+extern "c" fn setup_unblock() -> int
+
+const DIR: str = "/run/pax-setup"
+
+const ENGINE: str = "/bin/pax-install"
+
+const EBADF: int = 9
+
+const NO_FOLLOW: int = 16
+
+fn refuse(why: str) -> int {
+    eprint("pax-setup: {why}")
+    1
+}
+
+fn seed() -> str {
+    let digits = DIGITS + "abcdef"
+    var out = ""
+    for n in os_random(32) { out += digits[n / 16..n / 16 + 1] + digits[n % 16..n % 16 + 1] }
+    out
+}
+
+/// Nothing of the caller's goes on but what 0, 1 and 2 are: the directory, the umask, the signals, the other descriptors.
+fn own_ways() -> bool {
+    os_chdir("/") else |_| { return false }
+    let _mask = os_umask(0o022) else |_| { return false }
+    let last = os_signal_last() else |_| { return false }
+    for n in 1..last + 1 {
+        // Refused, and left: KILL and STOP, which cannot be ignored, and the C library's own.
+        os_signal_default_one(0 - n) else |_| {}
+    }
+    // # Safety: no memory of wolf's is passed; the empty set is setup.S's own, on its stack.
+    if unsafe { setup_unblock() } != 0 { return false }
+    let names = fs_read_dir("/proc/self/fd") else |_| { return false }
+    for name in names {
+        let n = name.to_int() else -1
+        if n < 3 { continue }
+        // Refused for a descriptor of this program's own, which ends at the exec.
+        let fd = fs_adopt(n) else -1
+        if fd >= 0 { fs_close(fd) else |_| { return false } }
+    }
+    true
+}
+
+/// The lock, held by no other, with this session's number in its file; else why not.
+fn take_lock() -> int ! {busy, unread} {
+    let fd = fs_open_perm("{DIR}/lock", 3 | NO_FOLLOW, 0o600) else |_| { return unread }
+    fs_lock(fd, 2) else |e| match e {
+        busy => { return busy },
+        _ => { return unread },
+    }
+    let bytes = fs_read_at(fd, 0, 64) else |e| match e {
+        eof => List[byte](),
+        _ => { return unread },
+    }
+    let last = held_number(str_from_utf8(bytes) else |_| { return unread })?
+    if last != 0 {
+        if session_alive(last, "/proc")? { return busy }
+    }
+    fs_truncate(fd, 0) else |_| { return unread }
+    fs_write_chunk(fd, "{os_pid()}\n".bytes()) else |_| { return unread }
+    fd
+}
+
+/// The descriptors of an install: nothing, its report twice, and the lock, which then ends with the installer.
+fn install_files(report: str) -> List[int] ! {told} {
+    if !own_session(fs_read_text("/proc/self/stat") else |_| "", os_pid()) {
+        let _r = refuse("an install has to lead a session of its own, without a terminal")
+        return told
+    }
+    fs_create_dir_mode(DIR, 0o755) else |_| {}
+    if !only_roots(DIR, 1) {
+        let _r = refuse("{DIR} is not a directory of root's alone")
+        return told
+    }
+    let lock = take_lock() else |e| {
+        let _r = refuse(match e {
+            busy => "an install is running",
+            unread => "{DIR}/lock: cannot tell whether an install is running",
+        })
+        return told
+    }
+    let none = fs_open_mode("/dev/null", 0) else |_| {
+        let _r = refuse("/dev/null cannot be opened")
+        return told
+    }
+    let out = fs_open_perm("{DIR}/{report}.out", 4, 0o644) else |_| {
+        let _r = refuse("{DIR}/{report}.out is there already or cannot be made")
+        return told
+    }
+    [0, none, 1, out, 2, out, 3, lock]
+}
+
+fn main() -> int {
+    // First of all: a file that is opened later could otherwise become standard output. Nothing can be said then.
+    for n in 0..3 {
+        let st = fs_fstat(n) else |_| List[int]()
+        if st.len == 0 && os_error() == EBADF { return 1 }
+    }
+    let w = words_of(env_args()) else |_| {
+        eprint(
+            "pax-setup: wrong words; it takes --choices, or --review or --install with every word in its place",
+        )
+        return 2
+    }
+    if (os_euid() else |_| 1) != 0 || (os_uid() else |_| 1) != 0 {
+        return refuse("this needs the install stick's rule")
+    }
+    if !install_stick() { return refuse("this is not an install stick") }
+    if !own_ways() { return refuse("its own surroundings cannot be set") }
+    let map = if w.form == "--install" {
+        (install_files(w.report) else |_| { return 1 })
+    } else {
+        List[int]()
+    }
+    let argv = engine_words(w, seed(), "{DIR}/{w.report}.progress")
+    os_exec(ENGINE, argv, ["PATH=/bin", "HOME=/", "TERM=dumb"], map) else |e| {
+        return refuse("{ENGINE} does not run: {e}")
+    }
+    1
+}

@@ -1,0 +1,108 @@
+//! What login reads before it lets the install stick's account in (user/login/stick.lu), as texts: what a guest cannot
+//! easily show, above all that a text that could not be read, which is "", never lets anybody in.
+
+const MEMORY: str = "rootfs / rootfs rw,size=1024k,nr_inodes=9 0 0\n"
+
+const DEV: str = "devtmpfs /dev devtmpfs rw,mode=755 0 0\n"
+
+fn check(name: str, got: bool, want: bool) -> int {
+    if got == want { print("PASS {name}"); return 0 }
+    print("FAIL {name}: got {got}")
+    1
+}
+
+fn main() -> int {
+    var bad = 0
+    bad += check("stick-memory", memory_root(MEMORY + DEV), true)
+    bad += check("stick-memory-unread", memory_root(""), false)
+    bad += check("stick-memory-no-root", memory_root(DEV), false)
+    bad += check("stick-memory-disk", memory_root("/dev/root / ext3 rw 0 0\n" + DEV), false)
+    bad += check("stick-memory-over", memory_root(MEMORY + "/dev/sda2 / ext3 rw 0 0\n"), false)
+    bad += check("stick-memory-odd-line", memory_root(MEMORY + "rootfs\n"), false)
+    bad += check(
+        "stick-memory-target",
+        memory_root(MEMORY + "/dev/sda2 /mnt/target ext3 rw 0 0\n"),
+        false,
+    )
+    bad += check(
+        "stick-memory-below-target",
+        memory_root(MEMORY + "/dev/sda1 /mnt/target/boot vfat rw 0 0\n"),
+        false,
+    )
+    bad += check(
+        "stick-memory-beside-target",
+        memory_root(MEMORY + "/dev/sda1 /mnt/targets ext3 rw 0 0\n"),
+        true,
+    )
+    bad += check("stick-words", to_install("quiet\n"), true)
+    bad += check("stick-words-unread", to_install(""), false)
+    bad += check("stick-words-upgrade", to_install("quiet pax.upgrade\n"), false)
+    bad += check(
+        "stick-words-staged",
+        to_install("pax.upgrade pax.staged=ab init=/bin/pax-upgrade\n"),
+        false,
+    )
+    bad += check("stick-leads", led_by_init("41 (login) S 1 41 41 1088 41 4194304 0", 41), true)
+    bad += check(
+        "stick-leads-odd-name",
+        led_by_init("41 (a) S 7) S 1 41 41 1088 41 4194304 0", 41),
+        true,
+    )
+    bad += check("stick-leads-unread", led_by_init("", 41), false)
+    bad += check("stick-leads-cut", led_by_init("41 (login) S 1", 41), false)
+    bad += check(
+        "stick-leads-other-parent",
+        led_by_init("41 (login) S 7 41 41 1088 41 0 0", 41),
+        false,
+    )
+    bad += check(
+        "stick-leads-other-session",
+        led_by_init("41 (login) S 1 41 40 1088 41 0 0", 41),
+        false,
+    )
+    bad += check(
+        "stick-leads-other-terminal",
+        led_by_init("41 (login) S 1 41 41 34816 41 0 0", 41),
+        false,
+    )
+    bad += check("stick-leads-no-terminal", led_by_init("41 (login) S 1 41 41 0 -1 0 0", 41), false)
+    // Names of 15 bytes, the most there are, that hold the fields of a login on the console. The parent is 7.
+    bad += check(
+        "stick-leads-forged-name",
+        led_by_init("3 (a) S 1 2 3 1088) S 7 7 3 1088 7 0 0", 3),
+        false,
+    )
+    bad += check(
+        "stick-leads-forged-blank",
+        led_by_init("3 () S 1 2 3 1088 ) S 7 7 3 1088 7 0 0", 3),
+        false,
+    )
+    // A directory is there and no text.
+    bad += check("stick-text-unread", (text_of(".") else |_| "unread") == "unread", true)
+    bad += check("stick-text-absent", (text_of("no-such-file") else |_| "unread") == "", true)
+    bad += check("stick-name", names_only("setup\n", "setup"), true)
+    bad += check("stick-name-unread", names_only("", ""), false)
+    bad += check("stick-name-two", names_only("setup\nbob\n", "setup"), false)
+    bad += check("stick-name-blank", names_only("setup \n", "setup"), false)
+    bad += check("stick-name-root", names_only("root\n", "root"), false)
+    // A line in /etc/shadow, whatever it says: the account is no longer one without a password of its own.
+    let others = "lobo:!:20000:0:99999:7:::\nsetup2:!:20000:0:99999:7:::\n"
+    bad += check("stick-own-none", has_line("", "setup"), false)
+    bad += check("stick-own-others", has_line(others, "setup"), false)
+    bad += check(
+        "stick-own-hash",
+        has_line(others + "setup:$7$x$y:20000:0:99999:7:::\n", "setup"),
+        true,
+    )
+    bad += check(
+        "stick-own-locked",
+        has_line("setup:!:20000:0:99999:7:::\n" + others, "setup"),
+        true,
+    )
+    bad += check("stick-own-empty", has_line("setup::20000:0:99999:7:::\n", "setup"), true)
+    bad += check("stick-own-cut", has_line("setup:$7$", "setup"), true)
+    bad += check("stick-own-bare", has_line(others + "setup", "setup"), true)
+    if bad != 0 { print("FAIL stickcheck: {bad} of 37"); return 1 }
+    print("PASS stickcheck: 37")
+    0
+}

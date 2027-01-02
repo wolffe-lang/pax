@@ -1,0 +1,7 @@
+# The `rule` session's policy (tests/mpx5-sudo): narrow rules, one that asks a password and one that
+# does not, a second name of that program with a rule of its own, and a rule that names a directory,
+# which allows nothing in it.
+Defaults secure_path="/bin:/usr/bin"
+root ALL=(ALL:ALL) ALL
+pax ALL=(root) PASSWD: /bin/sid3, NOPASSWD: /bin/sid, /t/d
+bob ALL=(root) /bin/sid

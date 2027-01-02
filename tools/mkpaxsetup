@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# mkpaxsetup: build pax-setup (user/setup), the small program through which an install stick's account starts pax-install,
+# as a fully static x86-64 Linux executable, with kernel/wolf.pin's wolf.
+#
+#   tools/mkpaxsetup OUTDIR [check]
+#
+# Built as tools/mkinit builds init: the release archive kernel/wolf.pin names (tools/fetch-wolf; $PAX_WOLF when set) with
+# the std it bundles, the release tier, linked through a `cc` that adds `-static`, checked with readelf and stripped;
+# `OUTDIR/sums.txt` gets `pax-setup <sha256> <bytes>`. `check` builds OUTDIR/setupcheck instead, the host's rows over the
+# same files (tests/mpx6-install.d/setupcheck.lu); it is not shipped. Exit 0, or 2 on a tool error.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+[ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = check ]; } || die "usage: mkpaxsetup OUTDIR [check]"
+out=$1; name=${2:+setupcheck}; name=${name:-pax-setup}
+need readelf strip cc clang
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+wolf=${PAX_WOLF:-}
+[ -n "$wolf" ] || wolf=$("$PAX_ROOT/tools/fetch-wolf") || die "tools/fetch-wolf"
+say "$("$wolf" --version | head -n 1)"
+w=$(mktemp -d "${TMPDIR:-/tmp}/pax-setup.XXXXXX")
+trap 'rm -rf "$w"' EXIT
+cp -R "$PAX_ROOT/user/setup" "$w/src"
+entry=setup.lu
+if [ "$name" = setupcheck ]; then
+    rm "$w/src/setup.lu"
+    cp "$PAX_ROOT/tests/mpx6-install.d/setupcheck.lu" "$w/src/"
+    entry=setupcheck.lu
+fi
+mkdir "$w/bin"
+printf '#!/bin/sh\nexec %s -static "$@"\n' "$(command -v cc)" > "$w/bin/cc"
+chmod +x "$w/bin/cc"
+(cd "$w/src" && PATH="$w/bin:$PATH" WOLF_STD="$(dirname "$wolf")/std" \
+    "$wolf" build --release --no-cache --deny-warnings "$entry" -o "$out/$name") >&2 || die "wolf build of user/setup ($entry)"
+readelf -hW "$out/$name" | grep -Eq 'Type: +EXEC' || die "$name is not ET_EXEC"
+! readelf -lW "$out/$name" | grep -q INTERP || die "$name has a PT_INTERP (not static)"
+strip "$out/$name"
+[ "$name" = setupcheck ] || printf '%s %s %s\n' "$name" "$(sha256_of "$out/$name")" "$(wc -c < "$out/$name" | tr -d ' ')" | tee "$out/sums.txt"

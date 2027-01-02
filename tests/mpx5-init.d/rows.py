@@ -948,7 +948,7 @@ def main():
     a = argparse.ArgumentParser()
     for k in ('images', 'elf', 'tier', 'leg', 'accel', 'out'):
         a.add_argument('--' + k, required=True)
-    a.add_argument('--rows', choices=('all', 'most', 'lifecycle', 'hook', 'services', 'seat'), default='all')
+    a.add_argument('--rows', choices=('all', 'most', 'lifecycle', 'hook', 'services', 'seat', 'stick'), default='all')
     ARGS = a.parse_args()
     ARGS.images = pathlib.Path(ARGS.images)
     ARGS.out = pathlib.Path(ARGS.out)
@@ -967,6 +967,11 @@ def main():
         seat = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(seat)
         seat.boots(sys.modules[__name__], work)
+    if ARGS.rows in ('all', 'most', 'stick'):
+        spec = importlib.util.spec_from_file_location('stick', HERE / 'stick.py')
+        stick = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(stick)
+        stick.boots(sys.modules[__name__], work)
     if ARGS.rows in ('all', 'most', 'lifecycle'):
         lifecycle_boots(the_iso)
     if ARGS.rows in ('all', 'most', 'hook'):

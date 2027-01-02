@@ -331,6 +331,9 @@ notes/px103/record-sid.sh       mpx5-sudo
 user/auth/*                     @suuser mpx5-sudo mpx5-den mpx6-install mpx6-kasumi mpx6-logs
 tools/mkauth                    @suuser mpx5-sudo mpx5-den mpx6-install mpx6-kasumi
 user/passwd/*                   mpx5-sudo mpx6-install mpx6-kasumi
+# pax-setup, the install stick's own way to the installer: its rows are mpx6-install's (--only setup, setup-guest)
+user/setup/*                    mpx6-install
+tools/mkpaxsetup                mpx6-install
 user/login/*                    mpx5-sudo mpx6-install mpx5-den mpx6-kasumi mpx6-logs mpx5-init mpx5-burrowd
 notes/px106/*                   mpx5-sudo
 notes/px111/vminit.c            mpx5-pty mpx5-kmsg # px130: tools/mkkmsg builds it too

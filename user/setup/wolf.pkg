@@ -1,0 +1,10 @@
+// pax-setup: the small program of an install stick that starts pax-install for the stick's account. `asm` lists setup.S,
+// the one system call wolf has no builtin for (the signal mask), reached through an `extern "c" fn`, which carries `ffi`;
+// the rest are builtins: `env` (its arguments), `exec` (the signals, the umask, the exec), `fs` (the files it reads and
+// makes).
+pkg {
+    name: "pax/setup"
+    version: "0.1.0"
+    capabilities: [env, exec, ffi, fs]
+    asm: ["setup.S"]
+}

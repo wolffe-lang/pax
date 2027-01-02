@@ -1,0 +1,55 @@
+//! One install at a time. The lock is the installer's for as long as it runs. A killed installer gives it up at once, but
+//! a program it started may still write the disk. All of them are in the installer's session, so the lock's file holds the
+//! session's number, and the next install waits for its end.
+
+/// The fields after the name: state, parent, group, session, terminal. The name in parentheses may hold anything.
+fn stat_fields(stat: str) -> List[str] ! {unread} {
+    let at = stat.rfind(")") else |_| { return unread }
+    if at + 2 > stat.len { return unread }
+    let f = stat[at + 1..].words()
+    if f.len < 5 { return unread }
+    f
+}
+
+/// Whether the process of this /proc/PID/stat leads a session of its own that has no terminal. The end of a login session
+/// ends what is in it, an install half-written too.
+fn own_session(stat: str, pid: int) -> bool {
+    let f = stat_fields(stat) else |_| { return false }
+    f[3] == "{pid}" && f[4] == "0"
+}
+
+/// Whether the process of this /proc/PID/stat is in `session` and can still do something. A zombie cannot, and the program
+/// that should collect it may hang.
+fn works_in(stat: str, session: int) -> bool ! {unread} {
+    let f = stat_fields(stat)?
+    f[3] == "{session}" && f[0] != "Z" && f[0] != "X"
+}
+
+/// The number in the lock's file: 0 for an empty file, which says that there was no install since the start.
+fn held_number(text: str) -> int ! {unread} {
+    if text.len == 0 { return 0 }
+    if !text.ends_with("\n") || !within(text[0..text.len - 1], 10, DIGITS) { return unread }
+    let n = text[0..text.len - 1].to_int() else |_| { return unread }
+    if n < 2 { return unread }
+    n
+}
+
+/// Whether any process of `session` is alive, by the processes under `base` (/proc).
+fn session_alive(session: int, base: str) -> bool ! {unread} {
+    let names = fs_read_dir(base) else |_| { return unread }
+    var seen = 0
+    for name in names {
+        if !within(name, 10, DIGITS) { continue }
+        let stat = fs_read_text("{base}/{name}/stat") else |_| ""
+        if stat.len == 0 {
+            // It may have ended since the directory was read.
+            if fs_exists("{base}/{name}") { return unread }
+            continue
+        }
+        seen += 1
+        if works_in(stat, session)? { return true }
+    }
+    // This program itself is there, so an empty list is no answer.
+    if seen == 0 { return unread }
+    false
+}
