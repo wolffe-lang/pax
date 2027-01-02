@@ -156,6 +156,18 @@ static void battery(void) {
     }
 }
 
+/* Whether `src` is on `dst` already: PAX mounts it from its fstab, as an installed system does, and so writes back. */
+static int there(const char *src, const char *dst) {
+    static char all[8192];
+    char want[1100];
+    int fd = open("/proc/self/mounts", O_RDONLY);
+    ssize_t n = fd < 0 ? 0 : read(fd, all, sizeof all - 1);
+    if (fd >= 0) close(fd);
+    all[n > 0 ? n : 0] = 0;
+    snprintf(want, sizeof want, "%s %s ", src, dst);
+    return strstr(all, want) != NULL;
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -165,7 +177,7 @@ int main(int argc, char **argv) {
     memset(target, 't', sizeof target);
     memset(buf, 'b', sizeof buf);
     struct statfs s;
-    if (mount("/dev/vda", "/mnt", argv[1], 0, "") != 0) {
+    if (!there("/dev/vda", "/mnt") && mount("/dev/vda", "/mnt", argv[1], 0, "") != 0) {
         printf("PC mount-failed errno=%d\nPC end\n", errno);
     } else {
         battery();
