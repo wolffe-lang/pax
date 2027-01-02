@@ -372,7 +372,7 @@ class Rows:
         conf = work / "limine.conf"
         conf.write_text("timeout: 0\nquiet: yes\n/PAX\n    protocol: limine\n"
                         "    path: boot():/boot/pax\n"
-                        "    cmdline: init=/bin/journal-failure\n"
+                        f"    cmdline: init=/bin/journal-failure{' ' + self.a.words if self.a.words else ''}\n"
                         "    module_path: boot():/boot/initramfs.cpio\n")
         iso = work / "boot.iso"
         run([self.root / "tools/mkimage", "--conf", conf, "--add", archive,
@@ -395,6 +395,10 @@ class Rows:
                 while p.poll() is None and time.monotonic() < deadline:
                     text = serial.read_text(errors="replace").replace("\r", "") if serial.exists() else ""
                     if "JF DONE" in text:
+                        break
+                    if re.search(r"^PANIC .*\n", text, re.M):  # it will not go on: what it said is the row's end
+                        time.sleep(1)
+                        text = serial.read_text(errors="replace").replace("\r", "")
                         break
                     time.sleep(0.05)
                 if "JF DONE" not in text:
@@ -1307,6 +1311,13 @@ class Rows:
         if self.a.only == "split":
             self.split()
             self.kept()
+            if self.a.words:
+                # a test kernel (tools/build-kernel --test-words) that looks at every tree block its writer takes as checked
+                said = [f.read_text(errors="replace") for f in sorted(self.out.glob("*/serial.txt"))]
+                on = sum("testwords: " + self.a.words + " (a test kernel)" in t for t in said)
+                looked, wrong = (sum(w in t for t in said) for w in ("walkcheck looks ", "walkcheck MISMATCH"))
+                self.row("XF-" + self.a.words.replace("pax.", ""), bool(said) and on == len(said) and looked > 0 and wrong == 0,
+                         f"{on} of {len(said)} boots had the word, {looked} took a tree block as checked and looked at it whole, {wrong} found a wrong entry")
             return 1 if self.failed else 0
         if self.a.only == "home":
             # pax#901's plant controls: a failed write to the log, to a checkpoint's home, and to a committed home
@@ -1385,6 +1396,7 @@ if __name__ == "__main__":
     p.add_argument("--guard-kernel", type=Path)
     p.add_argument("--firmware", choices=("bios", "uefi"), default="bios")
     p.add_argument("--large", action="store_true")
+    p.add_argument("--words", default="", help="with --only split: a test word for every boot")
     p.add_argument("--only", choices=("large", "plain", "no-flush", "boundaries", "late", "start", "proof", "split",
                                       "home", "otrunc"))
     p.add_argument("out", type=Path)

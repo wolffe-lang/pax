@@ -105,7 +105,8 @@
 #       unlinked extent file whose cut meets a read error on its leaf is
 #       kept (its inode's bit, tree and blocks as they were, the kernel's
 #       line naming it), e2fsck -fy reclaiming it (XF-kept-control: the
-#       healthy unlink frees it all). In J11, or alone with --only xf
+#       healthy unlink frees it all). In J11, and again as XFW on a test
+#       kernel given pax.walkcheck, or both alone with --only xf
 #       (kmain_console per tier, fail-closed.py --only split).
 #
 #   WX  W1's reservation rows (notes/w1-reservation.md): wx.py boots
@@ -142,7 +143,9 @@
 #       and truncates them through the test entry, and holds each file to
 #       debugfs's stat, ex and cat and the volume to e2fsck -fn (WW-fixture,
 #       WW-boot, WW-extend, WW-split-root, WW-split-leaf, WW-trunc,
-#       WW-unwritten, WW-iblocks, WW-fsck); after WXR on every tier and
+#       WW-walk, WW-hurt-told, WW-hurt-kept, WW-hurt-cut, WW-unwritten,
+#       WW-iblocks, WW-fsck); after each write and cut it looks at every
+#       tree block held as checked; after WXR on every tier and
 #       firmware, or alone with --only ww.
 #       Late errors: a one-shot failure of an unmount's or remount's final
 #       superblock write or barrier fails that call even when the cache's
@@ -533,6 +536,15 @@ wx_rows() { # tier leg kernel
     [ "$wrc" = 0 ] && say "PASS WX $1 $2: the reservation rows" || bad "WX $1 $2: wx.py exit $wrc (its rows above)"
 }
 
+# The split failure rows again (XFW) for one tier and firmware, on a test kernel whose extent writer looks at the whole of every tree
+# block it takes as checked (pax.walkcheck).
+xfw_rows() { # tier leg kernel
+    local out=$PAX_BUILD/mpx6-journal-xfw-$1-$2 wrc=0
+    rm -rf "$out"
+    python3 -I "$D/fail-closed.py" --kernel "$3" --firmware "$2" --only split --words pax.walkcheck "$out" || wrc=$?
+    [ "$wrc" = 0 ] && say "PASS XFW $1 $2: the split failure rows, every checked tree block looked at whole" || bad "XFW $1 $2: fail-closed.py exit $wrc (its rows above)"
+}
+
 # X2a's extent writer rows (WW) for one tier and firmware: ww.py and the same kernel.
 ww_rows() { # tier leg kernel
     local out=$PAX_BUILD/mpx6-journal-ww-$1-$2 wrc=0
@@ -771,6 +783,12 @@ if [ "$only" = xf ]; then
         else
             bad "XF $tier: kmain_console: tools/build-kernel"
         fi
+        log=$work/$tier/walk.build-kernel.log
+        if walk=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --test-words --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier/walk"); then
+            say "built $tier kmain_console with the test words: elf $(sha256_of "$walk")"
+        else
+            bad "XFW $tier: kmain_console --test-words: tools/build-kernel"
+        fi
     done
     for leg in $legs; do
         if [ "$leg" = uefi ] && [ -z "$(find_ovmf)" ]; then
@@ -788,6 +806,7 @@ if [ "$only" = xf ]; then
             rm -rf "$out"
             python3 -I "$D/fail-closed.py" --kernel "$work/$tier/kmain_console.elf" --firmware "$leg" --only split "$out" || xrc=$?
             [ "$xrc" = 0 ] && say "PASS XF $tier $leg: the split failure rows" || bad "XF $tier $leg: fail-closed.py --only split exit $xrc (its rows above)"
+            [ ! -f "$work/$tier/walk/kmain_console.elf" ] || xfw_rows "$tier" "$leg" "$work/$tier/walk/kmain_console.elf"
         done
     done
     [ "$ran" -gt 0 ] || { say "FAIL: no XF boot ran"; exit 1; }
@@ -841,6 +860,12 @@ if [ -z "$images" ]; then
             say "built $tier journal guard probe: elf $(sha256_of "$guard")"
         else
             why+=" $tier kmain_journal_guard: tools/build-kernel;"
+        fi
+        log=$work/$tier/walk.build-kernel.log
+        if walk=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --test-words --src "$PAX_ROOT/kernel/kmain_console.lu" "$work/$tier/walk"); then
+            say "built $tier kmain_console with the test words: elf $(sha256_of "$walk")"
+        else
+            why+=" $tier kmain_console --test-words: tools/build-kernel;"
         fi
         log=$work/$tier/kmain_journal_wx.build-kernel.log
         if wxk=$(log_stderr "$log" "$PAX_ROOT/tools/build-kernel" ${flag[@]+"${flag[@]}"} --src "$PAX_ROOT/kernel/kmain_journal_wx.lu" "$work/$tier"); then
@@ -1257,6 +1282,9 @@ if txs and "commit at" in txs[0]:
         python3 -I "$D/fail-closed.py" --kernel "$elf" --guard-kernel "$images/$tier/kmain_journal_guard.elf" \
             --firmware "$leg" ${fc[@]+"${fc[@]}"} "$failures" || frc=$?
         [ "$frc" = 0 ] && say "PASS J11 $id: journal failure, refusal and recovery rows" || bad "J11 $id: failure rows exit $frc"
+
+        # --- XFW: the split failure rows on a kernel that looks at every checked tree block whole
+        xfw_rows "$tier" "$leg" "$images/$tier/walk/kmain_console.elf"
 
         # --- JP: the ext3 journal through the mount (#604) ------------------------------
         jp_rows "$tier" "$leg" "$elf" "$dk/jp.img"

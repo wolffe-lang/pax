@@ -46,6 +46,7 @@ WANT = {
     "tp": dict(size=6, data=6, bytes=[(0, 6, 0x21)], depth=1, extents=[(k, k, False) for k in range(6)]),
     "unw": dict(size=7, data=16, bytes=[(5, 7, 0x55)], extents=[(0, 4, True), (5, 6, False), (7, 15, True)]),
 }
+LOOKS = 2 * 8 + 8  # entries looked at for a written block: 2 * log2(LEAF_MAX) + 8, never the leaf's size
 LEAF = re.compile(r"^\s*(\d+)/\s*(\d+)\s+(\d+)/\s*(\d+)\s+(\d+)\s*-\s*(\d+)\s+(\d+)\s*-\s*(\d+)\s+(\d+)\s*(Uninit)?\s*$")
 INDEX = re.compile(r"^\s*(\d+)/\s*(\d+)\s+(\d+)/\s*(\d+)\s+(\d+)\s*-\s*(\d+)\s+(\d+)\s+(\d+)\s*$")
 
@@ -97,6 +98,42 @@ def mapped(leaves):
             out[-1] = (out[-1][0], b)
         else:
             out.append((a, b))
+    return out
+
+
+def walk_why(f):
+    """What is wrong with the cost of finding a block: the kernel's count of tree entries looked at, for each write."""
+    if not f.get("writes") or not f.get("looked"):
+        return ["no count"]
+    return [f"{f['looked']} entries for {f['writes']} writes: {f['looked'] / f['writes']:.0f} each, at most {LOOKS}"] if f["looked"] > LOOKS * f["writes"] else []
+
+
+def hurt_why(f, tries, kept):
+    """What is wrong with a tree damaged `tries` times; `kept`: the cache was not told, so the block was still taken as checked."""
+    if f.get("tries") != tries or f.get("good") != 0 or not f.get("leaf") or not f.get("index"):
+        return [f"the tries were not made: {f}"]
+    out = []
+    if f["refused"] != tries:
+        out.append(f"{tries - f['refused']} of {tries} damaged trees were written through (bits {f['let']:#x})")
+    if f["again"] != tries:
+        out.append(f"{tries - f['again']} of {tries} writes failed once the tree was whole again")
+    if kept and f["looked"] > LOOKS:
+        out.append(f"the block was not taken as checked: {f['looked']} entries looked at")
+    return out
+
+
+def cut_why(f):
+    """What is wrong with the cut over a damaged entry: -EUCLEAN, the file as long as it was, and written once it is whole."""
+    return [] if (f.get("r"), f.get("size"), f.get("good")) == (-117, 1400 * BS, 0) else [f"{f} (want r -117, size {1400 * BS}, good 0)"]
+
+
+def facts_of(text):
+    """Each `WX name key=value ...` line of the serial, by its name."""
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"WX (\S+)((?: \w+=\S+)*)$", line)
+        if m:
+            out[m[1]] = {k: (None if v == "na" else int(v, 0)) for k, v in re.findall(r" (\w+)=(\S+)", m[2])}
     return out
 
 
@@ -170,10 +207,7 @@ class Rows:
         r = process(argv + [iso], capture_output=True, text=True)
         (self.out / "qemu-halt.txt").write_text(r.stdout + r.stderr)
         text = serial.read_text(errors="replace").replace("\r", "") if serial.exists() else ""
-        for line in text.splitlines():
-            m = re.match(r"WX (\S+)((?: \w+=\S+)*)$", line)
-            if m:
-                self.facts[m[1]] = {k: (None if v == "na" else int(v, 0)) for k, v in re.findall(r" (\w+)=(\S+)", m[2])}
+        self.facts = facts_of(text)
         done = "WX DONE" in text
         panic = re.search(r"PANIC .*", text)
         o, e = self.facts.get("ww-open", {}), self.facts.get("ww-end")
@@ -264,6 +298,13 @@ class Rows:
                    "leaf, depth 1")
         self.judge("WW-split-leaf", ["la", "lb"], "1,400 one-block extents each, written in turn: leaves split at 340, "
                    "the index past four, depth 2")
+        for row, why, what in (
+                ("WW-walk", walk_why(self.facts.get("ww-walk", {})), f"la's and lb's 2,800 blocks, one a write: at most {LOOKS} tree entries looked at for each, "
+                 f"{self.facts.get('ww-walk', {}).get('looked')} in all, {self.facts.get('ww-walk', {}).get('most')} at the most"),
+                ("WW-hurt-told", hurt_why(self.facts.get("ww-hurt-told", {}), 29, False), "29 damaged tree entries, the cache told of each: every write refused, and made once the entry is whole"),
+                ("WW-hurt-kept", hurt_why(self.facts.get("ww-hurt-kept", {}), 23, True), "23 damaged entries in tree blocks checked before, the cache not told, each one the write uses: the same"),
+                ("WW-hurt-cut", cut_why(self.facts.get("ww-hurt-cut", {})), "a cut over a damaged entry of a leaf checked before: refused, nothing cut")):
+            self.row(row, not why, what + ("" if not why else " -- wrong: " + "; ".join(why)))
         self.judge("WW-trunc", ["ta", "tb", "tc", "td", "tp"], "truncations across an extent, inside one, and to nothing "
                    "(a depth-1 tree's leaf freed); the neighbour written beside it as it was")
         self.judge("WW-unwritten", ["unw"], "a write inside an uninitialized extent: the written blocks initialized, the "
@@ -292,6 +333,13 @@ def selftest(out):
             " 1/ 1   3/  3     7 -    15  33008 - 33016      9 Uninit\n")
     say("ex-deep", tree(deep) == (1, [(0, 4, True), (5, 6, False), (7, 15, True)], 1, 3), f"{tree(deep)}")
     say("ex-junk", tree(flat + "something else\n") is None, "a line neither leaf nor index is refused")
+    hurt = dict(leaf=9, index=8, good=0, looked=17, tries=23, refused=23, again=23, let=0)
+    say("walk", walk_why(dict(writes=10, looked=240)) == [] and len(walk_why(dict(writes=10, looked=241))) == 1 and len(walk_why({})) == 1, "the bound on entries looked at")
+    say("hurt", hurt_why(hurt, 23, True) == [] and all(len(hurt_why(dict(hurt, **{k: x}), 23, True)) == 1 for k, x in
+        (("refused", 22), ("again", 22), ("looked", 345), ("tries", 22), ("good", 5), ("leaf", 0))) and hurt_why(dict(hurt, looked=345), 23, False) == [], "each fault of a damaged tree's row seen")
+    cut = [cut_why(facts_of(f"WX ww-hurt-cut r={r} size={n} good={g}").get("ww-hurt-cut", {})) for r, n, g in
+           ((-117, 5734400, 0), (0, 5693440, 0), (-117, 5693440, 0), (-5, 5734400, 0), (-117, 5734400, -117))]
+    say("cut", cut[0] == [] and all(cut[1:]) and cut_why({}) != [], "the kernel's own line for a refused cut passes, a cut made or another error does not")
     say("mapped", mapped([(20, 24, False), (0, 4, True), (5, 9, False)]) == [(0, 9), (20, 24)], "ranges joined")
     try:
         img = out / "st.img"

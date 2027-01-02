@@ -9,6 +9,9 @@
 //! is recorded, `devices`, `root` or `init`: the planted bad kernel of the
 //! counted trial's rows), `pax.rsscheck` (kernel/paging's resident count
 //! walked and compared at every read and free: the rsscheck kind's),
+//! `pax.countcheck` (each count a journal step is admitted by, beside a look at
+//! all it counts), `pax.walkcheck` (each extent tree block the writer takes as
+//! checked, looked at whole: tests/mpx6-journal's XFW),
 //! `pax.tscafter`, `pax.tscinvariant` and `pax.tscfallback` (kernel/timer's
 //! relative waits reckoned by the clock and the TSC: the tscwait kind's),
 //! `pax.patwrong` (one application processor given the power-on IA32_PAT
@@ -90,6 +93,9 @@ pub fn start() {
     if boot_info.cmdline_has("pax.countcheck") {
         log.line("testwords: pax.countcheck ignored (not a test kernel)")
     }
+    if boot_info.cmdline_has("pax.walkcheck") {
+        log.line("testwords: pax.walkcheck ignored (not a test kernel)")
+    }
     // the TSC's answer to a relative wait
     if boot_info.cmdline_has("pax.tscafter") ||
         boot_info.cmdline_has("pax.tscinvariant") ||
@@ -120,6 +126,15 @@ pub fn counts_on() -> bool {
 
 /// The count `kept` beside what the look found: nothing as shipped (never called: `counts_on`).
 pub fn counts_compare(_which: u64, _kept: u64, _found: u64) {}
+
+/// kernel/ext2: whether the extent writer's walk looks at the whole of a tree block it takes as checked (`pax.walkcheck`):
+/// never as shipped.
+pub fn walks_on() -> bool {
+    false
+}
+
+/// What the look at tree block `blk` of inode `ino` found: nothing as shipped (never called: `walks_on`).
+pub fn walks_compare(_ino: u64, _blk: u64, _wrong: u64) {}
 
 /// kernel/paging: whether each resident count read is walked and compared (`pax.rsscheck`): never as shipped.
 pub fn rss_on() -> bool {
