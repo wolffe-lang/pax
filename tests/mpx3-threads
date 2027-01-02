@@ -11,7 +11,8 @@
 # process's, a fork and an `execve` from a second thread (alone, and
 # with a third thread asleep), memory
 # reserved with PROT_NONE — and the two outputs are compared byte for
-# byte. Then the soak: 10,000 threads made and joined and 12,000 signals
+# byte; and the longest times a sleep and a futex wait take, relative
+# and absolute, each still waiting when its child is killed. Then the soak: 10,000 threads made and joined and 12,000 signals
 # delivered to a handler, with the kernel's own counters flat.
 #
 #   tests/mpx3-threads [--images DIR | --no-boot] [--firmware bios|uefi|both]
@@ -243,7 +244,7 @@ for leg in $legs; do
             [ "$rf" = "$wr" ] || why+=" refusals '$rf', not '$wr';"
             kl=$(sed -n -E 's/.*user: [^ ]+ pid [0-9]+ killed: ([A-Za-z0-9 ]+).*/\1/p' "$norm" | sed -E 's/ vector.*//; s/ after [0-9]+ runs$//; s/ +$//' | LC_ALL=C sort | uniq -c | awk '{ n = $1; $1 = ""; sub(/^ /, ""); printf "%s%s x%d", sep, $0, n; sep = ", " }')
             if [ "$s" = probes ]; then
-                wk="SIGKILL x3, SIGPIPE x1, SIGTERM x2, SIGUSR1 x1, page fault x3"
+                wk="SIGKILL x23, SIGPIPE x1, SIGTERM x2, SIGUSR1 x1, page fault x3"
             else
                 wk=
             fi
