@@ -2,10 +2,11 @@
 # Build each requested disk tool for baseline x86-64 Linux, statically.
 # tools/fetch-wolf verifies kernel/wolf.pin; tools/fetch-std verifies
 # user/std.pin. No executable from the host's libc is copied into PAX.
-# Usage: tools/mkdisktools OUTDIR [paxgpt paxfat paxext2 paxpart]
+# Usage: tools/mkdisktools OUTDIR [paxgpt paxfat paxext2 paxpart paxbtrfs]
+# paxbtrfs is built only when named: no image carries it yet.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
-[ $# -ge 1 ] || die 'usage: mkdisktools OUTDIR [paxgpt paxfat paxext2 paxpart]'
+[ $# -ge 1 ] || die 'usage: mkdisktools OUTDIR [paxgpt paxfat paxext2 paxpart paxbtrfs]'
 out=$1; shift
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 [ $# -gt 0 ] || set -- paxgpt paxfat paxext2 paxpart
@@ -20,7 +21,7 @@ printf '#!/bin/sh\nif [ -n "$PAX_DISKTOOLS_OBJECT" ]; then set -- "$@" "$PAX_DIS
 chmod +x "$w/bin/cc"
 : > "$out/sums.txt"
 for name in "$@"; do
-    case $name in paxgpt|paxfat|paxext2|paxpart) ;; *) die "unknown program $name" ;; esac
+    case $name in paxgpt|paxfat|paxext2|paxpart|paxbtrfs) ;; *) die "unknown program $name" ;; esac
     mkdir -p "$w/$name/diskio"
     cp "$PAX_ROOT/user/disktools/$name/"*.lu "$w/$name/"
     cp "$PAX_ROOT/user/disktools/common/"*.lu "$w/$name/diskio/"
@@ -31,6 +32,12 @@ for name in "$@"; do
         cp "$src/wolf.pkg" "$PAX_ROOT/user/install/layout.lu" "$w/$name/"
         object=$w/paxpart-probe.o
         "$cc" -std=c11 -O2 -Wall -Wextra -Werror -c "$src/probe.c" -o "$object"
+    fi
+    if [ "$name" = paxbtrfs ]; then
+        src=$PAX_ROOT/user/disktools/paxbtrfs
+        cp -R "$src/reader" "$src/wolf.pkg" "$w/$name/"
+        object=$w/paxbtrfs-source.o
+        "$cc" -std=c11 -O2 -Wall -Wextra -Werror -c "$src/source.c" -o "$object"
     fi
     PATH="$w/bin:$PATH" WOLF_STD="$w/std/std" PAX_DISKTOOLS_OBJECT="$object" \
         "$wolf" build --release --no-cache --deny-warnings "$w/$name/main.lu" -o "$out/$name" >&2

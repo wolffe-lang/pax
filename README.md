@@ -1222,6 +1222,7 @@ The disk tools are built as static Linux executables and run unchanged on PAX:
 | `paxgpt` | Write a GPT | sgdisk, sfdisk |
 | `paxfat` | Write FAT32 and VFAT | dosfstools, mtools |
 | `paxext2` | Write an ext2 tree, add an ext3 journal with `--journal`, or format the journalled ext4 profile with `--ext4-root` | e2fsprogs |
+| `paxbtrfs` | List the subvolumes and snapshots of a btrfs disk or image, reading only | btrfs-progs |
 
 `paxext2` formats volumes through 16 TiB less one 4 KiB block, with fully initialized inode tables and sparse
 superblock backups. Its large-volume inode density follows Linux's defaults. File data beyond 2 TiB is written and
@@ -1247,6 +1248,12 @@ These commands need no network and never write or repair the table. See [Inspect
 For a standard GPT, `paxpart plan /dev/vdb --dry-run --whole` previews the default installation layout.
 It cannot apply the plan or tell you whether your files fit. The installer itself still uses `paxgpt`, `paxfat`,
 `paxext2`, and Limine.
+
+`paxbtrfs list DEV` prints the id, flags and path of every subvolume and snapshot of an unmounted btrfs disk, partition or
+image. It reads one device with single or duplicated metadata and CRC32C checksums. Anything else is refused by name. When
+Linux left recent changes in a log, it says so and stops; `--nologreplay` lists the older state instead. It never writes to
+the disk, and it refuses one that is mounted or held by another program. No image carries it yet: build it with
+`tools/mkdisktools OUTDIR paxbtrfs`.
 
 `tools/mkfsck` builds `fsck.ext2` in wolf for Linux and PAX. It checks inodes, blocks, directories, connectivity,
 references and allocation summaries; repairs counts, bitmaps, links, orphans and duplicate data blocks; and replays
