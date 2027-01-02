@@ -11,6 +11,17 @@ picture of the screen.
   login-out     a logout on the terminal shown gives a new prompt there; on a hidden one nothing is started, and the key
                 brings a prompt again. Terminal 1's shell is the same one throughout.
   login-quiet   ten idle seconds: pid 1 and its children start no process and use no processor time.
+  login-message a warning in the kernel's log is on COM1 and changes neither terminal 1's shell nor a prompt elsewhere.
+  login-leftover a job that ignores SIGHUP holds terminal 2's end for its 2 s and is then ended; a logout on terminal 1 in
+                that time has its prompt before. What pid 1 says of terminal 2 is in the log, not over terminal 1.
+  login-broken  a login killed on terminal 3 and then three times as it starts: pauses of 1, 2 and 4 s, and in the last a logout on
+                terminal 1 has its prompt at once. What pid 1 says of it is in the log, not over terminal 1.
+  login-watcher the child that waits for a switch is killed: there is another, and a terminal nobody has used gets a login.
+  login-jobs    Ctrl+C, Ctrl+Z and `fg` on terminal 5.
+  login-records `last` names the sessions of terminals 2 and 5, the one over and the other not.
+  login-idle    a prompt left alone on a hidden terminal is gone after login's minute.
+  login-many    50 logins and logouts over five terminals: the processes are the same at the end, and the memory free is
+                within what one login more costs.
   login-off     `pax.vts=1`: the key does nothing, and there is one login.
 
 `second.py --selftest` plays the rows against a model of a machine that serves the terminals and one that does not.
@@ -25,7 +36,8 @@ ROOT = Path(__file__).resolve().parents[2]
 R = None  # rows.py's own module
 SEAT = runpy.run_path(str(Path(__file__).with_name('seat.py')))
 SCREEN = runpy.run_path(str(ROOT / 'tests/mpx3-conspeed.d/screen-run.py'))
-ROWS = ('login-quiet', 'login-second', 'login-two', 'login-secret', 'login-out', 'login-off')
+ROWS = ('login-quiet', 'login-second', 'login-two', 'login-secret', 'login-out', 'login-message', 'login-leftover', 'login-broken', 'login-watcher', 'login-jobs', 'login-records',
+        'login-idle', 'login-many', 'login-off')
 SHIFTED = dict(zip('>&$"|:_(){}?*~!', ('dot', '7', '4', 'apostrophe', 'backslash', 'semicolon', 'minus', '9', '0',
                                      'bracket_left', 'bracket_right', 'slash', '8', 'grave_accent', '1')))
 PLAIN = {' ': 'spc', '/': 'slash', '-': 'minus', '.': 'dot', ';': 'semicolon', '=': 'equal', ',': 'comma'}
@@ -85,6 +97,25 @@ class Guest:
         if got is None:
             raise ValueError('root\'s shell on terminal 1 did not answer %r: %r' % (line, self.con.text(300)))
         return got
+
+    def leave(self, line):
+        """A last line for the shell on terminal 1."""
+        self.con.type(line)
+        self.mark = len(self.con.seen)
+
+    def console_prompt(self, seconds=WAIT):
+        self.con.cursor = self.mark
+        return self.con.wait(r'login: $', seconds)
+
+    def console_login(self):
+        before = len(R.FAILS)
+        good = R.login(self.con, 'root', 'login', prompted=True)
+        del R.FAILS[before:]
+        return good
+
+    def logged(self, pattern):
+        self.con.pump(0)
+        return re.search(pattern.encode(), self.con.seen, re.M)
 
     def sleep(self, seconds):
         end = time.monotonic() + seconds
@@ -240,6 +271,175 @@ def out(g, state):
     return why, 'a prompt at once where shown, no process where hidden, and a prompt again at the key'
 
 
+def again(g, state):
+    """Terminal 1's logout is under way: its prompt, and root logged in there again."""
+    if not g.console_login():
+        raise ValueError('root did not log in on terminal 1 again')
+    state['shell'] = g.root('echo $$')
+
+
+def message(g, state):
+    why = []
+    for n in (1, 2):
+        if n == 2:
+            prompt(g, 2)
+        g.root('(sleep 3; echo "<4>a warning $((40 + %d))" > /dev/kmsg) &' % n)
+        g.sleep(1)
+        before = g.text()
+        g.sleep(4)
+        if not g.logged(r'a warning %d$' % (40 + n)):
+            why.append('the warning is not on COM1')
+        if g.text() != before:
+            why.append('terminal %d is changed by it' % n)
+    g.key(1)
+    return why, 'on COM1 twice, over neither a shell nor a prompt'
+
+
+SAID = r'init: the session of pid \d+: SIGKILL to 1 of 1 still there'
+
+
+def leftover(g, state):
+    prompt(g, 2)
+    login(g, 'pax')
+    pid = leader(g, 2)
+    g.leave('while kill -0 %d 2> /dev/null; do :; done; exit' % pid)
+    g.type('waits stay & exit')
+    if not g.console_prompt():
+        raise ValueError('no prompt on terminal 1')
+    why = ['terminal 1\'s logout waited for terminal 2\'s job'] if g.logged(SAID) else []
+    g.sleep(4)
+    if not g.logged(SAID):
+        why.append('pid 1 did not say that it ended the job')
+    g.key(1)
+    g.sleep(1)
+    if 'SIGKILL' in g.text():
+        why.append('pid 1 said so over terminal 1')
+    again(g, state)
+    if [v for v in processes(g).values() if v[0] == 'waits']:
+        why.append('the job is still there')
+    return why, 'terminal 1 had its prompt while the job had its 2 s; then it was ended'
+
+
+KILLER = ('n=0; while [ $n -lt 4 ]; do for d in /proc/[0-9]*; do if read l < "$d/stat"; then case "$l" in *"(login) "*" %d "*) '
+          'kill -9 ${l%%%% *}; n=$((n + 1));; esac; fi; done 2> /dev/null; sleep 1; done; exit')
+
+
+def broken(g, state):
+    prompt(g, 3)
+    g.leave(KILLER % (TTY + 3))
+    if not g.console_prompt(40):
+        raise ValueError('no prompt on terminal 1')
+    why = []
+    if re.search('login:', g.text()):
+        why.append('terminal 1\'s logout waited for terminal 3\'s pause')
+    for n in (1, 2, 4):
+        if not g.logged(r'init: /bin/login on tty3 ended within 2 s of its start; again in %d s' % n):
+            why.append('no pause of %d s' % n)
+    if not g.see(r'login:$', 15):
+        why.append('no prompt on terminal 3 after its pause')
+    g.key(1)
+    g.sleep(1)
+    if 'tty3' in g.text():
+        why.append('pid 1 said so over terminal 1')
+    again(g, state)
+    return why, 'pauses of 1, 2 and 4 s on terminal 3, and terminal 1 had its prompt in the last'
+
+
+def watcher(g, state):
+    def waits():
+        return [p for p, v in processes(g).items() if v[0] == 'init' and v[2] == 1]
+    was = waits()
+    if len(was) != 1:
+        raise ValueError('not one child of pid 1 waits for a switch: %r' % was)
+    g.root('kill -9 %d' % was[0])
+    g.sleep(3)
+    now = waits()
+    why = [] if len(now) == 1 and now != was else ['after %r there is %r' % (was, now)]
+    prompt(g, 4)
+    g.key(1)
+    return why, 'killed, there was another, and terminal 4 had a login'
+
+
+def jobs(g, state):
+    prompt(g, 5)
+    login(g, 'pax')
+    why = []
+    g.type('sleep 1000')
+    g.sleep(1)
+    g.mon.keys([['ctrl', 'c']])
+    g.type('echo cut=$((6 * 7))')
+    if not g.see(r'^cut=42$'):
+        why.append('Ctrl+C did not end the program')
+    g.type('sleep 1001')
+    g.sleep(1)
+    g.mon.keys([['ctrl', 'z']])
+    g.type('jobs; echo stop=$((6 * 8))')
+    text = g.see(r'^stop=48$')
+    if not text or not re.search(r'[Ss]topped.*sleep 1001', text):
+        why.append('Ctrl+Z did not stop it: %r' % (text or g.text())[-200:])
+    g.type('fg')
+    g.sleep(1)
+    g.mon.keys([['ctrl', 'c']])
+    g.type('jobs; echo left=$((6 * 9))')
+    text = g.see(r'^left=54$')
+    if not text or re.search(r'[Ss]topped.*sleep 1001', text.split('stop=48')[-1]):
+        why.append('`fg` did not bring it back: %r' % (text or g.text())[-200:])
+    g.key(1)
+    return why, 'a program cut, one stopped and brought back'
+
+
+def records(g, state):
+    text = g.root('last -R -e --time-format iso')
+    why = []
+    two, five = (re.findall(r'^pax +%s +(.*)$' % t, text, re.M) for t in ('tty2', 'tty5'))
+    if len(two) != 1 or 'still logged in' in two[0] or 'logout' not in two[0] and ' - ' not in two[0]:
+        why.append('terminal 2: %r' % two)
+    if len(five) != 1 or 'still logged in' not in five[0]:
+        why.append('terminal 5: %r' % five)
+    return why, 'pax on tty2 ended, on tty5 still logged in'
+
+
+def idle(g, state):
+    prompt(g, 6)
+    g.key(1)
+    g.sleep(75)
+    left = on(g, 6)
+    return ['still there: %r' % left] if left else [], 'gone after login\'s minute'
+
+
+def free(g):
+    return int(re.search(r'^MemFree: +(\d+) kB$', g.root('cat /proc/meminfo'), re.M)[1])
+
+
+def many(g, state):
+    def names():
+        return sorted(v[0] for v in processes(g).values() if v[0] not in ('cat', 'sleep') and v[1] != 'Z')
+    for n in range(2, 7): # each terminal once, so that what a first use keeps is there before
+        once(g, n)
+    g.sleep(3)
+    was, had = names(), free(g)
+    once(g, 2)
+    g.sleep(3)
+    step = max(0, had - free(g))
+    began = time.monotonic()
+    for i in range(50):
+        once(g, 2 + i % 5)
+    took = time.monotonic() - began
+    g.sleep(3)
+    now, has = names(), free(g)
+    why = [] if was == now else ['the processes were %r and are %r' % (was, now)]
+    if had - has > step + 256:
+        why.append('%d kB less memory is free, %d after one login' % (had - has, step))
+    return why, '50 logins and logouts in %d s: the same %d processes, %d kB less free' % (took, len(now), had - has)
+
+
+def once(g, n):
+    prompt(g, n)
+    login(g, 'pax' if n % 2 else 'bob')
+    g.type('sleep 1; exit') # over once it is hidden: no prompt is left behind
+    g.key(1)
+
+
 def play(g, rows):
     state = {}
     for row, check in rows:
@@ -267,6 +467,9 @@ def off(g, state):
 
 
 BOOTS = (('second', 'quiet', (('login-quiet', quiet), ('login-second', first), ('login-two', two), ('login-secret', secret), ('login-out', out))),
+         ('second-more', 'quiet', (('login-message', message), ('login-leftover', leftover), ('login-broken', broken),
+                                   ('login-watcher', watcher), ('login-jobs', jobs), ('login-records', records), ('login-idle', idle))),
+         ('second-many', 'quiet', (('login-many', many),)),
          ('second-off', 'quiet pax.vts=1', (('login-off', off),)))
 
 
@@ -379,7 +582,7 @@ class Model:
 
 def selftest():
     global R
-    fails, want = [], {'head': set(), 'today': set(ROWS) - {'login-off', 'login-quiet'}, 'busy': {'login-quiet'}, 'open': {'login-second', 'login-two'},
+    fails, want = [], {'head': set(), 'today': {'login-second', 'login-two', 'login-secret', 'login-out'}, 'busy': {'login-quiet'}, 'open': {'login-second', 'login-two'},
                        'started': {'login-out'}, 'loud': {'login-secret'}}
 
     class Rows:
@@ -390,7 +593,7 @@ def selftest():
     for shape in want:
         fails.clear()
         play(Model(shape), BOOTS[0][2])
-        play(Model(shape, 1), BOOTS[1][2])
+        play(Model(shape, 1), BOOTS[3][2])
         got = {row for row, _ in fails}
         bad += got != want[shape]
         print('%s SECOND-SELFTEST %s: red %s' % ('PASS' if got == want[shape] else 'FAIL', shape, ' '.join(sorted(got)) or 'none'))
