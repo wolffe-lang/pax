@@ -2509,6 +2509,11 @@ const VF_FILE: u64 = 102 // the record + 1 in that chain to try next
 const VF_PAGE: u64 = 101 // next leaf in that record
 const VF_CURSOR: u64 = 98
 const VF_SEQ: u64 = 99 // px67: the last mount's M_SEQ
+// Which records stand for a volume's inodes, by number (`vmark` keeps it, `vrec_from` reads it): a bit a record, 256
+// words; a bit for each of those words that has one, 4; and one for each of those, 1.
+const VF_RECS: u64 = 128
+const VF_RECS1: u64 = 384
+const VF_RECS2: u64 = 388
 /// px67: M_HOW's bits: the volume is written through (`sync`); it was
 /// mounted by `root=` (its source reads `/dev/root`, as Linux names it).
 pub const MH_SYNC: u64 = 1
@@ -2571,8 +2576,65 @@ fn put_side(i: u64, v: u64) {
         if was != v & SD_SHARED {
             put_st(S_SHARED, if was == 0 { st(S_SHARED) + 1 } else { st(S_SHARED) - 1 })
         }
+        // and which records are a volume's, likewise
+        let of = (v >> SD_VOL_SHIFT) & 0xf != 0
+        if of != ((rd(a) >> SD_VOL_SHIFT) & 0xf != 0) {
+            vmark(i, of)
+        }
         wr_now(a, v)
     }
+}
+
+/// Record `i` begins (`on`) or ends to stand for a volume's inode.
+fn vmark(i: u64, on: bool) {
+    let a = VF_RECS + i / 64
+    let b = VF_RECS1 + i / 4096
+    if on {
+        put_vf(a, vf(a) | (1 << (i % 64)))
+        put_vf(b, vf(b) | (1 << (i / 64 % 64)))
+        put_vf(VF_RECS2, vf(VF_RECS2) | (1 << (i / 4096)))
+        return
+    }
+    put_vf(a, vf(a) & !(1 << (i % 64)))
+    if vf(a) != 0 { return }
+    put_vf(b, vf(b) & !(1 << (i / 64 % 64)))
+    if vf(b) != 0 { return }
+    put_vf(VF_RECS2, vf(VF_RECS2) & !(1 << (i / 4096)))
+}
+
+/// The lowest bit of word `w` of the volumes' frame at or above bit `from` (at most 64), or 64.
+fn lowest(w: u64, from: u64) -> u64 {
+    if from >= 64 { return 64 }
+    var v = vf(w) >> from
+    if v == 0 { return 64 }
+    var k = from
+    var n: u64 = 32
+    while n != 0 {
+        if v & ((1 << n) - 1) == 0 {
+            v = v >> n
+            k += n
+        }
+        n = n / 2
+    }
+    k
+}
+
+/// The first record at or after number `i` that stands for a volume's inode, any volume's, or NONE: five words read at
+/// the most, however many files are in memory. A walk of the volumes' records goes from `i` to `vrec_from(i + 1)`. All
+/// it keeps is the number, so it may give up the kernel lock on the way: when it goes on, the record it was at may be
+/// free or another volume's (it asks `side` again), and it still meets, in order, each one that is there from there on.
+fn vrec_from(i: u64) -> u64 {
+    if i >= MAX_INODES || st(S_VOLF) == 0 { return NONE }
+    let a = lowest(VF_RECS + i / 64, i % 64)
+    if a != 64 { return i / 64 * 64 + a }
+    var w = i / 4096
+    var b = lowest(VF_RECS1 + w, i / 64 % 64 + 1)
+    if b == 64 {
+        w = lowest(VF_RECS2, w + 1)
+        if w == 64 { return NONE }
+        b = lowest(VF_RECS1 + w, 0)
+    }
+    (w * 64 + b) * 64 + lowest(VF_RECS + w * 64 + b, 0)
 }
 
 /// px63: whether inode `i` is a volume's (kernel/ext2's), not the memory's.
@@ -2856,12 +2918,12 @@ fn vwords(v: u64, ino: u64) {
 /// locked read: relatime's answer kept in them follows whether the volume may be written. A reader inside a permit that
 /// loaded the word before this answers as before the remount, whose call has not returned.
 fn vforget(v: u64) {
-    var i: u64 = 0
-    while i < st_now(S_NEXT) {
+    var i = vrec_from(0)
+    while i != NONE {
         if (side(i) >> SD_VOL_SHIFT) & 0xf == v + 1 && is_regular(i) {
             ip_now(i, I_VW, 0)
         }
-        i += 1
+        i = vrec_from(i + 1)
     }
 }
 
@@ -3005,22 +3067,25 @@ fn vgone(i: u64) {
 /// earlier part of this system call looked up (the oldest first, by a
 /// cursor that goes round the table).
 fn evict(want: u64) {
-    let top = st_now(S_NEXT)
-    var c = vf(VF_CURSOR)
-    var seen: u64 = 0
+    let from = vf(VF_CURSOR)
+    var c = from
+    var round = false // past the table's end once
     var done: u64 = 0
-    while seen < top && done < want {
-        if c >= top {
+    while done < want {
+        let i = vrec_from(c)
+        if i == NONE || (round && i >= from) {
+            if round { break }
+            round = true
             c = 0
+            continue
         }
-        let s = side(c)
-        if (s >> SD_VOL_SHIFT) & 0xf != 0 && ig(c, I_MODE) != 0 && ig(c, I_REFS) == 0 && s & 0xffffffff != volume.ROOT_INO && ((s >> SD_GEN_SHIFT) & 0x7f) != (st(S_GEN) & 0x7f) {
-            vdrop(c)
+        let s = side(i)
+        if ig(i, I_MODE) != 0 && ig(i, I_REFS) == 0 && s & 0xffffffff != volume.ROOT_INO && ((s >> SD_GEN_SHIFT) & 0x7f) != (st(S_GEN) & 0x7f) {
+            vdrop(i)
             put_st(S_VEVICT, st(S_VEVICT) + 1)
             done += 1
         }
-        c += 1
-        seen += 1
+        c = i + 1
     }
     put_vf(VF_CURSOR, c)
 }
@@ -4139,23 +4204,23 @@ fn shed(v: u64, r: u64) -> bool {
     var guard: u64 = 0
     while more && guard < 64 {
         more = false
-        var i: u64 = 0
-        while i < st_now(S_NEXT) {
+        var i = vrec_from(0)
+        while i != NONE {
             let sd = side(i)
             if i != r && (sd >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 && ig(i, I_REFS) == 0 && sd & SD_POINT == 0 {
                 vdrop(i)
                 more = true
             }
-            i += 1
+            i = vrec_from(i + 1)
         }
         guard += 1
     }
-    var i: u64 = 0
-    while i < st_now(S_NEXT) {
+    var i = vrec_from(0)
+    while i != NONE {
         if i != r && (side(i) >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 {
             return true
         }
-        i += 1
+        i = vrec_from(i + 1)
     }
     false
 }
@@ -4235,41 +4300,41 @@ pub fn shared_pending() -> bool {
     if st(S_SHARED) == 0 || st(S_VOLF) == 0 {
         return false
     }
-    var i: u64 = 0
-    while i < st_now(S_NEXT) {
+    var i = vrec_from(0)
+    while i != NONE {
         let s = side(i)
         let v = (s >> SD_VOL_SHIFT) & 0xf
         if s & SD_SHARED != 0 && v != 0 && ig(i, I_MODE) != 0 && volume.read_only(v - 1) == 0 &&
             !volume.refusing(v - 1) { // pax#923
             return true
         }
-        i += 1
+        i = vrec_from(i + 1)
     }
     false
 }
 
 /// The marked pages of volume `v`'s files that the writeback at the halt left, counted as lost (`shared_lost`).
 fn lost_vol(v: u64) {
-    var i: u64 = 0
-    while i < st_now(S_NEXT) {
+    var i = vrec_from(0)
+    while i != NONE {
         if (side(i) >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 {
             shared_lost(i, true)
         }
-        i += 1
+        i = vrec_from(i + 1)
     }
 }
 
 /// Every marked file of volume `v` written back: 0 or the first error (the others are written all the same).
 fn writeback_vol(v: u64) -> u64 {
     var err: u64 = 0
-    var i: u64 = 0
-    while i < st_now(S_NEXT) {
+    var i = vrec_from(0)
+    while i != NONE {
         let s = side(i)
         if s & SD_SHARED != 0 && (s >> SD_VOL_SHIFT) & 0xf == v + 1 && ig(i, I_MODE) != 0 {
             let w = writeback(i)
             if err == 0 { err = w }
         }
-        i += 1
+        i = vrec_from(i + 1)
     }
     err
 }

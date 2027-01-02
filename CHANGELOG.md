@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Files in memory no longer slow down work on mounted disks.** Writing disks back, giving up records of disk files,
+  unmounting and remounting each went through every file the kernel knows, those in `/tmp` included, holding the kernel's lock.
+  They now go through the files of disks alone.
+
 - **Disks past the 26th have names and numbers as on Linux.** The 27th virtio disk is `vdaa`, and the 257th `sd` disk has the
   number 8:256. Until now the kernel would have used the character after `z`, and numbers no Linux program expects. PAX
   still takes at most eight disks, so nothing changes on a machine today. `mount` takes such names too, and the upgrade
