@@ -424,12 +424,17 @@ export fn pax_flushd(_arg: u64) {
             block.p1_begin(true)
             var r = tree.sync_all()
             var t: u64 = 0
+            var come: u64 = 0
             while r == block.AGAIN && t < DRAIN_ROUNDS {
                 let w = block.p1_take()
                 if w == 0 || !block.gap(w - 1) {
                     block.p1_off()
                 }
                 t += 1
+                if tree.sync_place() != come {
+                    come = tree.sync_place() // counted anew from each page written through a mapping (as kernel/user's `serve`)
+                    t = 0
+                }
                 r = tree.sync_all()
             }
             if r == block.AGAIN {

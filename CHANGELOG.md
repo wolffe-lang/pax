@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Writing back a large mapped file no longer holds up every other program.** `fsync`, `msync`, `sync` and the kernel's own
+  flusher wrote the pages of a file changed through a mapping while they held the kernel's lock, for as long as the disk took.
+  They now wait for the disk without it and go on from the page they had reached.
+
 - **Copying a large file on ext4 no longer stops short or fails on a healthy disk.** A copy made inside the kernel
   (`copy_file_range`, `sendfile`, so `cat file > copy` too) filled the disk cache faster than the disk took it. The copy now
   waits for the disk at its start, keeps its place, and does not hold up the other processors meanwhile.
