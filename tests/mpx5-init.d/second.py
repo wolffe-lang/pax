@@ -10,6 +10,7 @@ picture of the screen.
   login-secret  half a password on terminal 4, away and back, the other half: it logs in, and no picture shows either.
   login-out     a logout on the terminal shown gives a new prompt there; on a hidden one nothing is started, and the key
                 brings a prompt again. Terminal 1's shell is the same one throughout.
+  login-quiet   ten idle seconds: pid 1 and its children start no process and use no processor time.
   login-off     `pax.vts=1`: the key does nothing, and there is one login.
 
 `second.py --selftest` plays the rows against a model of a machine that serves the terminals and one that does not.
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 R = None  # rows.py's own module
 SEAT = runpy.run_path(str(Path(__file__).with_name('seat.py')))
 SCREEN = runpy.run_path(str(ROOT / 'tests/mpx3-conspeed.d/screen-run.py'))
-ROWS = ('login-second', 'login-two', 'login-secret', 'login-out', 'login-off')
+ROWS = ('login-quiet', 'login-second', 'login-two', 'login-secret', 'login-out', 'login-off')
 SHIFTED = dict(zip('>&$"|:_(){}?*~!', ('dot', '7', '4', 'apostrophe', 'backslash', 'semicolon', 'minus', '9', '0',
                                      'bracket_left', 'bracket_right', 'slash', '8', 'grave_accent', '1')))
 PLAIN = {' ': 'spc', '/': 'slash', '-': 'minus', '.': 'dot', ';': 'semicolon', '=': 'equal', ',': 'comma'}
@@ -139,6 +140,34 @@ def login(g, who, halves=None):
         raise ValueError('%s did not log in: %r' % (who, g.text()[-200:]))
 
 
+def spent(g):
+    """The ticks pid 1 and its children but the login shell have used, and the number a new process gets."""
+    out = g.root('for p in /proc/[0-9]*; do if read l < "$p/stat"; then echo "$l"; fi; done 2> /dev/null; echo LISTED; sh -c "echo \\$\\$"').split('\n')
+    at = out.index('LISTED')
+    ticks = {}
+    for line in out[:at]:
+        f = line[line.rindex(')') + 2:].split(' ')
+        pid = int(line.split(' ', 1)[0])
+        if pid == 1 or f[1] == '1' and f[3] == '1':
+            ticks[pid] = int(f[11]) + int(f[12])
+    return ticks, int(out[at + 1])
+
+
+def quiet(g, state):
+    was, pid = spent(g)
+    g.sleep(10)
+    now, next_ = spent(g)
+    why = []
+    if next_ - pid > 3:
+        why.append('%d processes were started in ten idle seconds' % (next_ - pid - 1))
+    if sorted(was) != sorted(now):
+        why.append('pid 1\'s children were %r and are %r' % (sorted(was), sorted(now)))
+    used = sum(now.values()) - sum(was.values())
+    if used > 1:
+        why.append('pid 1 and its children used %d ticks' % used)
+    return why, 'pid 1 and %d children: no process started, %d ticks' % (len(now) - 1, used)
+
+
 def first(g, state):
     prompt(g, 2)
     login(g, 'pax')
@@ -237,7 +266,7 @@ def off(g, state):
     return why, 'one session, and the key does nothing'
 
 
-BOOTS = (('second', 'quiet', (('login-second', first), ('login-two', two), ('login-secret', secret), ('login-out', out))),
+BOOTS = (('second', 'quiet', (('login-quiet', quiet), ('login-second', first), ('login-two', two), ('login-secret', secret), ('login-out', out))),
          ('second-off', 'quiet pax.vts=1', (('login-off', off),)))
 
 
@@ -266,7 +295,7 @@ def boots(module, work):
 
 class Model:
     """A machine with pid 1 as it should be (`head`), as it is with nobody serving the terminals (`today`), or with one
-    fault: `open` leaves a terminal open to all, `started` starts a login where nobody looks, `loud` echoes a password."""
+    fault: `busy` starts a watcher again and again, `open` leaves a terminal open to all, `started` starts a login where nobody looks, `loud` echoes a password."""
 
     def __init__(self, shape, vts=6):
         self.shape, self.vts, self.now, self.shown, self.pid, self.shots, self.seen = shape, vts, 0, 1, 20, 0, ''
@@ -339,6 +368,9 @@ class Model:
             return '7\n'
         if line.startswith('stat -c'):
             return '1000 600\n' if self.shape != 'open' else '1000 622\n'
+        if line.startswith('for p in /proc/'):
+            self.pid += 1 + (900 if self.shape == 'busy' and self.now else 0)
+            return '1 (init) S 0 1 1 0 -1 0 0 0 0 0 %d 4 0\n5 (init) S 1 1 1 0 -1 0 0 0 0 0 0 0 0\nLISTED\n%d\n' % (self.now * 40 if self.shape == 'busy' else 3, self.pid)
         assert line.startswith('for d in /proc/'), line
         return '1 (init) S 0 1 1 0 -1 \n' + ''.join('%d (%s) S 1 %d %d %d -1 \n' % (
             t['pid'], 'sh' if t['who'] else 'login', t['pid'], t['pid'], 1088 if n == 1 else TTY + n)
@@ -347,7 +379,7 @@ class Model:
 
 def selftest():
     global R
-    fails, want = [], {'head': set(), 'today': set(ROWS) - {'login-off'}, 'open': {'login-second', 'login-two'},
+    fails, want = [], {'head': set(), 'today': set(ROWS) - {'login-off', 'login-quiet'}, 'busy': {'login-quiet'}, 'open': {'login-second', 'login-two'},
                        'started': {'login-out'}, 'loud': {'login-secret'}}
 
     class Rows:
