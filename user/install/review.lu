@@ -119,40 +119,73 @@ fn review_id(d: DiskFacts) -> str {
 }
 
 /// Why the disk under `target` may not be written on the strength of this
-/// review, "" when it is the reviewed disk and no other can be taken for it.
-fn review_refusal(disks: List[Disk], reviewed: str, target: str) -> str {
+/// review, as a code and in words: "" and "" when it is the reviewed disk and
+/// no other can be taken for it.
+fn review_refusal(disks: List[Disk], reviewed: str, target: str) -> (str, str) {
     var found = List[str]()
     for d in disks {
         if review_id(disk_facts(d.target)) == reviewed { (mut found).push(d.target.name) }
     }
-    if found.len > 1 { return "two disks have the same facts and cannot be told apart" }
-    if found.len == 0 { return "the disk /dev/{target} has changed since it was reviewed" }
-    if found[0] != target { return "the reviewed disk is now /dev/{found[0]}, not /dev/{target}" }
-    ""
+    if found.len > 1 { return ("twin", "two disks have the same facts and cannot be told apart") }
+    if found.len == 0 {
+        return ("changed", "the disk /dev/{target} has changed since it was reviewed")
+    }
+    if found[0] != target {
+        return ("moved", "the reviewed disk is now /dev/{found[0]}, not /dev/{target}")
+    }
+    ("", "")
 }
 
 fn kept_because(d: Disk) -> str {
     if d.live { return "the boot stick" }
-    if d.reason.len == 0 { return "not the disk chosen" }
+    if d.reason.len == 0 || d.open { return "not the disk chosen" }
     d.reason
 }
 
-fn print_disk(d: DiskFacts, erased: bool, because: str) {
+/// A disk and what is on it. `verdict` is the disk's last fields, and
+/// `fate` its partitions' last one, or "".
+fn print_facts(d: DiskFacts, verdict: str, fate: str) {
     let q = reader.quoted
-    let fate = if erased then "erased" else "kept"
     print(
         "{{\"v\":1,\"record\":\"disk\",\"disk\":{q(d.name)},\"model\":{q(d.model)},\"serial\":{q(d.serial)}," +
             "\"bytes\":\"{d.bytes}\",\"size\":{q(review_size(d.bytes))},\"table\":{q(d.table)}," +
-            "\"table_id\":{q(d.table_id)},\"fate\":\"{fate}\",\"because\":{q(because)}}}",
+            "\"table_id\":{q(d.table_id)},{verdict}}}",
     )
-    let lost = if erased then "lost" else "kept"
     for p in d.parts {
         let bytes = (p.last - p.first + 1) * reader.SECTOR
         print(
-            "{{\"v\":1,\"record\":\"volume\",\"disk\":{q(d.name)},\"slot\":{p.slot},\"bytes\":\"{bytes}\"," +
-                "\"size\":{q(review_size(bytes))},\"system\":{q(p.system)},\"name\":{q(p.label)},\"fate\":\"{lost}\"}}",
+            "{{\"v\":1,\"record\":\"volume\",\"disk\":{q(d.name)},\"slot\":{p.slot},\"start\":\"{p.first * reader.SECTOR}\",\"bytes\":\"{bytes}\"," +
+                "\"size\":{q(review_size(bytes))},\"system\":{q(p.system)},\"name\":{q(p.label)}{fate}}}",
         )
     }
+}
+
+fn print_disk(d: DiskFacts, erased: bool, because: str) {
+    let fate = if erased then "erased" else "kept"
+    let lost = if erased then "lost" else "kept"
+    print_facts(
+        d,
+        "\"fate\":\"{fate}\",\"because\":{reader.quoted(because)}",
+        ",\"fate\":\"{lost}\"",
+    )
+}
+
+/// `--choices`: every disk, whether it can be chosen, and why. Read only.
+fn choices_main(disks: List[Disk]) -> int {
+    print("{{\"v\":1,\"record\":\"choices\"}}")
+    for d in disks {
+        let can = d.reason.len == 0 || d.open
+        let because = if d.open {
+            "the install allow-list names no disk, so a person can confirm it"
+        } else if can {
+            "on the install allow-list"
+        } else {
+            d.reason
+        }
+        print_facts(disk_facts(d.target), "\"can\":{can},\"because\":{reader.quoted(because)}", "")
+    }
+    print("{{\"v\":1,\"record\":\"end\",\"disks\":{disks.len}}}")
+    0
 }
 
 fn print_write(entry: int, phase: str, disk: str, what: str, ranges: List[List[int]]) {
@@ -263,9 +296,11 @@ fn review_main(
         running_root: false,
     }
     var why = "no such disk"
+    var confirm = "list"
     for d in disks {
         if d.target.name == target {
-            why = d.reason
+            why = if d.open then "" else d.reason
+            if d.open { confirm = "person" }
             chosen = copy d.target
         }
     }
@@ -281,7 +316,7 @@ fn review_main(
     let facts = disk_facts(chosen)
     let q = reader.quoted
     print(
-        "{{\"v\":1,\"record\":\"review\",\"id\":\"{review_id(facts)}\",\"profile\":{q(p.profile)},\"games\":{p.games}}}",
+        "{{\"v\":1,\"record\":\"review\",\"id\":\"{review_id(facts)}\",\"profile\":{q(p.profile)},\"games\":{p.games},\"confirm\":\"{confirm}\"}}",
     )
     print_disk(facts, true, "the disk chosen")
     for d in disks {

@@ -1178,8 +1178,18 @@ runs is left out whole, never copied and never in the target's manifest
 kernel's DHCP lease), `/etc/resolv.conf` (written from that lease),
 `/var/log/sudo.log`, and, because root's home is `/`, root's `/Trash` (what
 `trash` put aside) and every top-level name that starts with a dot (the
-shell's history, lope's store). The installed
-system writes its own; the rest of `/var/lib` is copied. A later installation from that target
+shell's history, lope's store), and what is in `/run`, whose directory is
+kept. The installed
+system writes its own; the rest of `/var/lib` is copied. Left out as well is
+`/etc/sudoers.d/pax-setup` (`stick_only` there), a rule that only an install
+stick has; an upgrade removes it where an installed system's manifest lists it.
+Something that is left out may appear while the system is copied; the directory
+it appears in then has other times, and that does not stop the install.
+`pax-install --leaves-out PATH` tells whether PATH is left out: it ends with 0 if
+it is, with 1 if it is copied, and with 2 if PATH is not a full path without `.`
+and `..`, or if the installer is older than this question. It opens no file and
+needs no rights, so the build of an image can ask it.
+A later installation from that target
 needs a supplied payload again. `--source DIR`, `--payload DIR` and
 `--tool-dir DIR` support rescue layouts; a nonstandard payload directory
 must be outside the source tree. Existing `~/Games` at the chosen home is

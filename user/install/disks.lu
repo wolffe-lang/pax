@@ -239,6 +239,7 @@ fn preview_allow(disks: List[DiskPreview]) -> AllowList {
                 source: ALLOW_FILE,
                 entries: List[Allowed](),
                 refusal: "multiple install media",
+                empty: false,
             }
         }
         at = d.medium_at
@@ -249,6 +250,7 @@ fn preview_allow(disks: List[DiskPreview]) -> AllowList {
             source: ALLOW_FILE,
             entries: List[Allowed](),
             refusal: "no install medium found",
+            empty: false,
         }
     }
     let text = fat_text(node, at, "cat", ALLOW_FILE) else |_| {
@@ -256,6 +258,7 @@ fn preview_allow(disks: List[DiskPreview]) -> AllowList {
             source: ALLOW_FILE,
             entries: List[Allowed](),
             refusal: "install allow-list could not be read",
+            empty: false,
         }
     }
     parse_allow_list(text, ALLOW_FILE)
@@ -274,7 +277,7 @@ fn verified_medium(disks: List[DiskPreview]) -> bool {
 
 fn confirmed_allow(disks: List[DiskPreview]) -> AllowList {
     if !verified_medium(disks) {
-        return AllowList { source: ALLOW_FILE, entries: List[Allowed](), refusal: PROVENANCE_REFUSAL }
+        return AllowList { source: ALLOW_FILE, entries: List[Allowed](), refusal: PROVENANCE_REFUSAL, empty: false }
     }
     // Only this flow needs proof of the boot source before consulting the
     // medium's list. Legacy and stand-alone previews keep their own policy.
@@ -289,14 +292,28 @@ fn allowed_preview(d: DiskPreview, allow: AllowList) -> str {
     ""
 }
 
+// However many other disks there are, any one may be picked. The list and
+// the line that is typed know a disk by its model and serial number alone, so
+// one that shares both with another is none to write to, whatever is on it.
+// Read from the system at each call: a disk may have been attached since.
+fn alike(d: DiskPreview) -> bool ! {io} {
+    for name in sorted_names("/sys/block")? {
+        if name == d.node || !valid_disk(name) { continue }
+        let (model, serial) = identity_of(name)
+        if model == d.model && serial == d.serial { return true }
+    }
+    false
+}
+
 // Extra media and no-table disks are inspectable, never selectable in the
 // confirmed flow. Do not tighten the two standalone preview modes here.
-fn confirmed_reason(d: DiskPreview, allow: AllowList, non_media: int) -> str {
+fn confirmed_reason(d: DiskPreview, allow: AllowList) -> str {
     if d.reason.len != 0 { return d.reason }
     if allow.refusal == PROVENANCE_REFUSAL { return PROVENANCE_REFUSAL }
-    if non_media > 1 { return "another non-install disk is present" }
     let refusal = allowed_preview(d, allow)
     if refusal.len != 0 { return refusal }
+    let same = alike(d) else |_| { return "could not check whether another disk looks the same" }
+    if same { return ALIKE }
     if d.table == "none detected" { return "blank disks are not supported yet" }
     ""
 }
@@ -310,12 +327,9 @@ fn disk_choice(layout: bool, confirmed: bool) -> int {
         return 1
     }
     var disks = List[DiskPreview]()
-    var non_media = 0
     for name in names {
         if !valid_disk(name) { continue }
-        let disk = preview_one(name)
-        if disk.medium_at == 0 { non_media += 1 }
-        (mut disks).push(disk)
+        (mut disks).push(preview_one(name))
     }
     if disks.len == 0 {
         if confirmed { return confirm_refuse("no disks found") }
@@ -328,7 +342,7 @@ fn disk_choice(layout: bool, confirmed: bool) -> int {
     loop {
         region page {
             let d = copy disks[i]
-            let why = if confirmed then confirmed_reason(d, allow, non_media) else allowed_preview(d, allow)
+            let why = if confirmed then confirmed_reason(d, allow) else allowed_preview(d, allow)
             print("PAX installer / Choose a disk (read-only)")
             print("Disk {i + 1} of {disks.len}: /dev/{d.node}")
             let size = if d.bytes < 0 {
@@ -406,7 +420,7 @@ fn disk_choice(layout: bool, confirmed: bool) -> int {
                 continue
             }
             let current = preview_one(d.node)
-            let now = if confirmed then confirmed_reason(current, allow, non_media) else allowed_preview(current, allow)
+            let now = if confirmed then confirmed_reason(current, allow) else allowed_preview(current, allow)
             if current.identity != d.identity ||
                 current.bytes != d.bytes ||
                 current.sector != d.sector ||

@@ -40,11 +40,19 @@ fn runtime_state(path: str) -> bool {
         path == "/Trash" || // trash: root's ~/Trash (root's home is /), what was trashed at the stick
         path.starts_with("/.") || // root's home is / (/etc/passwd, the console's HOME): pelt's history, lope's store, any dotfile of root's
         path.starts_with("/var/run/") || // /var/run's contents: sudo's timestamps, burrowd's pid; the directory is carried
+        path.starts_with("/run/") || // /run's contents, a fresh tmpfs at every boot; the directory is carried
         path == "/etc/burrowd/ssh_host_ed25519_key" || // burrowd: its host key, each machine's own
         path == "/etc/burrowd/ssh_host_ed25519_key.pub" ||
         path == "/var/log/burrowd.log" || // burrowd: a line for each connection
         logs_state(path) // px133: logd's and the login records', and every rotated log
 }
+
+// What only the install stick has: the sudo rule that lets its graphical
+// installer start an install. No installed system may get it, so neither an
+// install nor an upgrade copies it or lists it in a manifest. It is left out
+// here alone and not in manifest.lu's `listed`: where an installed system has
+// the file, as a manifest of its own says, an upgrade removes it.
+fn stick_only(path: str) -> bool { path == "/etc/sudoers.d/pax-setup" }
 
 // px133: what logd and the login records write while a system runs (user/logd, user/auth/utmp.lu):
 // the kernel's log and its rotations, the login records (wtmp, btmp and their rotations; utmp is
@@ -58,9 +66,43 @@ fn logs_state(path: str) -> bool {
         path == "/var/log/pax-upgrade.log.1"
 }
 
-fn metadata_equal(a: List[int], b: List[int]) -> bool {
+// The directories in which something that is left out may appear or go while
+// the source is copied: those above every path of excluded, runtime_state and
+// stick_only. Such a directory has another size, count and times then. They
+// say nothing more here: each path that is carried is compared by itself, and
+// one that came or went changes the list.
+fn holds_left_out(path: str) -> bool {
+    for dir in ["/", "/etc", "/etc/burrowd", "/etc/sudoers.d", "/run", "/tmp", "/var", "/var/lib", "/var/log", "/var/run"] {
+        if path == dir { return true }
+    }
+    false
+}
+
+/// What the walk below never visits, nor anything under it.
+fn passed_over(path: str) -> bool { runtime_state(path) || stick_only(path) }
+
+/// Whether the walk leaves `path` out: itself, or for a directory above it. `invalid` for a path that the walk never
+/// spells so. It speaks of no tree and opens nothing. What a tree itself decides counts as copied: the marked games of a
+/// live image, and recovered files in /lost+found, which stop an install.
+fn leaves_out(path: str) -> bool ! {invalid} {
+    if !path.starts_with("/") || path.contains("\n") || path.contains("\r") { return invalid }
+    if path == "/" { return passed_over(path) }
+    var above = "/"
+    for name in path[1..].split("/") {
+        if name.len == 0 || name == "." || name == ".." { return invalid }
+    }
+    for name in path[1..].split("/") {
+        if passed_over(above) || excluded(above) { return true }
+        above = if above == "/" then "/{name}" else "{above}/{name}"
+    }
+    passed_over(above)
+}
+
+fn metadata_equal(path: str, a: List[int], b: List[int]) -> bool {
+    let changes = a[0] == 1 && holds_left_out(path)
     // Reads can advance atime; all other identity/change fields must agree.
     for i in [0, 1, 4, 5, 6, 7, 9, 10, 14, 15, 16, 17] {
+        if changes && (i == 1 || i == 5 || i >= 14) { continue }
         if a[i] != b[i] { return false }
     }
     true
@@ -119,7 +161,7 @@ fn source_walk(
     depth: int,
 ) -> () ! {io, invalid, source_changed, recovered_files} {
     if depth > 128 || rows.len > 100000 { return invalid }
-    if runtime_state(path) { return }
+    if passed_over(path) { return }
     // Distribution images carry runnable demo games, but installation's
     // games yes/no choice must come only from the verified payload. This
     // explicit build marker never changes an unmarked/custom source tree.
@@ -148,7 +190,7 @@ fn source_walk(
         link = str_from_utf8(bytes) else |_| { return invalid }
     }
     let again = fs_lstat(host) else |_| { return source_changed }
-    if !metadata_equal(st, again) { return source_changed }
+    if !metadata_equal(path, st, again) { return source_changed }
     (mut rows).push(Entry {
         path: path,
         meta: installed_meta(path, st),
@@ -190,7 +232,7 @@ fn same_snapshot(a: List[Entry], b: List[Entry]) -> bool {
             a[i].digest != b[i].digest ||
             a[i].link != b[i].link ||
             a[i].primary != b[i].primary ||
-            !metadata_equal(a[i].meta, b[i].meta) {
+            !metadata_equal(a[i].path, a[i].meta, b[i].meta) {
             eprint("pax-install: source changed at {a[i].path} (next walk: {b[i].path})")
             return false
         }

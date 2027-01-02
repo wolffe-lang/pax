@@ -81,6 +81,24 @@ fn main() -> int {
     if !why.starts_with("no usable install allow-list") { fail("I-allow-none", why) }
     if !how_to_allow().contains("/sys/block/sdX/device/model") { fail("I-allow-none", "no way to add one") }
     print("PASS I-allow-none: an empty list refuses every disk and says how to add one")
+    // Only a list that can be read and names no disk leaves the choice to a person, and never of a disk that is
+    // refused before the list is read.
+    if !none.empty || !open_to_person(sdb, false, none) { fail("I-allow-person", "an empty list does not leave it to a person") }
+    let broken = parse_allow_list("# ok\nnonsense\n", "bad")
+    for l in [copy listed, broken] {
+        if l.empty || open_to_person(sdb, false, l) { fail("I-allow-person", "a list that names a disk or is damaged leaves it to a person") }
+    }
+    if open_to_person(sdb, true, none) { fail("I-allow-person", "a PAX live medium") }
+    var guarded = copy sdb
+    guarded.running_root = true
+    if open_to_person(guarded, false, none) { fail("I-allow-person", "the running root") }
+    guarded.running_root = false
+    guarded.mounted = true
+    if open_to_person(guarded, false, none) { fail("I-allow-person", "a mounted disk") }
+    guarded.mounted = false
+    guarded.readonly = true
+    if open_to_person(guarded, false, none) { fail("I-allow-person", "a read-only disk") }
+    print("PASS I-allow-person: an empty list leaves the choice to a person, but for the four guards; a list with a disk or a bad line does not")
     // The refusal names the disk and its identity, and the line to copy.
     let d = Disk {
         target: copy sdb,
@@ -91,6 +109,7 @@ fn main() -> int {
         live: false,
         layout: "no partitions",
         reason: "not on the install allow-list",
+        open: false,
     }
     let text = disk_text(d)
     if !text.contains("not on the install allow-list: /dev/sdb model=Samsung SSD 870 serial=PX78-OTHER-0002") { fail("I-allow-text", text) }

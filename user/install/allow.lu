@@ -31,13 +31,15 @@
 struct Allowed { model: str, serial: str }
 
 /// The allow-list as read: its entries, where it came from, and why it
-/// refuses every disk ("" when it does not).
-struct AllowList { entries: List[Allowed], source: str, refusal: str }
+/// refuses every disk ("" when it does not). `empty`: it was read, every line
+/// of it is well formed, and it names no disk, as the stick is shipped.
+struct AllowList { entries: List[Allowed], source: str, refusal: str, empty: bool }
 
 /// A disk as the installer judges it: its record, its sysfs identity, its
 /// first partition (the name and its first byte, "" with none), whether
 /// it is a PAX live medium, its partitions in words, and the reason it
-/// is refused ("" when it may be a target).
+/// is refused ("" when it may be a target). `open`: nothing refuses it but a
+/// list that names no disk, so a person can still confirm it (review.lu).
 struct Disk {
     target: Target,
     model: str,
@@ -47,6 +49,7 @@ struct Disk {
     live: bool,
     layout: str,
     reason: str,
+    open: bool,
 }
 
 /// The install log on the stick. `on` while it is written; `why` the
@@ -93,6 +96,7 @@ fn parse_allow_list(text: str, source: str) -> AllowList {
             entries: List[Allowed](),
             source: source,
             refusal: "{source} line {n} is not `model=<model> serial=<serial>`; the list refuses every disk",
+            empty: false,
         }
         if !line.starts_with("model=") { return refused }
         var cut = -1
@@ -110,9 +114,9 @@ fn parse_allow_list(text: str, source: str) -> AllowList {
         (mut out).push(Allowed { model: model, serial: serial })
     }
     if out.len == 0 {
-        return AllowList { entries: out, source: source, refusal: "{source} names no disk" }
+        return AllowList { entries: out, source: source, refusal: "{source} names no disk", empty: true }
     }
-    AllowList { entries: out, source: source, refusal: "" }
+    AllowList { entries: out, source: source, refusal: "", empty: false }
 }
 
 /// Whether model and serial are a line of the list (each exact, the
@@ -145,6 +149,15 @@ fn judge(t: Target, model: str, serial: str, live: bool, list: AllowList) -> str
 fn sys_text(path: str) -> str {
     let s = fs_read_text(path) else |_| { return "" }
     s.trim()
+}
+
+/// Whether nothing stands between this disk and a person who confirms it: the
+/// list names no disk, and none of the refusals before the list holds. A list
+/// that names a disk binds the person too, and one that is missing or damaged
+/// might have named one. A disk with no serial number can be confirmed: it can
+/// never be listed, but a person sees what is on it.
+fn open_to_person(t: Target, live: bool, list: AllowList) -> bool {
+    list.empty && !(t.running_root || t.mounted || t.readonly || live)
 }
 
 /// Disk `name`'s model and serial as sysfs gives them (a virtio disk's
@@ -255,15 +268,17 @@ fn judge_all(targets: List[Target], file: str, tools: str, work: str) -> (List[D
             live: live,
             layout: layout,
             reason: "",
+            open: false,
         })
     }
-    var list = AllowList { entries: List[Allowed](), source: ALLOW_FILE, refusal: "" }
+    var list = AllowList { entries: List[Allowed](), source: ALLOW_FILE, refusal: "", empty: false }
     if file.len != 0 {
         let text = fs_read_text(file) else |_| {
             list = AllowList {
                 entries: List[Allowed](),
                 source: file,
                 refusal: "{file} cannot be read",
+                empty: false,
             }
             ""
         }
@@ -287,6 +302,7 @@ fn judge_all(targets: List[Target], file: str, tools: str, work: str) -> (List[D
                     entries: List[Allowed](),
                     source: source,
                     refusal: "{source} is not there",
+                    empty: false,
                 }
             } else {
                 parse_allow_list(text, source)
@@ -297,6 +313,7 @@ fn judge_all(targets: List[Target], file: str, tools: str, work: str) -> (List[D
     for d in disks {
         var j = copy d
         j.reason = judge(d.target, d.model, d.serial, d.live, list)
+        j.open = open_to_person(d.target, d.live, list)
         (mut judged).push(j)
     }
     (judged, list)
