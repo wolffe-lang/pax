@@ -361,6 +361,11 @@ pub const TMEM: u64 = 0x1823
 const TSTATUS: u64 = 0x1824 // px102: task/<tid>/status, one thread's
 const TSTAT: u64 = 0x1825 // task/<tid>/stat
 pub const PSTATM: u64 = 0x1826 // <pid>/statm; self's is the reader's
+/// `/proc/<pid>/cwd`, `exe` and `root` (proc_pid_cwd(5), proc_pid_exe(5), proc_pid_root(5)): links to the thing itself,
+/// which kernel/files reads and follows; self's are the reader's.
+pub const PCWD: u64 = 0x1827
+pub const PEXE: u64 = 0x1828
+pub const PROOT: u64 = 0x1829
 const A_DEV: u64 = 0
 const A_SIZE: u64 = 1
 const A_RO: u64 = 2
@@ -748,6 +753,17 @@ pub fn fd_of(r: u64) -> (bool, u64) {
     (e >= FDENT && e < FDENT + FDS_MAX, e - if e >= FDENT { FDENT } else { 0 })
 }
 
+/// Process `pid`'s link `e`: PCWD, PEXE or PROOT.
+pub fn task_link(pid: u64, e: u64) -> u64 {
+    (pid << 16) | e
+}
+
+/// Whether reference `r` is one of those three.
+pub fn is_task_link(r: u64) -> bool {
+    let e = entry(r)
+    e >= PCWD && e <= PROOT
+}
+
 /// px50: the reference of `/proc/<pid>/fdinfo/<n>`.
 pub fn fi_entry(pid: u64, n: u64) -> u64 {
     (pid << 16) | (FIENT + n)
@@ -847,6 +863,9 @@ pub fn name(e: u64) -> str {
     if e == OSRELEASE { return "osrelease" }
     if e == OSVERSION || e == VERSION { return "version" }
     if e == PSTATM { return "statm" }
+    if e == PCWD { return "cwd" }
+    if e == PEXE { return "exe" }
+    if e == PROOT { return "root" }
     if e == UPTIME { return "uptime" }
     if e == LOADAVG { return "loadavg" }
     if e == STAT { return "stat" }
@@ -1037,7 +1056,7 @@ pub fn parent(r: u64) -> u64 {
     if isfd { return (pid_of(r) << 16) | PFD }
     let (isfi, _m) = fi_of(r)
     if isfi { return (pid_of(r) << 16) | PFDINFO } // px50
-    if e == PCMDLINE || e == PENVIRON || e == PFD || e == PFDINFO || e == PSTAT || e == PSTATM || e == PLIMITS || e == PMOUNTS || e == PMOUNTINFO { return pid_dir(pid_of(r)) }
+    if e == PCMDLINE || e == PENVIRON || e == PFD || e == PFDINFO || e == PSTAT || e == PSTATM || is_task_link(r) || e == PLIMITS || e == PMOUNTS || e == PMOUNTINFO { return pid_dir(pid_of(r)) }
     if e == 5 || e == 17 { return 4 }
     if e == 6 { return 5 }
     if e == 18 || (e >= PROTECTED && e < PROTECTED + 4) { return 17 }
@@ -1096,7 +1115,7 @@ fn gen(r: u64) -> u64 {
     if e == DEVLINK { return G_DEVLINK }
     if e >= BATTR && e < BATTR + 9 { return G_BATTR } // px79; px78's A_DSERIAL
     let (isfd, _n) = fd_of(r)
-    if isfd { return G_CMDLINE } // px45: not a directory (px50: a link kernel/files follows; never opened itself)
+    if isfd || is_task_link(r) { return G_CMDLINE } // px45: not a directory (px50: a link kernel/files follows; never opened itself)
     let (isfi, _m) = fi_of(r)
     if isfi { return G_FDINFO } // px50
     if e == 3 { return G_CGROUP }
@@ -1121,7 +1140,7 @@ pub fn mode(r: u64) -> u64 {
     if isfd {
         return 0xa000 | 0x1c0 // px45: S_IFLNK 0700, as Linux lists a descriptor
     }
-    if e == MOUNTSLINK || e == DEVLINK {
+    if e == MOUNTSLINK || e == DEVLINK || is_task_link(r) {
         return 0xa000 | 0x1ff // px67: /proc/mounts, S_IFLNK 0777 (measured); px162: /sys/dev/block's links
     }
     if is_dir(r) {
@@ -1157,7 +1176,7 @@ pub fn mode(r: u64) -> u64 {
 pub fn owner(r: u64, area: u64, which: int) -> u64 {
     let e = entry(r)
     let isfd = desc_of(r) != FDS_MAX
-    let per = e == PMEM || e == TMEM || e == TSTATUS || e == TSTAT || e == PTASK || e == PTID || e == 2 || e == 3 || e == 21 || e == PSTATUS || e == PSETGROUPS || e == SCMDLINE || e == SENVIRON || e == PCMDLINE || e == PENVIRON || e == PFD || e == SSTAT || e == PSTAT || e == PSTATM || e == SLIMITS || e == PLIMITS || e == SMOUNTS || e == SMOUNTINFO || e == PMOUNTS || e == PMOUNTINFO || isfd
+    let per = e == PMEM || e == TMEM || e == TSTATUS || e == TSTAT || e == PTASK || e == PTID || e == 2 || e == 3 || e == 21 || e == PSTATUS || e == PSETGROUPS || e == SCMDLINE || e == SENVIRON || e == PCMDLINE || e == PENVIRON || e == PFD || e == SSTAT || e == PSTAT || e == PSTATM || e == SLIMITS || e == PLIMITS || e == SMOUNTS || e == SMOUNTINFO || e == PMOUNTS || e == PMOUNTINFO || isfd || is_task_link(r)
     if e != 1 && e != PIDDIR && e != PFDINFO && !per {
         return 0
     }
@@ -1290,7 +1309,7 @@ pub fn child_at(d: u64, k: u64) -> u64 {
     }
     if d != ROOT && entry(d) == PIDDIR {
         // px45: status, setgroups, cmdline, environ, fd (kernel/files lists fd's own); px48: stat; px50: fdinfo; px55: limits
-        let e = if k == 0 { PSTATUS } else if k == 1 { PSETGROUPS } else if k == 2 { PCMDLINE } else if k == 3 { PENVIRON } else if k == 4 { PFD } else if k == 5 { PSTAT } else if k == 6 { PFDINFO } else if k == 7 { PLIMITS } else if k == 8 { PMOUNTS } else if k == 9 { PMOUNTINFO } else if k == 10 { PMEM } else if k == 11 { PTASK } else if k == 12 { PSTATM } else { NONE }
+        let e = if k == 0 { PSTATUS } else if k == 1 { PSETGROUPS } else if k == 2 { PCMDLINE } else if k == 3 { PENVIRON } else if k == 4 { PFD } else if k == 5 { PSTAT } else if k == 6 { PFDINFO } else if k == 7 { PLIMITS } else if k == 8 { PMOUNTS } else if k == 9 { PMOUNTINFO } else if k == 10 { PMEM } else if k == 11 { PTASK } else if k == 12 { PSTATM } else if k < 16 { PCWD + (k - 13) } else { NONE }
         return if e == NONE { NONE } else { (pid_of(d) << 16) | e }
     }
     var e: u64 = 0
@@ -1315,6 +1334,7 @@ pub fn child_at(d: u64, k: u64) -> u64 {
         if seen + 6 == k { return (sched.self_pid() << 16) | PMEM }
         if seen + 7 == k { return (sched.self_pid() << 16) | PTASK }
         if seen + 8 == k { return sched.self_pid() << 16 | PSTATM }
+        if k > seen + 8 && k < seen + 12 { return task_link(sched.self_pid(), PCWD + (k - seen - 9)) }
         return NONE
     }
     if d != 0 {
