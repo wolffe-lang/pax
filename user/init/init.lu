@@ -90,10 +90,10 @@
 //!    `HOST login:`.
 //!
 //! Nothing in 7 waits inside a call: a session's hangup, the pause before
-//! the next start and alpha's next start are states with a time each
-//! (`Terminal`, `Keeper`), and one loop sleeps in wait4(2) for any child,
-//! or looks again every 50 ms (20 ms during a hangup) while one of them is
-//! due. None waits for another.
+//! the next start, alpha's next start and a hook that runs late are states
+//! with a time each (`Terminal`, `Keeper`, `Hooks`), and one loop sleeps in
+//! wait4(2) for any child, or looks again every 50 ms (20 ms during a
+//! hangup) while one of them is due. None waits for another.
 //!
 //! A session that ends within 2 s of its start makes the next start wait,
 //! 1 s doubling to 60 s, with one line (a missing /bin/login never spins
@@ -244,9 +244,12 @@ fn main() -> int {
     if services_mode() == "alpha" {
         k = alpha_first()
     }
-    boot_hooks(if k.on then HOOKS_NO_UNIT else HOOKS_ALL)
+    var h = Hooks { paths: List[str](), pid: 0, until: 0 }
+    hooks_add(mut h, if k.on then HOOKS_NO_UNIT else HOOKS_ALL)
+    hooks_first(mut h, mut k)
     if k.on {
-        reap(mut k) // a refusal at its start is seen here, before the first login, when the hooks took as long
+        reap(mut h, mut k) // a refusal at its start is seen here, before the first login, when the hooks took as long
+        hooks_first(mut h, mut k)
     }
     let _dropped = ioctl(0, TIOCNOTTY, 0)
     var t = Terminal {
@@ -261,15 +264,16 @@ fn main() -> int {
     }
     loop {
         alpha_due(mut k)
+        let hook = hooks_step(mut h)
         let own = serve(mut t, prog, saved)
-        let look = if own == 0 && k.due > 0 then LOOK_MS else own
+        let look = if own == 0 && (hook || k.due > 0) then LOOK_MS else own
         let p = wait(-1, if look > 0 then WNOHANG else 0)
         if p > 0 {
             let st = status()
-            if p == k.pid {
-                alpha_ended(mut k, st)
-            } else if t.state == RUNS && p == t.leader {
+            if t.state == RUNS && p == t.leader {
                 leader_ended(mut t, st)
+            } else {
+                ended(p, st, mut h, mut k)
             }
         } else if p == 0 {
             time_sleep_ms(look)
@@ -284,7 +288,7 @@ fn main() -> int {
 // A terminal's session is about to start (at `due`), runs, or ended with
 // processes still in it: these were sent SIGHUP, then SIGKILL. Each is a
 // state, and pid 1 sleeps in wait4 for any child or looks again after
-// LOOK_MS, so no terminal's wait is another's, nor alpha's.
+// LOOK_MS, so no terminal's wait is another's, nor alpha's, nor a hook's.
 const STARTS: int = 0
 const RUNS: int = 1
 const HANGS_UP: int = 2
@@ -383,18 +387,14 @@ fn now_ms() -> int {
     os_clock_ns() / 1000000
 }
 
-/// Every child that has ended, reaped (an orphan handed to pid 1 among
-/// them; alpha's end read by the keeper); returns when none is left to
-/// reap now.
-fn reap(mut k: Keeper) {
+/// Every child that has ended by now, reaped.
+fn reap(mut h: Hooks, mut k: Keeper) {
     loop {
         let p = wait(-1, WNOHANG)
         if p <= 0 {
             return
         }
-        if p == k.pid {
-            alpha_ended(mut k, status())
-        }
+        ended(p, status(), mut h, mut k)
     }
 }
 
@@ -522,19 +522,24 @@ const HOOKS_ALL: int = 0
 const HOOKS_NO_UNIT: int = 1
 const HOOKS_UNIT: int = 2
 
-/// The boot's hooks: each file of /etc/pax-boot.d in name order, in a
-/// process group of its own, standard input /dev/null, waited for at most
-/// HOOK_MS: every one (HOOKS_ALL), those with no alpha unit of their name
+/// The boot's hooks still to run, in order, and the one that runs (`pid`,
+/// 0 none) until `until`: pid 1 steps through them (`hooks_step`) between
+/// its other work.
+struct Hooks {
+    paths: List[str],
+    pid: int,
+    until: int,
+}
+
+/// The boot's hooks added to `h`: each file of /etc/pax-boot.d in name
+/// order, every one (HOOKS_ALL), those with no alpha unit of their name
 /// (HOOKS_NO_UNIT: alpha starts the others) or only those with one
-/// (HOOKS_UNIT: alpha refused at its start). A hook that cannot start, or
-/// ends other than 0, is one line on the console; the boot goes on either
-/// way.
-fn boot_hooks(which: int) {
-    var names = fs_read_dir(HOOK_DIR) else |_| {
+/// (HOOKS_UNIT: alpha refused at its start).
+fn hooks_add(mut h: Hooks, which: int) {
+    let names = fs_read_dir(HOOK_DIR) else |_| {
         return
     }
-    names = hook_order(names)
-    for n in names {
+    for n in hook_order(names) {
         let path = "{HOOK_DIR}/{n}"
         if n.starts_with(".") || !fs_is_file(path) {
             continue
@@ -542,39 +547,80 @@ fn boot_hooks(which: int) {
         if which != HOOKS_ALL && has_unit(n) != (which == HOOKS_UNIT) {
             continue
         }
+        (mut h.paths).push(path)
+    }
+}
+
+/// The hook that runs left to run after HOOK_MS, and the next one started,
+/// in a process group of its own, standard input /dev/null. A hook that
+/// cannot start is one line on the console; the boot goes on either way.
+/// Whether one runs now.
+fn hooks_step(mut h: Hooks) -> bool {
+    if h.pid > 0 && now_ms() >= h.until {
+        print("init: {h.paths[0]} still runs after {HOOK_MS / 1000} s; left running")
+        hook_over(mut h)
+    }
+    while h.pid == 0 && h.paths.len > 0 {
+        let path = h.paths[0]
         let null = fs_open("/dev/null") else |_| {
             print("init: {path}: no /dev/null; not run")
+            hook_over(mut h)
             continue
         }
-        let h = os_spawn_job(path, List[str](), [0, null], 0, -1, 0) else |e| {
-            fs_close(null) else |_| {
-            }
+        let job = os_spawn_job(path, List[str](), [0, null], 0, -1, 0) else |e| {
+            close_fd(null)
             print("init: {path}: not started ({e})")
+            hook_over(mut h)
             continue
         }
-        fs_close(null) else |_| {
+        close_fd(null)
+        h.pid = os_proc_pid(job) else 0
+        h.until = now_ms() + HOOK_MS
+        if h.pid <= 0 {
+            hook_over(mut h)
         }
-        let pid = os_proc_pid(h) else -1
-        let until = now_ms() + HOOK_MS
-        var ended = pid <= 0
-        while !ended && now_ms() < until {
-            let p = wait(pid, WNOHANG)
-            if p == pid {
-                ended = true
-                let st = status()
-                let code = if (st & 0x7f) == 0 then (st >> 8) & 0xff else 128 + (st & 0x7f)
-                if code != 0 {
-                    print("init: {path} ended with status {code}")
-                }
-            } else if p < 0 {
-                ended = true
-            } else {
-                time_sleep_ms(20)
-            }
+    }
+    h.pid > 0
+}
+
+/// The first hook of `h` is done with.
+fn hook_over(mut h: Hooks) {
+    var rest = List[str]()
+    for i in 1..h.paths.len {
+        (mut rest).push(h.paths[i])
+    }
+    h.paths = rest
+    h.pid = 0
+}
+
+/// The hook that ran ended with wait status `st`: one line unless it is 0.
+fn hook_ended(mut h: Hooks, st: int) {
+    let code = if (st & 0x7f) == 0 then (st >> 8) & 0xff else 128 + (st & 0x7f)
+    if code != 0 {
+        print("init: {h.paths[0]} ended with status {code}")
+    }
+    hook_over(mut h)
+}
+
+/// Before the first login: every hook of `h` in turn.
+fn hooks_first(mut h: Hooks, mut k: Keeper) {
+    while hooks_step(mut h) {
+        let p = wait(-1, WNOHANG)
+        if p > 0 {
+            ended(p, status(), mut h, mut k)
+        } else {
+            time_sleep_ms(LOOK_SOON_MS)
         }
-        if !ended {
-            print("init: {path} still runs after {HOOK_MS / 1000} s; left running")
-        }
+    }
+}
+
+/// Child `p` ended with wait status `st`: a hook, alpha, or an orphan
+/// handed to pid 1, which is reaped and no more.
+fn ended(p: int, st: int, mut h: Hooks, mut k: Keeper) {
+    if p == h.pid {
+        hook_ended(mut h, st)
+    } else if p == k.pid {
+        alpha_ended(mut k, st, mut h)
     }
 }
 
@@ -825,14 +871,14 @@ fn alpha_start(mut k: Keeper) {
 /// own refusal at its start: one line, the hooks it was to replace run, and
 /// it is not started again. Any other end: one line, and a start again
 /// after the pause.
-fn alpha_ended(mut k: Keeper, st: int) {
+fn alpha_ended(mut k: Keeper, st: int, mut h: Hooks) {
     k.pid = 0
     let sig = st & 0x7f
     let code = (st >> 8) & 0xff
     if k.runs == 1 && sig == 0 && (code == 1 || code == 2) {
         k.on = false
         print("init: {ALPHA} ended with status {code} at its start; the boot's hooks run")
-        boot_hooks(HOOKS_UNIT)
+        hooks_add(mut h, HOOKS_UNIT)
         return
     }
     let how = if sig == 0 then "exit {code}" else "killed by signal {sig}"
