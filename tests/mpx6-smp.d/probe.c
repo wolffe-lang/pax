@@ -4012,6 +4012,7 @@ static void row_wake(void) {
 #include "fcount-probe.h"
 #include "fwake-probe.h"
 #include "worder-probe.h"
+#include "memcall-probe.h"
 __attribute__((used)) static void smp_main(U *sp) {
     /* the zeroing check: each image's bss read before anything here writes it (zero-probe.h) */
     if ((int)sp[0] > 1 && same(((char **)(sp + 1))[1], "zerocheck-child")) zc_child(sp); /* the exec'd image: exit 5 */
@@ -4023,6 +4024,7 @@ __attribute__((used)) static void smp_main(U *sp) {
     stack_top = stack_top_of(envp); /* px203: STACK-SMP-ONCE's reach */
     const char *mode = argc > 1 ? argv[1] : "rows";
     struct ln l;
+    if (same(mode, "memsame")) { row_memsame(); exit_group(0); } /* MEM-SAME's answers alone, on Linux too */
     if (same(mode, "fcount-child")) exit_group(0); /* FUTEX-COUNT's exec'd program */
     if (same(mode, "execwait-child")) { /* amendment 12: MEM-EXEC-WAIT's exec'd program */
         l.n = 0; ls(&l, "SMP-MEM execwait child pid "); lsd(&l, getpid()); le(&l);
@@ -4215,6 +4217,10 @@ __attribute__((used)) static void smp_main(U *sp) {
             row_retfast();
             row_retmask();
             row_fcount(); /* the count of its waiters */
+            row_memcall(); /* a memory call's second take of the kernel lock, and what each call answers */
+            row_memsame();
+            row_memsame_owed();
+            row_memtime(); /* a memory call's system time, by both ways out */
         } else if (same(mode, "trace")) {
             G = shared_page();
             row_trace_exit(10);
@@ -4242,6 +4248,7 @@ __attribute__((used)) static void smp_main(U *sp) {
         } else if (same(mode, "rp3b")) {
             row_worder(); /* the orders the wake answer rests on, forced */
             row_rp3b(); /* px259 (Car 3b): the return permit */
+            row_memback(); /* a memory call's end, with a signal raised inside it */
         } else if (same(mode, "readoff")) {
             row_readoff(0); /* a read with no kernel lock held, against what could pull its file away */
         } else if (same(mode, "readfast")) {

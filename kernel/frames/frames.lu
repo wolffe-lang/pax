@@ -400,8 +400,14 @@ fn put_ms(i: u64, v: u64) {
     // # Safety: as `ms`; every write is under the frames word.
     unsafe {
         ((pax_mem_short as u64 + i * 8) as *u64).write_volatile(v)
-        ((pax_mem_short as u64) as *u64).write_volatile(ms(MS_ROOT) | ms(MS_ANY) | ms(MS_HOLDERS))
     }
+    put_look(ms(MS_ROOT) | ms(MS_ANY) | ms(MS_HOLDERS))
+}
+
+/// Word 0, the look: atomic, since kernel/user loads it on any processor, without the frames word.
+fn put_look(v: u64) {
+    // # Safety: as `ms`; one aligned word.
+    unsafe { pax_mem_short.atomic_store(v, Order.relaxed) }
 }
 
 fn ask(s: u64, w: u64) -> u64 {

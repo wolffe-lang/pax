@@ -22,6 +22,7 @@ HERE = 'tests/mpx6-smp.d'
 WHOLE = {  # what a stage says when it has staged all it has; a stage that is not here says nothing
     'acct': 'acct-stage: the deferred charge hook',
     'rp3b': 'rp3b-stage: a held store leaves at the permit\'s open: 1, at the wake\'s fence: 1\n'
+            'rp3b-stage: a memory call\'s commit held when marked: 1\n'
             'rp3b-stage: the test answer in the dispatch',
     'readoff': 'readoff-stage: the test reader staged; the tree has the descriptor sequence: True, the bar: True, the wait: True, '
                'an answer of its own held still: True',

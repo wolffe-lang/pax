@@ -56,6 +56,9 @@ SITES = {
     ('sched.fast_charge', 'percpu.get', 'r, percpu.ACCT_FROM'): ('own', SEAT),
     ('sched.fast_charge', 'percpu.get', 'r, percpu.AC_CPU'): ('own', SEAT),
     ('sched.fast_charge', 'percpu.get', 'r, percpu.AC_SYS'): ('own', SEAT),
+    ('sched.call_over', 'sched.field', 'c, offset_of(Thread, sysin)'): ('own', 'the running thread\'s own mark: its processor alone stores it'),
+    ('user.goes_back', 'user.word', 'f, W_VECTOR'): ('own', FRAME),
+    ('user.goes_back', 'user.word', 'f, W_RFLAGS'): ('own', FRAME),
     ('sched.permit_refusal', 'sched.field', 'c, offset_of(Thread, lead)'):
         ('barred', 'the running thread\'s lead moves in its own exec, or once exec_alone has waited for the readers'),
     ('sched.proc_area', 'sched.field', 's, offset_of(Thread, lead)'): ('barred', 'as in permit_refusal'),
@@ -109,6 +112,8 @@ ATOMIC = {
     'percpu.put_poked': (r'POKED.*' + ST['relaxed'], 'the reschedule in flight'),
     'jdue.get': (r'pax_journal_due' + LD['relaxed'], 'the journal\'s veto'),
     'jdue.set': (r'pax_journal_due' + ST['relaxed'], 'the journal\'s veto'),
+    'user.short_somewhere': (r'pax_mem_short' + LD['relaxed'], 'the memory-refusal word'),
+    'frames.put_look': (r'pax_mem_short' + ST['relaxed'], 'the memory-refusal word'),
     'timer.count': (r'pax_tick_count' + LD['relaxed'], 'the tick count'),
     'timer.set_count': (r'pax_tick_count' + ST['relaxed'], 'the tick count'),
     'paging.entry': (LD['acquire'], 'a page-table entry'),

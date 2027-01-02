@@ -493,6 +493,11 @@ export fn pax_interrupt(f: *Frame) -> *Frame {
         testwords.held(percpu.index(), sched.self_slot(), sched.self_pid())
     }
     let g = route(f)
+    // A memory call that is over without the kernel lock (kernel/user's `goes_back`): every duty below was refused
+    // there, and its frame goes back as it is.
+    if !klock.held_here() {
+        return g
+    }
     // # Safety: the frame `route` returned is this one or a saved frame
     // on a live thread's stack; what kernel/signal returns is one too.
     let h = unsafe { signal.on_return(g as u64) }

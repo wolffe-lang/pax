@@ -168,6 +168,12 @@
 #     (tests/mpx6-smp.d/fcount-probe.h, fcount-runtime.py: the kernel's count of the threads parked on private futexes
 #     exact at 20 points: after wakes, deadlines, a signal, an exit_group, an exec), and FUTEX-COUNT-STATIC
 #     (fcount-static.py: a waiter counted before its last look at the word, dropped once on every way out);
+#   - memory calls on one processor (tests/mpx6-smp.d/memcall-probe.h, memcall-runtime.py; the one, nosmp, cap1 and detail
+#     kinds): MEM-NO-RETAKE (of 3,000 brk, mmap, munmap, mprotect and mremap calls at most one in fifty takes the kernel lock
+#     again when its work is done) and MEM-SAME (42 answers, refusals and bytes as on Linux,
+#     and again with a signal owed, when every call ends under the lock) and MEM-SYS-TIME (a loop of them charged as it took);
+#     and in the rp3b kind MEM-BACK-SIGNAL: a signal raised between a munmap's look for a duty and its commit sends the call
+#     back under the lock, its work done once and the handler run by its return;
 #   - px259 (Car 3a): the acct kind (`acct`, a staged test image, tests/mpx6-smp.d/acct-stage.py, at 4 and 16): a fast
 #     return's deferred charge (fake returns charged through kernel/sched's fast_charge, the lock given back):
 #     ACCT-DEFER-SELF (getrusage's system time rises by the charge, once), ACCT-DEFER-REMOTE (a sibling's task and group
@@ -317,6 +323,7 @@ python3 -I -B tests/mpx6-smp.d/fault-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/futex-entry.py --selftest
 python3 -I -B tests/mpx6-smp.d/fkey-runtime.py --selftest
 python3 -I -B tests/mpx6-smp.d/fcount-runtime.py --selftest
+python3 -I -B tests/mpx6-smp.d/memcall-runtime.py --selftest
 python3 -I -B tests/mpx6-smp.d/fcount-static.py --selftest
 python3 -I -B tests/mpx6-smp.d/fwake-runtime.py --selftest
 python3 -I -B tests/mpx6-smp.d/worder-runtime.py --selftest

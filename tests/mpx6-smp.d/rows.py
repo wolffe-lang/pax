@@ -675,7 +675,11 @@ def no_reading(row, what):
 
 def futex_rows():
     # what names a private futex, and the count of its waiters
-    for module in ('fkey-runtime.py', 'fcount-runtime.py'):
+    module_rows('fkey-runtime.py', 'fcount-runtime.py')
+
+
+def module_rows(*modules):
+    for module in modules:
         lib = runpy.run_path(str(pathlib.Path(__file__).with_name(module)))
         for row, why in lib['evaluate'](text).items():
             if a.halted == 0 or bad_lines():
@@ -2268,6 +2272,11 @@ elif a.kind == 'rp3b':
         if not a.halted or bad_lines():
             why.append('timeout or unexpected kernel diagnostic')
         say(row, why, [rp['info'](text)])
+    mc = runpy.run_path(str(pathlib.Path(__file__).with_name('memcall-runtime.py')))
+    why, what = mc['back'](text)
+    if not a.halted or bad_lines():
+        why.append('timeout or unexpected kernel diagnostic')
+    say(mc['BACK'], why, [what])
     wo = runpy.run_path(str(pathlib.Path(__file__).with_name('worder-runtime.py')))
     for row, why in wo['evaluate'](text).items():
         if not a.halted or bad_lines():
@@ -4999,6 +5008,9 @@ elif a.kind == 'memory':
 # futexoff kind asks them always)
 if a.kind in ('one', 'nosmp', 'cap1', 'detail') and re.search(r'^SMP-F(KEY|COUNT) ', text, re.M):
     futex_rows()
+# MEM-NO-RETAKE and MEM-SAME: memory calls on one processor (memcall-runtime.py), when the probe printed them
+if a.kind in ('one', 'nosmp', 'cap1', 'detail') and re.search(r'^SMP-MEM(CALL|SAME) ', text, re.M):
+    module_rows('memcall-runtime.py')
 
 # KLOCK-WAIT-ZERO (`one`: -smp 1; `nosmp`: one processor started): with one processor no entry finds the kernel lock
 # held or its turn not come, so every read of /proc/pax-cpus says 0 for each wait counter of each processor's line and

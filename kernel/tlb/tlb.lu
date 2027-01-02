@@ -501,6 +501,12 @@ fn klock_holder(i: u64) -> bool {
     owner == i + 1 && depth != 0
 }
 
+/// Whether `say_busy` has a line to say: then a memory call ends under the kernel lock. A stale answer only defers the line.
+pub fn owes_line() -> bool {
+    // # Safety: module state, read without its lock; see above.
+    unsafe { busy_seq != said_seq }
+}
+
 /// px166 (stage 3a, unit 2, amendment 2): kernel/user's memory call, back
 /// under the kernel lock after a call off it: a shootdown's wait past the
 /// 1 s bound for a target busy under the kernel lock, if one came since the

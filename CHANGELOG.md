@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **A memory call takes the kernel lock once, not twice.** `brk`, private `mmap`, `munmap`, `mprotect` and plain `mremap` have
+  done their work without the kernel lock since November, but took it again at their end only to go back to the program. On a
+  busy machine that was a second wait in the same queue. Now a call that owes nothing goes straight back. One that failed, or
+  that has a signal, a tracer, a stop or a switch waiting for it, ends as before. No answer changes.
+
 - **Ctrl+Alt+F1 and on switch between text terminals.** So does Alt+F1 and on. Each keeps its own screen and typing; half a
   typed password never appears on another. A terminal has to be opened by a program first: none has a login yet.
 
