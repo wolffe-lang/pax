@@ -7615,7 +7615,7 @@ fn fd_text(ta: u64, fd: u64, pid: u64, base: u64, cap: u64) -> u64 {
 /// `/proc/self/exe`'s through the program's open file.
 fn ino_text(o: u64, i: u64, base: u64, cap: u64) -> u64 {
     let fk = if o != 0 { ofw(o - 1, O_KIND) } else { K_CLOSED }
-    let g = if fk == K_FILE || fk == K_DIR { ofile.gone_of(o) } else { 0 }
+    let g = if fk == K_FILE { ofile.gone_of(o) } else { tree.gone(i) }
     if g != 0 {
         // # Safety: the frame `mark_gone` filled: its length, then its bytes.
         let l = unsafe { ((g + frames.hhdm()) as *u64).read_volatile() }
@@ -7651,13 +7651,15 @@ fn ino_text(o: u64, i: u64, base: u64, cap: u64) -> u64 {
 /// px50: once the last name of inode `child` (the name [na, na + nl) of
 /// pax_kbuf in directory `par`) is gone, what the links of its open files
 /// read is kept, `<path> (deleted)` (measured), in one frame for them all,
-/// its node's (given back at the last close of the last of them).
+/// its node's (given back at the last close of the last of them). A directory's is its inode's: a process can work in it
+/// with nobody having it open.
 fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
     if tree.nlink(child) != 0 {
         return
     }
-    let r = ofile.find(ino_node(child))
-    if r == 0 || ofile.gone(r) != 0 {
+    let dir = tree.is_dir(child) // no longer, when nobody held it: its inode is free
+    let r = if dir { 0 } else { ofile.find(ino_node(child)) }
+    if !dir && (r == 0 || ofile.gone(r) != 0) {
         return
     }
     let f = frames.alloc_for(sched.self_root()) else 0 // pax#1103: with none, the name is not told; the removal is done
@@ -7679,7 +7681,7 @@ fn mark_gone(par: u64, child: u64, na: u64, nl: u64) {
     t = tstr(base, t, cap, " (deleted)")
     // # Safety: the frame's first word, through the HHDM.
     unsafe { ((f + frames.hhdm()) as *u64).write_volatile(if t < cap { t } else { cap }) }
-    ofile.set_gone(r, f)
+    if dir { tree.set_gone(child, f) } else { ofile.set_gone(r, f) }
 }
 
 /// px50: a file renamed from directory `od` to `nd`: its open files that
