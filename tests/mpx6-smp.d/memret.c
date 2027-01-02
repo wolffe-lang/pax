@@ -127,6 +127,8 @@ static void hit(void) {
     int status;
     U before, lost = 0, moved = 0, stops = 0, traced = 0, ended = 0;
     struct sigaction a = { .sa_handler = handler };
+    static char me[256]; /* this program's path: PAX's execve does not follow /proc/self/exe itself */
+    if (readlink("/proc/self/exe", me, sizeof me - 1) <= 0) die("readlink");
     s->bad = s->calls = s->off = 0;
     if (sigaction(SIGUSR1, &a, 0)) die("sigaction");
     if (pthread_create(&t, 0, churn, (void *)1)) die("thread"); /* its stack is made before the space is measured */
@@ -184,7 +186,7 @@ static void hit(void) {
         if (!p) {
             if (pthread_create(&t, 0, churn, 0)) _exit(1);
             pause_for(200000 + (U)k * 7919 % 100000);
-            if (k & 1) { execl("/proc/self/exe", "memret", "quit", (char *)0); _exit(2); }
+            if (k & 1) { execl(me, "memret", "quit", (char *)0); _exit(2); }
             syscall(SYS_exit_group, 7);
         }
         if (waitpid(p, &status, 0) != p) die("waitpid");
