@@ -7,6 +7,11 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **Disks past the 26th have names and numbers as on Linux.** The 27th virtio disk is `vdaa`, and the 257th `sd` disk has the
+  number 8:256. Until now the kernel would have used the character after `z`, and numbers no Linux program expects. PAX
+  still takes at most eight disks, so nothing changes on a machine today. `mount` takes such names too, and the upgrade
+  stick finds its disk among more than 64.
+
 - **Disks that PAX cannot take are named at the boot.** PAX drives at most four virtio disks, four NVMe disks and four SATA
   disks, and knows 64 PCI functions. What a machine has beyond that was left out, mostly without a word. The boot now says
   how many disks, controllers or functions were left out and where the first one is, and the line `disks-left-out` in

@@ -238,8 +238,10 @@ fn digits(s: str, zero: bool) -> bool {
 
 fn disk_name(s: str) -> bool {
     if (s.starts_with("vd") || s.starts_with("sd")) && s.len >= 3 {
-        let c = s.bytes()[2] as int
-        return c >= 97 && c <= 122 && (s.len == 3 || digits(s[3..], false))
+        // letters (vda, vdaa), then a partition's number or nothing
+        var k = 2
+        while k < s.len && s.bytes()[k] as int >= 97 && s.bytes()[k] as int <= 122 { k += 1 }
+        return k > 2 && (k == s.len || digits(s[k..], false))
     }
     if !s.starts_with("nvme") { return false }
     let parts = s[4..].split("n")
