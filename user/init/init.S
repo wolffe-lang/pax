@@ -24,8 +24,10 @@
      init_active()                open(2), 2, of the file of the terminal
                                   shown, close-on-exec: no session gets it
      init_await(fd)               fork(2), 57: the child's pid. The child is
-                                  the watcher: poll(2), 7, for POLLPRI on
-                                  that file, without end, then
+                                  the watcher: munmap(2), 11, of all but
+                                  this code's page and its stack, since a
+                                  fork copies every page; poll(2), 7, for
+                                  POLLPRI on that file, without end, then
                                   exit_group(2), 0 for a change, 1 for
                                   anything else
      init_proc_open(pid)          open(2), 2, of /proc for pid 0, else of
@@ -156,6 +158,7 @@ init_active:
         ret
         .size init_active, . - init_active
 
+        .p2align 8                      /* in one page, whole: the rest is given back */
         .globl init_await
         .type init_await, @function
 init_await:
@@ -164,8 +167,25 @@ init_await:
         testq   %rax, %rax
         jz      3f
         ret
-3:      pushq   $0                      /* struct pollfd: fd, events, revents */
-        movl    %edi, (%rsp)
+3:      movl    %edi, %r8d              /* the system calls below keep %r8 and %r9 */
+        leaq    init_await(%rip), %r9
+        andq    $-4096, %r9
+        movq    $__executable_start, %rdi
+        andq    $-4096, %rdi
+        movq    %r9, %rsi
+        subq    %rdi, %rsi
+        jz      4f
+        movl    $11, %eax
+        syscall
+4:      leaq    4096(%r9), %rdi
+        movq    %rsp, %rsi
+        subq    $64, %rsi
+        andq    $-4096, %rsi
+        subq    %rdi, %rsi
+        movl    $11, %eax
+        syscall
+        pushq   $0                      /* struct pollfd: fd, events, revents */
+        movl    %r8d, (%rsp)
         movw    $2, 4(%rsp)             /* POLLPRI */
         movq    %rsp, %rdi
         movl    $1, %esi
