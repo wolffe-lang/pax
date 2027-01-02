@@ -2411,7 +2411,7 @@ pub fn counts_compare(which: u64, kept: u64, found: u64) {
     }
 }
 
-// --- the extent writer's checked tree blocks (tests/mpx6-journal's XFW) -------------------------------------------------
+// --- the extent writer's checked tree blocks (the journal suite's XFW) --------------------------------------------------
 // `pax.walkcheck`: kernel/ext2's writer checks a tree block whole once, and then only the entries it uses while nobody else has
 // changed the block. In a test kernel given this word each such walk also looks at the whole block, and each step that may have changed
 // a tree looks at every checked block when it ends, so that a store by the kernel's own code that the cache was not told of stops it by
