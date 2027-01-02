@@ -14,6 +14,12 @@ Every other disk is listed with its model and serial and refused by name. Four r
 read: the disk `/` is on, a mounted disk, a read-only disk, and the stick itself (any disk whose first partition holds
 `/boot/initramfs.cpio`, which is how the installer recognises a PAX live medium).
 
+The graphical installer has one more way. While the file names no disk, it lets a person confirm a disk that they chose, read
+the review of and were asked about again by name; it then passes that on as `--person-agreed`
+([the review list](INSTALL-REVIEW.md#a-disk-that-no-list-names)). As soon as the file names a disk, it binds the graphical
+installer as well, so on a machine with a second system in use the line below is still the safest way. `pax-install` itself,
+guided or scripted, always needs the line. The four refusals above hold in every case.
+
 The CachyOS host's own disks are never to appear in the file:
 
 | disk | what it is | rule |

@@ -23,6 +23,7 @@ fn options(args: List[str]) -> Options ! {invalid} {
         games: "",
         confirm: "",
         reviewed: "",
+        agreed: "",
         progress: "",
         profile: "",
         source: "/",
@@ -59,6 +60,7 @@ fn options(args: List[str]) -> Options ! {invalid} {
             "--games" => { o.games = value },
             "--confirm" => { o.confirm = value },
             "--reviewed" => { o.reviewed = value },
+            "--person-agreed" => { o.agreed = value },
             "--progress" => { o.progress = value },
             "--source" => { o.source = value },
             "--payload" => { o.payload = value },
@@ -75,6 +77,8 @@ fn options(args: List[str]) -> Options ! {invalid} {
         return invalid
     }
     if (o.reviewed.len != 0 || o.progress.len != 0) && o.mode != "--install" { return invalid }
+    // The word of a person is for one review. Another one's, or a typed line's, is none.
+    if o.agreed.len != 0 && o.agreed != o.reviewed { return invalid }
     if o.mode == "--review" && (o.target.len == 0 || o.user.len == 0 || o.games.len == 0 || o.confirm.len != 0) {
         return invalid
     }
@@ -195,10 +199,14 @@ fn main() -> int {
         }
     } else {
         note(mut lg, "root {profile}")
+        if o.agreed.len != 0 { note(mut lg, "a person agreed to the review {o.agreed}") }
         var why = "no such disk"
         var t = p.target
         for d in disks {
-            if d.target.name == o.target { why = d.reason; t = copy d.target }
+            if d.target.name == o.target {
+                why = if d.open && o.agreed.len != 0 then "" else d.reason
+                t = copy d.target
+            }
         }
         if o.reviewed.len != 0 {
             let (code, no) = review_refusal(disks, o.reviewed, o.target)
