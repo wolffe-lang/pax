@@ -88,6 +88,15 @@
 //!    as a server does) is not touched; it is init's child once its parent
 //!    ends, and init reaps it when it ends. Then the loop starts again:
 //!    `HOST login:`.
+//! 8. The other text terminals (/dev/tty2 and on, when the kernel has any)
+//!    are served as 7 serves the console, each from its first use: a login
+//!    starts on a terminal when it is shown and has none, and after a
+//!    session's end only if it is shown still. Which one is shown is what
+//!    /sys/class/tty/tty0/active says; a child of pid 1 sleeps in poll(2)
+//!    on that file and ends at a change, which wakes wait4(2). A terminal's
+//!    modes, owner and mode are the kernel's own, new with each session.
+//!    While pid 1 has the file open, the kernel makes a terminal at its key;
+//!    with an older kernel there is no such file and the console is all.
 //!
 //! Nothing in 7 waits inside a call: a session's hangup, the pause before
 //! the next start, alpha's next start and a hook that runs late are states
@@ -125,6 +134,9 @@ extern "c" fn init_tcsave(fd: int) -> int
 extern "c" fn init_tcrestore(fd: int) -> int
 extern "c" fn init_mount_run() -> int
 extern "c" fn init_reboot(cmd: int) -> int
+extern "c" fn init_active() -> int
+extern "c" fn init_await(fd: int)
+extern "c" fn init_dup2(from: int, to: int) -> int
 extern "c" fn init_uname() -> int
 extern "c" fn init_uname_byte(i: int) -> int
 
@@ -200,6 +212,23 @@ fn mount_run() -> int {
     unsafe { init_mount_run() }
 }
 
+/// The file of the terminal shown, close-on-exec, or a negative errno.
+fn active_open() -> int {
+    // # Safety: as above; the path is init.S's own.
+    unsafe { init_active() }
+}
+
+/// Sleep until the terminal shown changes, then end this process.
+fn active_await(fd: int) {
+    // # Safety: as above; the pollfd is on init.S's own stack.
+    unsafe { init_await(fd) }
+}
+
+fn dup2(from: int, to: int) -> int {
+    // # Safety: as above.
+    unsafe { init_dup2(from, to) }
+}
+
 /// The kernel's release, uname(2)'s third field (init.S keeps the
 /// utsname), or "" when uname fails.
 fn kernel_release() -> str {
@@ -252,37 +281,134 @@ fn main() -> int {
         hooks_first(mut h, mut k)
     }
     let _dropped = ioctl(0, TIOCNOTTY, 0)
-    var t = Terminal {
-        line: line,
-        state: STARTS,
-        leader: 0,
-        began: 0,
-        due: 0,
-        pause: 0,
-        hung: 0,
-        killed: 0,
+    var ts = [terminal(1, line)]
+    var w = Watch { woken: -1, ask: -1, pid: 0, began: 0, due: 0, pause: 0 }
+    if fs_exists("/dev/tty2") {
+        w.woken = active_open()
+        w.ask = active_open()
     }
     loop {
         alpha_due(mut k)
-        let hook = hooks_step(mut h)
-        let own = serve(mut t, prog, saved)
-        let look = if own == 0 && (hook || k.due > 0) then LOOK_MS else own
+        var look = if hooks_step(mut h) || k.due > 0 then LOOK_MS else 0
+        look = sooner(look, watch_step(mut w, mut ts))
+        var gone = false
+        for i in 0..ts.len {
+            look = sooner(look, serve(mut ts[i], prog, saved, w.ask))
+            gone = gone || ts[i].state == GONE
+        }
+        if gone {
+            ts = still(ts)
+        }
         let p = wait(-1, if look > 0 then WNOHANG else 0)
         if p > 0 {
             let st = status()
-            if t.state == RUNS && p == t.leader {
-                leader_ended(mut t, st)
-            } else {
+            var led = false
+            for i in 0..ts.len {
+                if ts[i].state == RUNS && p == ts[i].leader {
+                    leader_ended(mut ts[i], st)
+                    led = true
+                }
+            }
+            if p == w.pid {
+                watch_ended(mut w, st)
+            } else if !led {
                 ended(p, st, mut h, mut k)
             }
         } else if p == 0 {
             time_sleep_ms(look)
-        } else if p == 0 - ECHILD && t.state == RUNS {
-            leader_ended(mut t, -1)
         } else {
+            for i in 0..ts.len {
+                if p == 0 - ECHILD && ts[i].state == RUNS {
+                    leader_ended(mut ts[i], -1)
+                }
+            }
             time_sleep_ms(if look > 0 then look else 100)
         }
     }
+}
+
+/// The shorter of two waits, 0 being none.
+fn sooner(a: int, b: int) -> int {
+    if a == 0 || (b > 0 && b < a) then b else a
+}
+
+/// Terminals nobody has opened (the module's 8): the two open files of the
+/// terminal shown, one the watcher is woken by (`woken`), one only asked
+/// (`ask`), for a read takes the notice of a change away from its own file;
+/// -1 each when there are no more terminals than the console. The watcher's
+/// pid, when it began, and when the next is due after one that was ended.
+struct Watch {
+    woken: int,
+    ask: int,
+    pid: int,
+    began: int,
+    due: int,
+    pause: int,
+}
+
+/// The number of the terminal shown, read from `fd`; 0 when it cannot be.
+fn shown(fd: int) -> int {
+    let b = fs_read_at(fd, 0, 16) else |_| {
+        return 0
+    }
+    let text = str_from_utf8(b) else ""
+    if !text.starts_with("tty") || !text.ends_with("\n") {
+        return 0
+    }
+    let n = number(text[3..text.len - 1])
+    if n < 0 then 0 else n
+}
+
+/// With no watcher: a login for the terminal shown, when it has none, then
+/// a watcher. A change after the read wakes it at once, so none is lost.
+/// How many ms until this must be looked at again, 0 when it need not.
+fn watch_step(mut w: Watch, mut ts: List[Terminal]) -> int {
+    if w.woken < 0 || w.ask < 0 || w.pid > 0 {
+        return 0
+    }
+    if now_ms() < w.due {
+        return LOOK_MS
+    }
+    let n = shown(w.woken)
+    var served = n < 2
+    for i in 0..ts.len {
+        served = served || ts[i].number == n
+    }
+    if !served {
+        (mut ts).push(terminal(n, "tty{n}"))
+    }
+    w.began = now_ms()
+    let (pid, _h) = os_fork() else |_| {
+        watch_later(mut w)
+        return LOOK_MS
+    }
+    if pid == 0 {
+        active_await(w.woken)
+        os_exit(1)
+    }
+    w.pid = pid
+    0
+}
+
+/// The watcher ended: with 0 for a change, and the next one is due now.
+fn watch_ended(mut w: Watch, st: int) {
+    w.pid = 0
+    if st == 0 {
+        w.due = 0
+        w.pause = 0
+    } else {
+        watch_later(mut w)
+    }
+}
+
+/// The next watcher after 1 s, doubling to PAUSE_MAX_MS while each ends
+/// within QUICK_MS of its start.
+fn watch_later(mut w: Watch) {
+    w.pause = if w.pause == 0 || now_ms() - w.began >= QUICK_MS then 1000 else w.pause * 2
+    if w.pause > PAUSE_MAX_MS {
+        w.pause = PAUSE_MAX_MS
+    }
+    w.due = now_ms() + w.pause
 }
 
 // A terminal's session is about to start (at `due`), runs, or ended with
@@ -293,14 +419,16 @@ const STARTS: int = 0
 const RUNS: int = 1
 const HANGS_UP: int = 2
 const KILLS: int = 3
+const GONE: int = 4
 const LOOK_MS: int = 50
 const LOOK_SOON_MS: int = 20
 
-/// A terminal and the session on it: its line in the login records, the
-/// session's leader and when it began, when the state is over, the pause
+/// A terminal and the session on it: its number, 1 the console, its line in
+/// the login records, the session's leader and when it began, when the state is over, the pause
 /// after a session that ended at once, and how many processes its hangup
 /// and its SIGKILL met.
 struct Terminal {
+    number: int,
     line: str,
     state: int,
     leader: int,
@@ -311,9 +439,35 @@ struct Terminal {
     killed: int,
 }
 
+fn terminal(n: int, line: str) -> Terminal {
+    Terminal {
+        number: n,
+        line: line,
+        state: STARTS,
+        leader: 0,
+        began: 0,
+        due: 0,
+        pause: 0,
+        hung: 0,
+        killed: 0,
+    }
+}
+
+/// The terminals of `ts` that pid 1 still keeps.
+fn still(ts: List[Terminal]) -> List[Terminal] {
+    var out = List[Terminal]()
+    for t in ts {
+        if t.state != GONE {
+            (mut out).push(copy t)
+        }
+    }
+    out
+}
+
 /// What terminal `t` is due for now; then how many ms until it must be
-/// looked at again, 0 when only its leader's end matters.
-fn serve(mut t: Terminal, prog: List[str], saved: bool) -> int {
+/// looked at again, 0 when only its leader's end matters. A session starts
+/// on another terminal than the console only while that one is shown.
+fn serve(mut t: Terminal, prog: List[str], saved: bool, ask: int) -> int {
     if t.state == HANGS_UP || t.state == KILLS {
         let left = members(t.leader)
         let over = now_ms() >= t.due
@@ -336,10 +490,16 @@ fn serve(mut t: Terminal, prog: List[str], saved: bool) -> int {
         }
         session_over(mut t, prog)
     }
+    if t.state == STARTS && now_ms() >= t.due && t.number > 1 && shown(ask) != t.number {
+        t.state = GONE
+        return 0
+    }
     if t.state == STARTS && now_ms() >= t.due {
-        console_back(saved)
+        if t.number == 1 {
+            console_back(saved)
+        }
         t.began = now_ms()
-        t.leader = start(prog)
+        t.leader = start(prog, t.number)
         if t.leader > 0 {
             t.state = RUNS
         } else {
@@ -378,8 +538,9 @@ fn session_over(mut t: Terminal, prog: List[str]) {
         t.pause = PAUSE_MAX_MS
     }
     t.due = now_ms() + t.pause
+    let on = if t.number > 1 then " on {t.line}" else ""
     print(
-        "init: {prog[0]} ended within {QUICK_MS / 1000} s of its start; again in {t.pause / 1000} s",
+        "init: {prog[0]}{on} ended within {QUICK_MS / 1000} s of its start; again in {t.pause / 1000} s",
     )
 }
 
@@ -674,15 +835,19 @@ fn console_back(saved: bool) {
     }
 }
 
-/// The session's program in a child that leads a new session with the
-/// console as its controlling terminal: the child's pid, or -1.
-fn start(prog: List[str]) -> int {
+/// The session's program in a child that leads a new session with terminal
+/// `n` as its controlling terminal and its descriptors 0, 1 and 2 (the
+/// console's are pid 1's own): the child's pid, or -1.
+fn start(prog: List[str], n: int) -> int {
     let (pid, _h) = os_fork() else |e| {
         print("init: {prog[0]}: no fork ({e})")
         return -1
     }
     if pid == 0 {
         let _s = setsid()
+        if n > 1 && !take_terminal("/dev/tty{n}") {
+            os_exit(127)
+        }
         let _t = ioctl(0, TIOCSCTTY, 1)
         os_exec(prog[0], prog, env_vars(), List[int]()) else |e| {
             eprint("init: {prog[0]}: not run ({e})")
@@ -690,6 +855,22 @@ fn start(prog: List[str]) -> int {
         os_exit(127)
     }
     pid
+}
+
+/// The terminal at `path` as descriptors 0, 1 and 2, in a session's child.
+fn take_terminal(path: str) -> bool {
+    let fd = fs_open_mode(path, 3) else |e| {
+        eprint("init: {path}: not opened ({e})")
+        return false
+    }
+    var all = true
+    for to in 0..3 {
+        all = all && dup2(fd, to) == to
+    }
+    if fd > 2 {
+        close_fd(fd)
+    }
+    all
 }
 
 /// The console's line as login's records name it (`console`): what standard

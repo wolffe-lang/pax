@@ -21,6 +21,13 @@
      init_reboot(cmd)             reboot(2), 169, with its two magic
                                   numbers: restart or power off, asked at
                                   the prompts of package recovery
+     init_active()                open(2), 2, of the file of the terminal
+                                  shown, close-on-exec: no session gets it
+     init_await(fd)               poll(2), 7, for POLLPRI on it, without
+                                  end; then exit_group(2): 0 for a change,
+                                  1 for anything else. The watcher's life
+     init_dup2(from, to)          dup2(2), 33: a session's terminal as its
+                                  descriptors 0, 1 and 2
      init_uname()                 uname(2), 63, into the utsname kept here
      init_uname_byte(i)           its release's byte i (i < 65): the boot's
                                   login record names the kernel (px133's
@@ -124,6 +131,47 @@ init_reboot:
         ret
         .size init_reboot, . - init_reboot
 
+        .globl init_active
+        .type init_active, @function
+init_active:
+        leaq    init_shown(%rip), %rdi
+        movl    $0x80000, %esi          /* O_RDONLY | O_CLOEXEC */
+        xorl    %edx, %edx
+        movl    $2, %eax
+        syscall
+        ret
+        .size init_active, . - init_active
+
+        .globl init_await
+        .type init_await, @function
+init_await:
+        pushq   $0                      /* struct pollfd: fd, events, revents */
+        movl    %edi, (%rsp)
+        movw    $2, 4(%rsp)             /* POLLPRI */
+        movq    %rsp, %rdi
+        movl    $1, %esi
+        movq    $-1, %rdx
+        movl    $7, %eax
+        syscall
+        xorl    %edi, %edi
+        cmpq    $1, %rax
+        jne     1f
+        testw   $2, 6(%rsp)
+        jnz     2f
+1:      movl    $1, %edi
+2:      movl    $231, %eax
+        syscall
+        hlt
+        .size init_await, . - init_await
+
+        .globl init_dup2
+        .type init_dup2, @function
+init_dup2:
+        movl    $33, %eax
+        syscall
+        ret
+        .size init_dup2, . - init_dup2
+
         .globl init_uname
         .type init_uname, @function
 init_uname:
@@ -146,6 +194,8 @@ init_tmpfs:
         .asciz  "tmpfs"
 init_run:
         .asciz  "/run"
+init_shown:
+        .asciz  "/sys/class/tty/tty0/active"
 init_mode:
         .asciz  "mode=755"
 
