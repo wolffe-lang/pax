@@ -117,6 +117,7 @@ use block
 use jdue
 use frames
 use log
+use testwords
 use timer
 use vblk
 
@@ -1244,7 +1245,7 @@ pub fn protect(v: u64, g: u64, bm: u64, bmblk: u64) -> bool {
         wr(slot, f)
     }
     copy_bytes(f + hh(), bm, jw(v, J_BS))
-    wr(key, g + 1)
+    put_group(v, i, g + 1)
     wr(cbm_slot(v, i), ((bmblk + 1) & G_BLK) | G_RUN) // pax#849
     true
 }
@@ -1305,7 +1306,7 @@ fn guards_done(v: u64) {
         if rd(keys + i * 8) != 0 {
             let m = rd(cbm_slot(v, i))
             if m & G_RUN == 0 {
-                wr(keys + i * 8, 0)
+                put_group(v, i, 0)
                 wr(cbm_slot(v, i), G_HOLE)
             } else {
                 retained = true
@@ -1339,6 +1340,7 @@ pub fn guard(v: u64, g: u64) -> u64 {
 
 fn unguard(v: u64) {
     zero(jw(v, J_FR_CGROUPS) + hh(), PAGE)
+    if jw(v, J_FR_XPLAN) != 0 { wr(xp(v) + XP_KEYED, 0) }
     zero(jw(v, J_FR_CBM) + hh(), PAGE) // pax#849
 }
 
@@ -1430,6 +1432,11 @@ fn clist_slot(v: u64, i: u64) -> u64 {
 pub fn commit_start(v: u64, now: u64) -> (u64, u64, u64) {
     if failed(v) {
         return (neg(EIO), 0, 0)
+    }
+    if testwords.counts_on() {
+        // only an extent volume's steps read these counts; an ext3 volume's buffers are in them too, and are compared here
+        let (_others, _own) = block.held(jw(v, J_DEV))
+        let _room = block.takeable()
     }
     if jw(v, J_XSTATE) != 0 {
         return (x_refuse(v), 0, 0) // W1: an operation is open: nothing is written
@@ -2043,6 +2050,7 @@ const XP_KEYS: u64 = 255
 const XP_CLASS: u64 = 2048
 const XP_GROUPS: u64 = 2304
 const XP_NEWG: u64 = 3328
+const XP_KEYED: u64 = 4088 // guard slots that have a group (`keyed_groups`): kept while there is a plan's frame, the one that reads it
 
 fn xp(v: u64) -> u64 {
     jw(v, J_FR_XPLAN) + hh()
@@ -2085,6 +2093,7 @@ pub fn x_begin(v: u64) -> bool {
     put_jw(v, J_XSTATE, 0)
     put_jw(v, J_XTOK, 0)
     x_plan_reset(v)
+    wr(xp(v) + XP_KEYED, keyed_scan(v))
     true
 }
 
@@ -2311,8 +2320,30 @@ fn ring_need(v: u64, c: u64, r: u64) -> u64 {
     c + (c + tp - 1) / tp + (r + rp - 1) / rp + 1
 }
 
+/// Guard slot `i`'s key, `k`: a group + 1, or 0 for none. Every write of one comes by here, or clears them all (`unguard`).
+fn put_group(v: u64, i: u64, k: u64) {
+    let a = jw(v, J_FR_CGROUPS) + hh() + i * 8
+    let was = rd(a) != 0
+    wr(a, k)
+    if jw(v, J_FR_XPLAN) == 0 { return }
+    let n = xp(v) + XP_KEYED
+    if was && k == 0 { wr(n, rd(n) - 1) }
+    if !was && k != 0 { wr(n, rd(n) + 1) }
+}
+
 /// The guard slots keyed in the running transaction.
 fn keyed_groups(v: u64) -> u64 {
+    let n = rd(xp(v) + XP_KEYED)
+    if testwords.counts_on() { testwords.counts_compare(3, n, keyed_scan(v)) }
+    n
+}
+
+/// Whether the kept count of volume `v`'s guard slots is what a look at all of them finds.
+pub fn x_counts_hold(v: u64) -> bool {
+    !active(v) || jw(v, J_FR_XPLAN) == 0 || rd(xp(v) + XP_KEYED) == keyed_scan(v)
+}
+
+fn keyed_scan(v: u64) -> u64 {
     let keys = jw(v, J_FR_CGROUPS) + hh()
     var n: u64 = 0
     var i: u64 = 0
@@ -2350,7 +2381,7 @@ fn x_unwind(v: u64, n: u64) {
     while i < jw(v, J_XNEWG) {
         // This admission may have reused a hole before a live key.
         let slot = rd(xp(v) + XP_NEWG + i * 8)
-        wr(keys + slot * 8, 0)
+        put_group(v, slot, 0)
         wr(cbm_slot(v, slot), G_HOLE)
         i += 1
     }
@@ -2531,7 +2562,7 @@ pub fn x_admit(v: u64, now: u64) -> u64 {
                 return x_deny(v, EIO)
             }
             copy_bytes(f + hh(), src, bs)
-            wr(keys + slot * 8, g + 1)
+            put_group(v, slot, g + 1)
             wr(cbm_slot(v, slot), ((bm + 1) & G_BLK) | G_RUN) // pax#849
             wr(xp(v) + XP_NEWG + jw(v, J_XNEWG) * 8, slot)
             bump(v, J_XNEWG, 1)

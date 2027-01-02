@@ -385,6 +385,12 @@ const S_LENTCHG: u64 = 115
 const S_LAT: u64 = 96
 // the admissions that found the cache's buffers all on their way to a disk and waited for them holding the kernel lock
 // (`spare_waited`), since the boot
+/// Buffers held (HELD_BITS: in the running transaction, in the closed one, or reserved), and buffers that the clock hand may not take
+/// (HELD_BITS, BUSY or lent). `recount` keeps them, `held` and `takeable` read them.
+const S_HELD: u64 = 117
+const S_KEPT_BACK: u64 = 118
+/// A frame (physical): how many of the held are each device's, 16 bits a device, by the device + 1 as in a key.
+const S_HELD_BY: u64 = 119
 const S_FULLWAIT: u64 = 116
 // pax#957: S_LAT's words. A request's latency runs from its hand-over (`hand`) to the moment a processor spinning on
 // it saw it over: a wait under the lock (`waited`, from `reap` or a synchronous request) or a gap's spin off it.
@@ -1443,6 +1449,7 @@ fn abandon_state(sf: u64) {
     release_pages(S_HDRS, NB / HPF)
     release_pages(S_SCRS, DISKS)
     if st(S_PTF) != 0 { frames.free(st(S_PTF)) }
+    if st(S_OWNERS) != 0 { frames.free(st(S_OWNERS)) }
     frames.free(st(S_HASH))
     // # Safety: state_up is still exclusive, with IF clear, no published disks.
     unsafe { state = 0 }
@@ -1506,6 +1513,14 @@ fn state_up() -> bool {
         return false
     }
     put_st(S_OWNERS, of) // the pull fix (part 5)
+    let hb = zeroed()
+    if hb == 0 {
+        abandon_state(sf)
+        log.put("block: no frame for the count of held buffers")
+        log.end()
+        return false
+    }
+    put_st(S_HELD_BY, hb)
     true
 }
 
@@ -5050,7 +5065,35 @@ fn hw_now(s: u64, w: u64) -> u64 {
 }
 
 fn put_hw(s: u64, w: u64, v: u64) {
+    if w == H_FLAGS {
+        let f = hw(s, H_FLAGS)
+        if (f ^ v) & (HELD_BITS | BUSY | B_SN) != 0 { recount(f, v, hw(s, H_KEY), hw(s, H_KEY)) }
+    } else if w == H_KEY && hw(s, H_FLAGS) & HELD_BITS != 0 {
+        recount(hw(s, H_FLAGS), hw(s, H_FLAGS), hw(s, H_KEY), v)
+    }
     wr_now(hdr(s) + w * 8, v)
+}
+
+/// A buffer's flags go from `f` to `v` and its key from `k` to `n`: the counts of the held and of those the hand may not take.
+/// Every write of either word comes by here (`put_hw`).
+fn recount(f: u64, v: u64, k: u64, n: u64) {
+    let was = f & HELD_BITS != 0
+    let is = v & HELD_BITS != 0
+    if was { held_by(key_dev(k), false) }
+    if is { held_by(key_dev(n), true) }
+    if was && !is { put_st(S_HELD, st(S_HELD) - 1) }
+    if is && !was { put_st(S_HELD, st(S_HELD) + 1) }
+    let back = f & (HELD_BITS | BUSY | B_SN) != 0
+    let stays = v & (HELD_BITS | BUSY | B_SN) != 0
+    if back && !stays { put_st(S_KEPT_BACK, st(S_KEPT_BACK) - 1) }
+    if stays && !back { put_st(S_KEPT_BACK, st(S_KEPT_BACK) + 1) }
+}
+
+/// One held buffer more (`up`) or less of the device that a key names `d` (the device + 1).
+fn held_by(d: u64, up: bool) {
+    let a = st(S_HELD_BY) + hh() + d / 4 * 8
+    let at = d % 4 * 16
+    wr(a, if up { rd(a) + (1 << at) } else { rd(a) - (1 << at) })
 }
 
 fn shift_of(bsize: u64) -> u64 {
@@ -6961,6 +7004,8 @@ pub fn buffers() -> u64 {
 /// A buffer an admitted operation of kernel/journal reserved (`pin`): the clock hand passes it as it
 /// passes B_JRUN, `fresh` keeps it, `stray` treats it as held. Nothing before W1 sets it.
 const B_RESV: u64 = 512
+/// Held: a transaction's, or reserved for one.
+const HELD_BITS: u64 = B_JRUN | B_JCOM | B_RESV
 const ENOMEM: u64 = 12
 
 /// W1: block `blk` (of `bsize` bytes) of disk `d` in the cache and pinned for an admitted operation:
@@ -7027,6 +7072,17 @@ pub fn held_buffer(d: u64, blk: u64, bsize: u64) -> bool {
 /// W1: the buffers held (in a running transaction or pinned): (those of every disk but `d`, those of
 /// `d`). An admission's peak is the second plus what it plans; the first is unavailable to it.
 pub fn held(d: u64) -> (u64, u64) {
+    if base() == 0 { return (0, 0) }
+    let own = (rd(st(S_HELD_BY) + hh() + (d + 1) / 4 * 8) >> ((d + 1) % 4 * 16)) & 0xffff
+    if testwords.counts_on() { // before the difference is taken: a wrong count is named, not met as an overflow
+        let (o, w) = held_scan(d)
+        testwords.counts_compare(1, st(S_HELD) << 32 | own, (o + w) << 32 | w)
+    }
+    (st(S_HELD) - own, own)
+}
+
+/// `held` by a look at every buffer: what a test kernel compares it with.
+fn held_scan(d: u64) -> (u64, u64) {
     var others: u64 = 0
     var own: u64 = 0
     var s: u64 = 0
@@ -7054,6 +7110,21 @@ pub fn pins(d: u64) -> u64 {
 
 /// W1: the buffers made that the clock hand may take (neither running nor pinned).
 pub fn takeable() -> u64 {
+    if base() == 0 { return 0 }
+    let n = st(S_MADE) - st(S_KEPT_BACK)
+    if testwords.counts_on() { testwords.counts_compare(2, n, takeable_scan()) }
+    n
+}
+
+/// Whether the kept counts are what a look at every buffer finds, device `d`'s among them: the test kernels ask after each step.
+pub fn counts_hold(d: u64) -> bool {
+    if base() == 0 { return true }
+    let (o, w) = held_scan(d)
+    let own = (rd(st(S_HELD_BY) + hh() + (d + 1) / 4 * 8) >> ((d + 1) % 4 * 16)) & 0xffff
+    own == w && st(S_HELD) == o + w && st(S_MADE) - st(S_KEPT_BACK) == takeable_scan()
+}
+
+fn takeable_scan() -> u64 {
     var n: u64 = 0
     var s: u64 = 0
     while base() != 0 && s < st(S_MADE) {

@@ -122,6 +122,17 @@ fn put_key(cx: u64, i: u64, k: u64) {
 // --- the facts ---------------------------------------------------------------------------------
 
 fn row(name: str) {
+    // after every step a row has made: the counts that the admission reads, beside a look at all they count
+    var d: u64 = 0
+    while d < block.count() {
+        if block.present(d) && !block.counts_hold(d) { panic.fail("WX: a kept count of held buffers is wrong, device ", d) }
+        d += 1
+    }
+    var v: u64 = 0
+    while v < 4 {
+        if !journal.x_counts_hold(v) { panic.fail("WX: a kept count of guarded groups is wrong, volume ", v) }
+        v += 1
+    }
     log.put("WX ")
     log.put(name)
 }
