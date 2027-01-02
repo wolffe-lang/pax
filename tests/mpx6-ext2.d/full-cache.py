@@ -29,13 +29,20 @@ Each row is one boot of tests/mpx6-ext2.d/full-cache.c on a fresh volume, on a v
                 judged, unless the call itself fails.
   CF-late-FS    while one process's fsync of 24 MiB written through a mapping waits for the disk, the last writer changes page
                 0 again and unmaps; then sync(2), and the machine is ended. Wanted, after the replay: page 0 as written
-                last. A sync that goes on where it was must not take the pages behind it for clean.
+                last. A sync that goes on where it was must not take the pages behind it for clean. The
+                disk takes 8 MiB/s, so that fsync needs seconds and the change, 100 ms after its start, falls into them; the row says
+                when each step was.
   CF-next-FS    sync(2) with two files written through mappings; while it waits in the first, another process, the last to
                 have that file open, deletes it. The machine is ended when sync has answered. Wanted: the second file
                 whole. How far a sync had come in one file must not be taken for its place in the next.
   CF-moved-FS   fsync, and while it waits another thread puts another file on the descriptor; the machine is ended when
                 fsync has answered. Wanted: 0, and the file it was called for whole.
-                These three FAIL too when the other's step did not fall into the wait (`during=0`).
+  CF-gone-FS    sync(2) with two volumes: 1 MiB written to the first, on a disk of 1 MiB/s, and 64 pages to the second, on a
+                disk with no limit. While sync waits for the first disk another process unmounts that volume; the machine
+                is ended when sync has answered. Wanted: both files whole, each on its volume. CF-worn-FS is the same
+                after 8 MiB written to the second disk and synced: a request's number on one disk is then a number
+                the other has passed. CF-both-FS has nothing unmounted. Linux may keep the unmount waiting for the sync, so its row does not ask for `during`.
+                All of these FAIL too when the other's step did not fall into the wait (`during=0`).
   CF-nospace-FS the same mapping on a volume with no block left: msync must answer ENOSPC, and e2fsck finds nothing. No
                 Linux control: there the program is stopped at its first write to the page.
 
@@ -69,22 +76,27 @@ SHRINK_MIB, SIBLING_S, LATE = 48, 6, 2
 HOLDS = ("hold-fsync", "hold-msync", "hold-sync", "hold-flusher", "hold-copy")
 SIZED = ("hold-close", "hold-umount")  # measured only
 MEDDLED = ("late", "next", "moved")
-LIMITS = {"free": "", "bps": f",throttling.bps-write={40 << 20}", "iops": ",throttling.iops-write=2000"}
+TWO, TWO_MIB = ("gone", "worn", "both"), 1
+LIMITS = {"late": f",throttling.bps-write={8 << 20}", "slow": f",throttling.bps-write={1 << 20}", "free": "", "bps": f",throttling.bps-write={40 << 20}", "iops": ",throttling.iops-write=2000"}
 PIECES = {"whole": 0, "one": 1, "eight": 8}
 ROUNDS = {"free": 200, "bps": 20, "iops": 20}
 # name, who, file system, what the program does, the volume's free space, the disk's limit
 ROWS = [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "bps") for fs in ("ext4", "ext3") for kind in ("copy", "delete", "map", "nospace") + MEDDLED + HOLDS + SIZED]
+ROWS = [r[:5] + ("late",) if r[3] == "late" else r for r in ROWS]
 ROWS += [(f"CF-again-{p}-{limit}", "pax", "ext4", "again", p, limit) for p, limit in
          (("whole", "free"), ("one", "free"), ("eight", "free"), ("whole", "iops"), ("one", "iops"), ("eight", "bps"))]
 ROWS += [(f"CF-{kind}-ext4", "pax", "ext4", kind, "whole", "bps") for kind in ("shrink", "offsets", "position", "self", "sibling")]
-ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map", "shrink", "offsets", "position", "self") + MEDDLED + HOLDS + SIZED]
+ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "bps") for kind in ("copy", "delete", "map", "shrink", "offsets", "position", "self") + MEDDLED[1:] + HOLDS + SIZED]
+ROWS += [("CF-late-ext4-linux", "linux", "ext4", "late", "whole", "late")]
+ROWS += [(f"CF-{kind}-{fs}", "pax", fs, kind, "whole", "slow") for fs in ("ext4", "ext3") for kind in TWO]
+ROWS += [(f"CF-{kind}-ext4-linux", "linux", "ext4", kind, "whole", "slow") for kind in TWO]
 ROWS += [("CF-again-one-free-linux", "linux", "ext4", "again", "one", "free")]
 PROFILE = ("^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_nlink,^extra_isize,^ext_attr,^resize_inode,^dir_index,"
            "^orphan_file")
 UNTIL = {**{k: r"^CF end$" for k in ("copy", "delete", "again", "shrink", "offsets", "position", "self", "sibling") + HOLDS + SIZED},
          "map": r"^CF (synced .*|map-failed .*|end)$",
          "nospace": r"^CF (synced .*|map-failed .*|end)$"}
-UNTIL |= {k: rf"^CF ({k} .*|map-failed .*|end)$" for k in MEDDLED}
+UNTIL |= {k: rf"^CF ({k} .*|map-failed .*|end)$" for k in MEDDLED + TWO}
 
 
 class ToolError(Exception):
@@ -327,15 +339,17 @@ def in_pieces(out, image, run):
         raise ToolError(f"free space not in pieces of {run}: {pieces[0]} blocks in them, {pieces[1]} in longer ones")
 
 
-def boot(repo, work, out, who, image, args, until, limit):
-    """One guest with its disk held to `limit`, ended by us when `until` is in its serial."""
+def boot(repo, work, out, who, image, args, until, limit, two=None):
+    """One guest with its disk held to `limit` (and `two`, a second one, to nothing), ended by us when `until` is in its serial."""
     out.mkdir(parents=True)
     serial = out / "serial"
     drive = ["-drive", f"file={image},if=none,id=d0,format=raw,cache=writeback{LIMITS[limit]}",
              "-device", "virtio-blk-pci,drive=d0,write-cache=on"]
+    if two:
+        drive += ["-drive", f"file={two},if=none,id=d1,format=raw,cache=writeback", "-device", "virtio-blk-pci,drive=d1,write-cache=on"]
     (out / "run").write_text("/bin/full-cache " + " ".join(args) + "\n")
     cpio = out / "cf.cpio"
-    tool(out, repo / "tools/mkinitramfs", cpio, "/mnt/:755", "/dev/:755", f"/bin/full-cache={work / 'full-cache'}:755",
+    tool(out, repo / "tools/mkinitramfs", cpio, "/mnt/:755", "/two/:755", "/dev/:755", f"/bin/full-cache={work / 'full-cache'}:755",
          f"/etc/pax-run={out / 'run'}:644")
     if who == "pax":
         iso = out / "cf.iso"
@@ -383,7 +397,7 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
         (tree / "src").write_bytes(source(SRC))
     image = out / "disk.img"
     size = {"copy": "768M", "delete": "768M", "again": "384M", "hold-copy": "384M"}
-    size |= {k: "128M" for k in ("map", "nospace") + MEDDLED + HOLDS[:-1] + SIZED}
+    size |= {k: "128M" for k in ("map", "nospace") + TWO + MEDDLED + HOLDS[:-1] + SIZED}
     tool(out, "mke2fs", "-q", "-F", "-t", "ext4", "-b", 4096, "-I", 256, "-O",
          PROFILE + ("" if fs == "ext4" else ",^extent"), "-J", "size=16", "-E", "lazy_itable_init=0,lazy_journal_init=0",
          "-d", tree, image, size.get(kind, "256M"))
@@ -391,22 +405,38 @@ def run_row(repo, work, name, who, fs, kind, pieces, limit):
     if PIECES[pieces]:
         in_pieces(out, image, PIECES[pieces])
     measured = None
+    two = out / "two.img" if kind in TWO else None
+    if two:
+        shutil.copy(image, two)
     n = {"map": MAP_MIB, "nospace": MAP_MIB, "again": ROUNDS.get(limit), "shrink": SHRINK_MIB, "offsets": SHRINK_MIB,
          "position": SHRINK_MIB, "self": SHRINK_MIB, "sibling": SIBLING_S}
-    n = n.get(kind, MAP_MIB if kind in MEDDLED + HOLDS + SIZED else N)
-    text = boot(repo, work, out / "guest", who, image, [fs, kind, str(n)], UNTIL[kind], limit)
+    n = n.get(kind, TWO_MIB if two else MAP_MIB if kind in MEDDLED + HOLDS + SIZED else N)
+    text = boot(repo, work, out / "guest", who, image, [fs, kind, str(n)], UNTIL[kind], limit, two)
     (work / "results" / f"{name}.serial.txt").write_text(text)
-    if kind in ("map", "nospace") + MEDDLED:
+    first = 0  # the pages of the first volume's file that are not there
+    if two:
+        tool(out, "e2fsck", "-fy", image, ok=None)
+        tool(out, "debugfs", "-R", f"dump /m {out / 'm'}", image)
+        got = ((out / "m").read_bytes() if (out / "m").exists() else b"").ljust(TWO_MIB << 20, b"\0")
+        first = sum(got[k * 4096:(k + 1) * 4096] != bytes([k % 251 + 1]) * 4096 for k in range(TWO_MIB * 256))
+        image = two  # what is judged below is on the second volume
+    if kind in ("map", "nospace") + MEDDLED + TWO:
         tool(out, "e2fsck", "-fy", image, ok=None)  # the replay, on the host
     rc, fsck = tool(out, "e2fsck", "-fn", image, ok=None)
     (work / "results" / f"{name}.e2fsck.txt").write_text(fsck)
-    if kind in ("map",) + MEDDLED:
-        size, what = (64 * 4096, "n") if kind == "next" else (MAP_MIB << 20, "m")
+    if kind in ("map",) + MEDDLED + TWO:
+        size, what = (64 * 4096, "n") if kind == "next" or two else (MAP_MIB << 20, "m")
         dump = out / what
         tool(out, "debugfs", "-R", f"dump /{what} {dump}", image)
         got = (dump.read_bytes() if dump.exists() else b"").ljust(size, b"\0")  # a hole at the end may be left off
         wrong = sum(got[k * 4096:(k + 1) * 4096] != bytes([0xEE if kind == "late" and k == 0 else k % 251 + 1]) * 4096 for k in range(size // 4096))
         why = judge_map(text, wrong, rc) if kind == "map" else judge_meddled(text, kind, wrong, rc)
+        if first:
+            why.append(f"{first} pages of the first volume's file are not on its disk")
+        if kind in ("gone", "worn") and who == "linux":
+            why = [w for w in why if not w.startswith("the other's step")]
+        if kind in TWO + ("late",):
+            print(f"NOTE {name} {' '.join(re.findall(r'^CF times (.*)$', text, re.M)) or 'no times'}", flush=True)
         if kind == "map":
             said = re.search(r"^CF synced (.*)$", text, re.M)  # an error is a pass too: which of the two it was
             print(f"NOTE {name} {said[1] if said else 'no answer'}, {wrong} of {MAP_MIB * 256} pages not on the disk", flush=True)
@@ -468,7 +498,7 @@ def said_well(kind, limit):
     if kind == "again":
         n = ROUNDS[limit]
         return f"CF again rounds={n} errors=0 short=0 calls={n}\nCF full-waits copies=0\nCF free before=7 after=7\nCF end\n"
-    if kind in MEDDLED:
+    if kind in MEDDLED + TWO:
         return f"CF {kind} errno=0 during=1\n"
     if kind in HOLDS + SIZED:
         return f"CF hold {kind[5:]} errno=0 took=600.0ms asked=5000 longest=0.4ms slow=0\nCF end\n"
@@ -526,7 +556,7 @@ def rehearse():
                     measured = row[0] == "CF-position-ext4-linux"
                     want = "MEASURED" if measured or (not fsck and row[3] in SIZED) else "FAIL" if fsck else "CONTROL" if row[1] == "linux" else "PASS"
                     assert word == want and good == (word != "FAIL"), (row, fsck, lines)
-                    assert f"id=d0,format=raw,cache=writeback{LIMITS[row[5]]}" in now["argv"], row
+                    assert f"id=d0,format=raw,cache=writeback{LIMITS[row[5]]}" in now["argv"] and ("id=d1" in now["argv"]) == (row[3] in TWO), row
         finally:
             for k in ("tool", "in_pieces", "source", "subprocess"):
                 globals()[k] = real[k]
@@ -595,9 +625,9 @@ def selftest():
     assert judge_self(own, 0) == [] and judge_self(own, 4) and judge_self("", 0)
     for old, new in (("errno=0", "errno=5"), ("bytes=9", "bytes=17"), ("from=9", "from=8"), ("to=18", "to=17"), ("length=18", "length=26"), ("wrong=-1", "wrong=3")):
         assert judge_self(own.replace(old, new), 0), old
-    assert len(source(SRC)) == SRC and len(ROWS) == 57
+    assert len(source(SRC)) == SRC and len(ROWS) == 66
     rehearse()
-    print("PASS CF-selftest: the judges, and fifty-seven rows from end to end with no machine")
+    print("PASS CF-selftest: the judges, and sixty-six rows from end to end with no machine")
 
 
 if __name__ == "__main__":

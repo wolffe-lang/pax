@@ -23,7 +23,12 @@
  *                            waits in /m another process, the last to have it open, deletes it
  *   full-cache FS moved M    M MiB written through a mapping and unmapped; fsync(2) while another thread puts another
  *                            file on the descriptor
- *                            All three say what was answered, and wait for the power cut
+ *   full-cache FS gone M     64 pages written to /n on the second disk and M MiB to /m on the first, by write(2); sync(2),
+ *                            and 20 ms later, while it waits for the first disk, another process unmounts that one:
+ *                            when each of them began and ended
+ *   full-cache FS worn M     the same after 8 MiB written to the second disk and synced
+ *   full-cache FS both M     the first of these with nothing unmounted
+ *                            All of these say what was answered, and wait for the power cut
  *   full-cache FS nospace M  the same after /fill has taken every block of the volume
  *   full-cache FS shrink M   M MiB of a file in memory, no byte of them 0, copied by sendfile(2) while another process
  *                            cuts it to 1 MiB: what the call answered, the copy's length and its first wrong byte
@@ -482,7 +487,7 @@ static void sibling(int seconds) {
     unlink("/mnt/t");
 }
 
-struct pair { volatile int on, ended, err, during; };
+struct pair { volatile int on, ended, err, during; volatile long long from, to; };
 
 /* `len` bytes of `file` written through a mapping, page k all k % 251 + 1; its descriptor, and the mapping in *at. */
 static int written(const char *file, size_t len, unsigned char **at) {
@@ -504,18 +509,24 @@ static void late(struct pair *s, int fd, unsigned char *p, size_t len) {
     pid_t pid = fork();
     if (pid == 0) {
         munmap(p, len); /* the parent is the only writer */
+        s->from = now_ns() / 1000;
         s->on = 1;
         s->err = fsync(fd) ? errno : 0;
+        s->to = now_ns() / 1000;
         s->ended = 1;
         _exit(0);
     }
     while (pid > 0 && !s->on) usleep(1000);
-    usleep(150000);
+    usleep(100000); /* page 0 is written back at the start; the disk needs seconds for the rest */
+    long long t1 = now_ns() / 1000;
     memset(p, 0xee, 4096);
+    long long t2 = now_ns() / 1000;
     munmap(p, len);
+    long long t3 = now_ns() / 1000;
     int during = pid > 0 && !s->ended;
     if (pid > 0) waitpid(pid, NULL, 0);
     sync();
+    printf("CF times fsync=%lld change-from=%lld change-to=%lld unmapped=%lld us\n", s->to - s->from, t1 - s->from, t2 - s->from, t3 - s->from);
     told("late", s->err, during);
 }
 
@@ -562,6 +573,57 @@ static void elsewhere(int fd, unsigned char *p, size_t len) {
     told("moved", e, moved_said.err);
 }
 
+static int put_pages(const char *file, size_t pages) {
+    int fd = open(file, O_WRONLY | O_CREAT, 0644), bad = fd < 0;
+    for (size_t k = 0; k < pages && !bad; k++) {
+        memset(a, (int)(k % 251 + 1), 4096);
+        bad = write(fd, a, 4096) != 4096;
+    }
+    return (fd >= 0 && close(fd) != 0) || bad;
+}
+
+/* The first volume's pages all lie in the cache when sync(2) is called, and its disk needs a second for them. The other
+ * process unmounts it 20 ms later. The step fell into the wait when the unmount began before sync had answered and was
+ * over by then: one that only got the volume afterwards still has its own writes to make on that slow disk. */
+static void two_volumes(const char *op, const char *fs, size_t len) {
+    struct { volatile long long from, to; volatile int on, err; } *s =
+        mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    double us = tsc_per_ms() / 1000; /* the clock moves in steps of 10 ms */
+    int gone = strcmp(op, "both") != 0, bad = s == MAP_FAILED || mount("/dev/vdb", "/two", fs, 0, NULL) != 0;
+    if (!strcmp(op, "worn")) /* the second disk has done more than the first before the sync begins */
+        for (int k = 0; k < 8 && !bad; k++) {
+            char pad[32];
+            snprintf(pad, sizeof pad, "/two/pad%d", k);
+            int fd;
+            bad = put_pages(pad, 256) || (fd = open(pad, O_RDONLY)) < 0 || fsync(fd) != 0 || close(fd) != 0;
+        }
+    long long write_from = (long long)__rdtsc();
+    if (bad || put_pages("/two/n", 64) || put_pages("/mnt/m", len / 4096)) {
+        printf("CF map-failed errno=%d\n", errno);
+        return;
+    }
+    fflush(stdout);
+    if (gone) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            s->on = 1;
+            usleep(20000);
+            s->from = (long long)__rdtsc();
+            s->err = umount("/mnt") ? errno : 0;
+            s->to = (long long)__rdtsc();
+            _exit(0);
+        }
+        while (pid > 0 && !s->on) usleep(1000);
+    }
+    long long start = (long long)__rdtsc();
+    sync();
+    long long end = (long long)__rdtsc();
+    while (gone && !s->to && (long long)__rdtsc() < end + (long long)(50000 * us)) {}
+    printf("CF times write=%lld sync=%lld unmount-from=%lld unmount-to=%lld us\n", (long long)((start - write_from) / us), (long long)((end - start) / us),
+           s->from ? (long long)((s->from - start) / us) : -1, s->to ? (long long)((s->to - start) / us) : -1);
+    told(op, s->err, !gone || (s->from && s->to && s->from < end && s->to < end + (long long)(1000 * us)));
+}
+
 static void meddled(const char *op, size_t len) {
     struct pair *s = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     unsigned char *p = NULL;
@@ -586,6 +648,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[2], "map") || !strcmp(argv[2], "nospace")) mapped((size_t)n << 20);
         else if (!strcmp(argv[2], "again")) again(n);
         else if (!strcmp(argv[2], "late") || !strcmp(argv[2], "next") || !strcmp(argv[2], "moved")) meddled(argv[2], (size_t)n << 20);
+        else if (!strcmp(argv[2], "gone") || !strcmp(argv[2], "worn") || !strcmp(argv[2], "both")) two_volumes(argv[2], argv[1], (size_t)n << 20);
         else if (!strcmp(argv[2], "shrink")) shrink((size_t)n << 20);
         else if (!strcmp(argv[2], "offsets")) offsets((size_t)n << 20);
         else if (!strcmp(argv[2], "position")) position((size_t)n << 20);
