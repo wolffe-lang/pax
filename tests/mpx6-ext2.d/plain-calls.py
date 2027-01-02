@@ -13,6 +13,9 @@ minute. Each row is one boot of tests/mpx6-ext2.d/plain-calls.c on a volume flus
   PC-wide-ext4   a volume of 100 block groups with a file that has one block in each, as extents
   PC-wide-ext3   the same with a block map
 
+Each begins with remounts read-only: refused with EBUSY while a file or directory without a name is held open or mapped, the
+volume staying as it was, and granted when none is.
+
 Wanted: every call's answer the one POSIX and Linux give (the program holds it), the free blocks and inodes as they are
 counted by e2fsck afterwards, and e2fsck -fn clean. Linux runs the same rows as the control.
 """
