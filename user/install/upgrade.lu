@@ -82,7 +82,6 @@ struct UpPlan {
     esp: List[List[str]],
     bios: bool,
     bytes: int,
-    largest: int,
     paths: int,
     // R-px93-9: [path, sha256, size] of each generated file's installer text, for the new manifest.
     gen: List[List[str]],
@@ -147,7 +146,8 @@ fn same_as(t: Row, m: Row) -> bool {
 /// target is as the old image shipped it, whatever kind that was (pax#929),
 /// unless it is a directory (a rename cannot replace one, and its entries may
 /// be the user's) or the old row is an installer's text (`g`, never an
-/// image's); otherwise `keep`, the user's (the new version beside it).
+/// image's); `todir` when a directory is shipped where the old image's file or link
+/// still is; otherwise `keep`, the user's (the new version beside it).
 fn plan_path(t: Row, o: Row, n: Row) -> str {
     if t.kind == "" {
         if n.kind == "d" { return "mkdir" }
@@ -155,7 +155,10 @@ fn plan_path(t: Row, o: Row, n: Row) -> str {
         return "write"
     }
     if same_as(t, n) { return "same" }
-    if n.kind == "d" { return "keep-dir" }
+    if n.kind == "d" {
+        if (o.kind == "f" || o.kind == "l") && same_as(t, o) { return "todir" }
+        return "keep-dir"
+    }
     if o.kind != "" && o.kind != "g" && t.kind != "d" && same_as(t, o) {
         if n.kind == "l" { return "relink" }
         return "replace"
@@ -172,13 +175,19 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
         esp: List[List[str]](),
         bios: false,
         bytes: 0,
-        largest: 0,
         paths: 0,
         gen: List[List[str]](),
         unread: "",
     }
+    var blocked = List[str]()
     for n in new.rows {
         if n.kind == "g" { continue }
+        var under = ""
+        for b in blocked { if n.path.starts_with("{b}/") { under = b } }
+        if under.len != 0 {
+            (mut p.kept).push("{n.path} (not installed: {under} is yours)")
+            continue
+        }
         let t = target_row(n.path) else |_| {
             unreadable(mut p, n.path, why_unread("{TARGET_ROOT}{n.path}"))
             return p
@@ -189,6 +198,7 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
         if op == "same" { continue }
         if op == "keep-dir" {
             (mut p.kept).push("{n.path} (the image ships a directory there)")
+            if t.kind != "d" { (mut blocked).push(n.path) }
             continue
         }
         if op == "keep" {
@@ -229,7 +239,6 @@ fn plan_paths(old: Manifest, new: Manifest) -> UpPlan ! {io} {
     for a in p.acts {
         if a.op == "write" || a.op == "replace" || a.op == "beside" {
             p.bytes += a.row.size
-            if a.row.size > p.largest { p.largest = a.row.size }
         }
         if a.op != "delete" && a.op != "rmdir" { p.paths += 1 }
     }
@@ -520,15 +529,6 @@ fn installed_manifest(new: Manifest, dev: str, payload: str, tools: str, work: s
     (none, "", false, "pax-install: upgrade refused: the install on {dev} has no manifest and matches no baseline this stick carries (its ESP /boot/pax sha256 {short(kernel)}, its /etc/pax-release sha256 {short(release)}); an install is never guessed at")
 }
 
-/// Whether `tmp` is a second name of the file `live` that the file does not count: an ext2 cut
-/// inside a rename leaves both names and a link count of one. Taking `tmp` away would free the file
-/// `live` still names; only e2fsck can set the count right.
-fn borrowed_name(tmp: str, live: str) -> bool {
-    let a = fs_lstat(tmp) else |_| { return false }
-    let b = fs_lstat(live) else |_| { return false }
-    a[0] != 1 && a[9] == b[9] && a[10] == b[10] && a[5] < 2
-}
-
 /// Write `dest` by its temporary name: `fill` makes `tmp`, then it is
 /// fsynced, held to `digest` and renamed over `dest`.
 fn tmp_of(dest: str) -> str ! {io} {
@@ -545,7 +545,7 @@ fn tmp_of(dest: str) -> str ! {io} {
         },
     }
     if borrowed_name(tmp, dest) {
-        print("pax-install: {tmp} and {dest} are one file that counts one name (a cut inside a rename left it). Run e2fsck -f from other media, the root unmounted, then upgrade again.")
+        print("pax-install: {borrowed_said(tmp, dest)}")
         return io
     }
     // A cut run's leftover goes first, but only after successful inspection.
@@ -595,6 +595,8 @@ fn append_text(path: str, text: str) -> () ! {io} {
 fn flush_up(mut lg: Log, tlog: str) {
     if tlog.len != 0 && lg.pending.len != 0 {
         append_text(tlog, lg.pending) else |_| { print("target log: an append to {tlog} failed") }
+        // With no stick log nothing else empties this: it would be appended again, whole, at the next step.
+        if !lg.on { lg.pending = "" }
     }
     flush_log(mut lg)
 }
@@ -636,6 +638,244 @@ fn upgrade_interrupted(mut lg: Log, armed: bool, detail: str) -> int {
         say(mut lg, "Keep this stick. Fix the error below before retrying from it.")
     }
     stop(mut lg, detail)
+}
+
+const SAID_UNCHANGED: str = "The upgrade did not happen. Every installed file is as it was."
+
+/// What the preparation has made: the steps left to do after the decision, in
+/// their order, and the temporary names to take away if there is none.
+struct Prepared {
+    clears: List[Step],
+    renames: List[Step],
+    removes: List[Step],
+    rmdirs: List[Step],
+    dirs: List[str],
+    made: List[str],
+}
+
+fn nothing_prepared() -> Prepared {
+    Prepared { clears: List[Step](), renames: List[Step](), removes: List[Step](), rmdirs: List[Step](), dirs: List[str](), made: List[str]() }
+}
+
+/// Where `path` is written before the decision, and whether that is inside a
+/// directory that is itself new (so it has its own name there, and no step).
+fn staged(dirs: List[str], path: str) -> (str, bool) {
+    for d in dirs {
+        if path.starts_with("{d}/") { return ("{TARGET_ROOT}{d}{PREPARED}{path[d.len..]}", true) }
+    }
+    ("{TARGET_ROOT}{path}{PREPARED}", false)
+}
+
+/// The bytes a cut run left at `host` (0 with nothing there).
+fn left_bytes(host: str) -> int {
+    let st = fs_lstat(host) else |_| { return 0 }
+    if st[0] == 1 {
+        var n = 4096
+        let names = sorted_names(host) else |_| { return n }
+        for name in names { n += left_bytes("{host}/{name}") }
+        return n
+    }
+    st[1]
+}
+
+fn remove_tree(host: str) -> () ! {io} {
+    let at = presence(host)
+    if at == "absent" { return }
+    if at != "there" { return io }
+    let st = fs_lstat(host) else |_| { return io }
+    if st[0] == 1 {
+        for name in sorted_names(host)? { remove_tree("{host}/{name}")? }
+        fs_remove_dir(host) else |_| { return io }
+    } else {
+        fs_remove(host) else |_| { return io }
+    }
+}
+
+/// The temporary names of everything this plan writes, as a cut run may have left them.
+fn leftovers(p: UpPlan) -> List[str] {
+    var out = List[str]()
+    for a in p.acts {
+        if a.op == "delete" || a.op == "rmdir" { continue }
+        let path = if a.op == "beside" then "{a.path}.pax-new" else a.path
+        (mut out).push("{TARGET_ROOT}{path}{PREPARED}")
+    }
+    for t in p.texts { (mut out).push("{TARGET_ROOT}{t[0]}{PREPARED}") }
+    for name in ["/etc/shadow", "{MANIFEST_DIR}/manifest", "{MANIFEST_DIR}/switch"] {
+        (mut out).push("{TARGET_ROOT}{name}{PREPARED}")
+    }
+    out
+}
+
+fn owned(host: str, mode: int, uid: int, gid: int) -> () ! {io} {
+    if uid != 0 || gid != 0 { fs_set_owner(host, uid, gid, false) else |_| { return io } }
+    fs_set_mode(host, mode) else |_| { return io }
+}
+
+/// Write `text` for `path` beside it, and its step.
+fn prepare_text(mut pr: Prepared, path: str, text: str, mode: int) -> () ! {io} {
+    let (host, within) = staged(pr.dirs, path)
+    if !within { (mut pr.made).push(host) }
+    let fd = fs_open_perm(host, 1, 384) else |_| { return io }
+    fs_write_chunk(fd, text.bytes()) else |_| { fs_close(fd) else |_| {}; return io }
+    fs_close(fd) else |_| { return io }
+    owned(host, mode, 0, 0)?
+    if !within {
+        (mut pr.renames).push(Step { op: "rename", kind: "f", mode: mode, uid: 0, gid: 0, digest: text_digest(text), path: path })
+    }
+}
+
+/// One act of the plan, made beside what it changes: no old name is touched.
+fn prepare_act(mut pr: Prepared, a: Act) -> () ! {io, source_changed} {
+    let r = copy a.row
+    if a.op == "delete" || a.op == "rmdir" {
+        let x = Step { op: if a.op == "delete" then "remove" else "rmdir", kind: r.kind, mode: r.mode, uid: r.uid, gid: r.gid, digest: "-", path: a.path }
+        if a.op == "delete" { (mut pr.removes).push(x) } else { (mut pr.rmdirs).push(x) }
+        return
+    }
+    let path = if a.op == "beside" then "{a.path}.pax-new" else a.path
+    let (host, within) = staged(pr.dirs, path)
+    if !within { (mut pr.made).push(host) }
+    var kind = r.kind
+    if a.op == "mkdir" || a.op == "todir" {
+        kind = "d"
+        fs_create_dir_mode(host, 448) else |_| { return io }
+        owned(host, r.mode, r.uid, r.gid)?
+        if !within { (mut pr.dirs).push(path) }
+        if a.op == "todir" {
+            (mut pr.clears).push(Step { op: "clear", kind: "f", mode: 0, uid: 0, gid: 0, digest: "-", path: path })
+        }
+    } else if r.kind == "l" {
+        let b = fs_read_link(a.path) else |_| { return io }
+        let t = str_from_utf8(b) else |_| { return io }
+        fs_symlink(t, host) else |_| { return io }
+    } else {
+        copy_regular(a.path, host)?
+        owned(host, r.mode, r.uid, r.gid)?
+        if hash_file(host)? != r.digest { return source_changed }
+    }
+    if !within {
+        (mut pr.renames).push(Step { op: "rename", kind: kind, mode: r.mode, uid: r.uid, gid: r.gid, digest: r.digest, path: path })
+    }
+}
+
+fn steps_of(pr: Prepared) -> List[Step] {
+    var all = List[Step]()
+    for x in pr.clears { (mut all).push(copy x) }
+    for x in pr.renames { (mut all).push(copy x) }
+    for x in pr.removes { (mut all).push(copy x) }
+    for x in pr.rmdirs { (mut all).push(copy x) }
+    all
+}
+
+/// The preparation failed: what it made goes again, and the user is told that nothing changed.
+fn not_happened(mut lg: Log, armed: bool, made: List[str], resuming: bool, detail: str) -> int {
+    for h in made { remove_tree(h) else |_| {} }
+    let dir = "{TARGET_ROOT}{MANIFEST_DIR}"
+    for name in ["switch", "upgrading", "previous"] {
+        // A record an earlier program left when it was cut is how that cut is finished: kept.
+        if resuming && name != "switch" { continue }
+        if presence("{dir}/{name}") == "there" { fs_remove("{dir}/{name}") else |_| {} }
+    }
+    fs_sync_dir(dir) else |_| {}
+    say(mut lg, SAID_UNCHANGED)
+    if !armed { say(mut lg, "Resolve the error below, then retry from this stick.") }
+    stop(mut lg, detail)
+}
+
+/// A newc header (kernel/initramfs): the magic and thirteen fields of eight hexadecimal digits.
+fn cpio_field(n: int) -> str {
+    let digits = "0123456789abcdef"
+    var s = ""
+    var shift = 28
+    while shift >= 0 {
+        let d = (n >> shift) & 15
+        s += digits[d..d + 1]
+        shift -= 4
+    }
+    s
+}
+
+fn pad(fd: int, n: int) -> () ! {io} {
+    var zeros = List[byte]()
+    while (n + zeros.len) % 4 != 0 { (mut zeros).push(0 as byte) }
+    if zeros.len != 0 { fs_write_chunk(fd, zeros) else |_| { return io } }
+}
+
+/// One entry: `name` without its leading slash; `src` the file whose bytes it holds ("" for a directory).
+fn cpio_entry(fd: int, ino: int, name: str, mode: int, src: str) -> () ! {io} {
+    var size = 0
+    if src.len != 0 { size = fs_size(src) else |_| { return io } }
+    var head = "070701"
+    for field in [ino, mode, 0, 0, 1, 0, size, 0, 0, 0, 0, name.len + 1, 0] { head += cpio_field(field) }
+    var b = (head + name).bytes()
+    var out = List[byte]()
+    for x in b { (mut out).push(x) }
+    (mut out).push(0 as byte)
+    fs_write_chunk(fd, out) else |_| { return io }
+    pad(fd, out.len)?
+    if src.len == 0 { return }
+    let input = fs_open(src) else |_| { return io }
+    defer fs_close(input) else |_| {}
+    loop {
+        region chunk {
+            let data = fs_read_chunk(input, 65536) else |e| match e {
+                eof => { break },
+                io => { return io },
+            }
+            fs_write_chunk(fd, data) else |_| { return io }
+        }
+    }
+    pad(fd, size)?
+}
+
+/// The finisher's archive, from this run's own programs and boot files: what the
+/// finish entry loads as `/`, so nothing it runs is a file it is replacing.
+fn finish_archive(out: str, tools: str, bios: bool, config: str, work: str) -> () ! {io} {
+    let run = "{work}/finish-run"
+    durable_text(run, "/bin/pax-finish\n")?
+    let fd = fs_open_perm(out, 1, 384) else |_| { return io }
+    defer fs_close(fd) else |_| {}
+    var ino = 0
+    for dir in ["bin", "boot", "boot/EFI", "boot/EFI/BOOT", "boot/limine", "etc", "etc/pax-finish", "mnt", "mnt/target", "tmp"] {
+        ino += 1
+        cpio_entry(fd, ino, dir, if dir == "tmp" then 17407 else 16877, "")?
+    }
+    var files = [["bin/pax-finish", "{tools}/pax-finish"], ["bin/paxfat", "{tools}/pax-finish-paxfat"],
+        ["boot/limine/limine-bios.sys", "/boot/limine/limine-bios.sys"], ["boot/EFI/BOOT/BOOTX64.EFI", "/boot/EFI/BOOT/BOOTX64.EFI"],
+        ["etc/pax-run", run], ["etc/pax-finish/limine.conf", config]]
+    if bios { (mut files).push(["bin/limine", "{tools}/limine"]) }
+    for e in files {
+        ino += 1
+        cpio_entry(fd, ino, e[0], 33261, e[1])?
+    }
+    cpio_entry(fd, 0, "TRAILER!!!", 0, "")?
+}
+
+/// The boot files of the plan: the configuration is written last, on its own. The BIOS loader's file comes
+/// after the others, next to its boot sectors: from its write until theirs the old sectors cannot load it, so
+/// a BIOS machine cut there needs the stick, and nothing else is written in between.
+fn boot_files(esp: List[List[str]]) -> List[List[str]] {
+    var out = List[List[str]]()
+    for e in esp {
+        if e[1] != ESP_CONFIG && e[1] != BIOS_LOADER_FILE { (mut out).push(copy e) }
+    }
+    for e in esp {
+        if e[1] == BIOS_LOADER_FILE { (mut out).push(copy e) }
+    }
+    out
+}
+
+/// After the decision: all that is left, and what is said. 0, or 1 with the next start to finish it.
+fn finish_said(mut lg: Log, armed: bool, dev: str, s: Switch, boot: List[List[str]], config: str, tools: str, work: str) -> int {
+    let (path, why) = finish_upgrade(TARGET_ROOT, dev, s, boot, config, tools, work)
+    if path.len != 0 {
+        if !armed { say(mut lg, "Shut down and start the machine without the stick: it finishes by itself.") }
+        return stop(mut lg, "pax-install: {unfinished(path, why)}")
+    }
+    let (_a, _t) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", "remove", dev, FINISH_CPIO], work, "esp-cpio-gone")
+    // The staged upgrade's own kernel copy is pax-upgrade's to take away.
+    if !armed { let (_b, _u) = tool("{tools}/paxfat", ["--offset", "{ESP_START}", "remove", dev, FINISH_KERNEL], work, "esp-kernel-gone") }
+    0
 }
 
 fn upgrade_seed() -> str {
@@ -724,7 +964,19 @@ fn upgrade_main(o: Options, work: str) -> int {
     if esp_sha(dev, "/boot/limine/limine.conf", o.tools, work, 9) != file_sha(conf) {
         (mut esp).push([conf, "/boot/limine/limine.conf"])
     }
-    let (esp_why, esp_need, esp_free) = esp_space(dev, esp, o.tools, work)
+    // What the switch itself puts there: the finisher's archive, the new kernel it starts with and the
+    // list of this one disk.
+    let archive = "{work}/finish.cpio"
+    let targets = "{work}/install-targets"
+    finish_archive(archive, o.tools, bios_changed, conf, work) else |_| {
+        return stop(mut lg, "pax-install: upgrade: the finisher's archive could not be made from {o.tools}; " + SAID_UNCHANGED)
+    }
+    durable_text(targets, "model={d.model} serial={d.serial}\n") else |_| { return stop(mut lg, "pax-install: upgrade: scratch {targets}") }
+    var with_finisher = List[List[str]]()
+    for e in esp { (mut with_finisher).push(copy e) }
+    let finisher_files = [["/boot/pax", FINISH_KERNEL], [archive, FINISH_CPIO], [targets, ESP_TARGET_LIST]]
+    for e in finisher_files { (mut with_finisher).push(copy e) }
+    let (esp_why, esp_need, esp_free) = esp_space(dev, with_finisher, o.tools, work)
     if esp_why.len != 0 {
         if armed { return stop(mut lg, "pax-install: upgrade refused: {esp_why}") }
         note(mut lg, "pax-install: upgrade refused: {esp_why}")
@@ -740,6 +992,24 @@ fn upgrade_main(o: Options, work: str) -> int {
     // The new image: the running stick's tree, walked as an install walks it.
     let rows = source_snapshot("/") else |e| { return stop(mut lg, "pax-install: upgrade: the stick's tree: {e}") }
     let new = image_manifest("/", rows, "the stick (pax-install --upgrade)")
+    if finishing(dev, o.tools, work) {
+        // Already decided and confirmed: nothing is asked again.
+        var s = Switch { to: new.commit, bios: false, steps: List[Step]() }
+        let list = "{TARGET_ROOT}{SWITCH_LIST}"
+        if presence(list) != "absent" {
+            let text = fs_read_text(list) else |_| { return stop(mut lg, "pax-install: {unfinished(SWITCH_LIST, "I/O error")}") }
+            s = parse_switch(text) else |_| { return stop(mut lg, "pax-install: {unfinished(SWITCH_LIST, "it does not check")}") }
+        }
+        if s.to != new.commit {
+            return stop(mut lg, "pax-install: upgrade refused: an upgrade to {s.to} is not finished on {dev}, and this stick holds {new.commit}; finish it with the {s.to} stick, or start the machine without a stick and it finishes by itself")
+        }
+        say(mut lg, "Finishing the upgrade to {new.commit} that was already confirmed.")
+        let code = finish_said(mut lg, armed, dev, s, boot_files(esp), conf, o.tools, work)
+        if code != 0 { return code }
+        say(mut lg, "Upgrade complete on {dev}. Installed image: {new.commit}.")
+        flush_log(mut lg)
+        return 0
+    }
     let (old, from, resuming, refusal) = installed_manifest(new, dev, o.payload, o.tools, work)
     if refusal.len != 0 { return stop(mut lg, refusal) }
     if resuming && !armed {
@@ -844,7 +1114,17 @@ fn upgrade_main(o: Options, work: str) -> int {
     let fd = fs_open(dev) else |_| { return stop(mut lg, "pax-install: upgrade: {dev} cannot be read") }
     let (free, inodes) = root_free(fd, root_at)
     fs_close(fd) else |_| {}
-    let need = p.bytes + p.largest + 8388608
+    // Everything new stands beside everything old until the decision. What a cut run left goes first.
+    var left = 0
+    for h in leftovers(p) {
+        let live = h[0..h.len - PREPARED.len]
+        if borrowed_name(h, live) {
+            say(mut lg, SAID_UNCHANGED)
+            return stop(mut lg, "pax-install: upgrade refused: {borrowed_said(h, live)}")
+        }
+        left += left_bytes(h)
+    }
+    let need = p.bytes + 8388608
     // The plan, on the screen and in the logs.
     var writes = 0
     var replaces = 0
@@ -852,6 +1132,7 @@ fn upgrade_main(o: Options, work: str) -> int {
     var deletes = 0
     for a in p.acts {
         if a.op == "mkdir" || a.op == "write" || a.op == "link" { writes += 1 }
+        if a.op == "todir" { replaces += 1 }
         if a.op == "replace" || a.op == "relink" { replaces += 1 }
         if a.op == "beside" { besides += 1 }
         if a.op == "delete" || a.op == "rmdir" { deletes += 1 }
@@ -942,7 +1223,10 @@ fn upgrade_main(o: Options, work: str) -> int {
         }
     }
     flush_log(mut lg)
-    for a in p.acts { note(mut lg, "{a.op} {a.path}") }
+    // One note of the whole plan: a note a path grows what is pending as the paths squared.
+    var planned = List[str]()
+    for a in p.acts { (mut planned).push("{a.op} {a.path}") }
+    if planned.len != 0 { note(mut lg, joined("\n", planned)) }
     flush_log(mut lg)
     let empty = p.acts.len == 0 && p.texts.len == 0 && p.esp.len == 0 && shadow_new.len == 0
     if empty && !resuming && same_image(old, new) {
@@ -951,7 +1235,8 @@ fn upgrade_main(o: Options, work: str) -> int {
         flush_log(mut lg)
         return 0
     }
-    if free < 0 || need > free || p.paths > inodes {
+    if free < 0 || need > free + left || p.paths > inodes {
+        say(mut lg, SAID_UNCHANGED)
         return stop(mut lg, "pax-install: upgrade refused: too little space on {dev}'s root: {need} bytes and {p.paths} inode(s) needed, {free} bytes and {inodes} inode(s) free")
     }
     // The confirmation: the line, typed exactly (R-px93-3).
@@ -982,108 +1267,69 @@ fn upgrade_main(o: Options, work: str) -> int {
         note(mut lg, "pax-install: upgrade cancelled before writes: the confirmation was not the line above")
         return stop(mut lg, "Upgrade cancelled. This run did not write to the installed files or EFI partition.")
     }
-    // The writes. The record first.
+    // Before the decision: everything new is made beside the old, and nothing old is touched.
     let dir = "{TARGET_ROOT}{MANIFEST_DIR}"
     if !fs_exists(dir) { fs_create_dir_mode(dir, 493) else |_| { return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped: {dir}") } }
     var n = 1
     while fs_exists("{dir}/upgrade-{n}.txt") { n += 1 }
     let tlog = "{dir}/upgrade-{n}.txt"
+    var pr = nothing_prepared()
     durable_text(tlog, "PAX upgrade log {tlog}\nstick log {lg.path}\nfrom {old.commit} ({from})\nto {new.commit}\n") else |_| {
-        return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped: {tlog} could not be written")
+        return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: {tlog} could not be written")
     }
     upgrade_progress(mut lg, armed, "Target log: {tlog}",
                      "Log on the installed system: {MANIFEST_DIR}/upgrade-{n}.txt")
-    var mark = copy new
-    mark.rows = List[Row]()
-    if !resuming {
-        put_text("{dir}/previous", manifest_text(old), 420) else |_| { return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped: {dir}/previous") }
+    for h in leftovers(p) {
+        remove_tree(h) else |_| {
+            return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: {h}, left by a cut run, cannot be removed; check the disk (e2fsck -f from other media, the root unmounted)")
+        }
     }
-    put_text("{dir}/upgrading", manifest_text(mark), 420) else |_| { return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped: {dir}/upgrading") }
-    fs_sync_dir(dir) else |_| {}
-    upgrade_progress(mut lg, armed, "phase record: durable ({dir}/upgrading)",
-                     "Recovery record written. Updating installed files.")
-    flush_up(mut lg, tlog)
     let start = os_clock_ns()
     var done = 0
     for a in p.acts {
-        let dest = "{TARGET_ROOT}{a.path}"
-        var ok = true
-        if a.op == "mkdir" {
-            fs_create_dir_mode(dest, 448) else |_| { ok = false }
-            if ok && (a.row.uid != 0 || a.row.gid != 0) { fs_set_owner(dest, a.row.uid, a.row.gid, false) else |_| { ok = false } }
-            if ok { fs_set_mode(dest, a.row.mode) else |_| { ok = false } }
-        } else if a.op == "write" || a.op == "replace" {
-            put_file(a.path, dest, a.row) else |e| { say(mut lg, "{a.op} {a.path}: {e}"); ok = false }
-        } else if a.op == "beside" && a.row.kind == "l" {
-            let t = str_from_utf8(fs_read_link(a.path) else |_| List[byte]()) else |_| ""
-            if t.len == 0 { ok = false } else { put_link(t, "{dest}.pax-new") else |_| { ok = false } }
-        } else if a.op == "beside" {
-            put_file(a.path, "{dest}.pax-new", a.row) else |e| { say(mut lg, "beside {a.path}: {e}"); ok = false }
-        } else if a.op == "link" || a.op == "relink" {
-            let t = str_from_utf8(fs_read_link(a.path) else |_| List[byte]()) else |_| ""
-            if t.len == 0 { ok = false } else { put_link(t, dest) else |_| { ok = false } }
-        } else if a.op == "delete" {
-            fs_remove(dest) else |_| { ok = false }
-        } else if a.op == "rmdir" {
-            fs_remove_dir(dest) else |_| { (mut p.dropped_kept).push("{a.path} (a directory not empty)") }
-        }
-        if !ok {
-            return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped at {a.op} {a.path}; resolve the preceding error before retrying pax-install --upgrade")
+        prepare_act(mut pr, a) else |e| {
+            return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped at {a.op} {a.path}: {e}")
         }
         done += 1
-        note(mut lg, "done {a.op} {a.path}")
+        note(mut lg, "prepared {a.op} {a.path}")
         if done % 100 == 0 {
-            upgrade_progress(mut lg, armed, "upgrade: {done} of {p.acts.len} done",
+            upgrade_progress(mut lg, armed, "upgrade: {done} of {p.acts.len} prepared",
                              "Updating installed files: {done} of {p.acts.len} steps complete.")
             flush_up(mut lg, tlog)
         }
     }
     for t in p.texts {
-        put_text("{TARGET_ROOT}{t[0]}", t[1], 420) else |_| { return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped at {t[0]}; run pax-install --upgrade again from this stick to finish") }
-        note(mut lg, "done text {t[0]}")
+        prepare_text(mut pr, t[0], t[1], 420) else |_| {
+            return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped at {t[0]}")
+        }
+        note(mut lg, "prepared text {t[0]}")
     }
     let (still_none, late) = shadow_state()
     if shadow_new.len != 0 && late.len != 0 {
-        return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped: /etc/shadow cannot be read: {late}; run pax-install --upgrade again from this stick to finish")
+        return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: /etc/shadow cannot be read: {late}")
     }
     if shadow_new.len != 0 && still_none {
-        put_text("{TARGET_ROOT}/etc/shadow", shadow_new, 384) else |_| { return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped at /etc/shadow; run pax-install --upgrade again from this stick to finish") }
-        note(mut lg, "done shadow /etc/shadow (every account locked)")
-    }
-    upgrade_progress(mut lg, armed, "phase root: durable ({p.acts.len} path(s), {p.texts.len} text(s), {(os_clock_ns() - start) / 1000000} ms)",
-                     "Installed file changes are complete.")
-    flush_up(mut lg, tlog)
-    for e in p.esp {
-        let why = esp_write(dev, e[0], e[1], o.tools, work, 10)
-        if why.len != 0 {
-            return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped: {why}; run pax-install --upgrade again from this stick to finish")
+        prepare_text(mut pr, "/etc/shadow", shadow_new, 384) else |_| {
+            return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped at /etc/shadow")
         }
-        upgrade_progress(mut lg, armed, "phase esp {e[1]}: durable", "Saved EFI boot file: {e[1]}")
+        note(mut lg, "prepared shadow /etc/shadow (every account locked)")
     }
-    if p.bios {
-        let live_policy = upgrade_installed_boot_policy(TARGET_ROOT, uuid, dev) else |_| {
-            return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped: installed boot policy could not be rechecked; BIOS not installed")
-        }
-        let allowed = upgrade_policy_bios(live_policy, true) else |_| false
-        if live_policy != boot_policy || !allowed {
-            return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped: installed boot policy does not authorize BIOS installation")
-        }
-        let (status, _t) = tool("{o.tools}/limine", ["bios-install", dev, "3"], work, "upgrade-limine")
-        if status != 0 { return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped: limine bios-install exited {status}; run pax-install --upgrade again from this stick to finish") }
-        upgrade_progress(mut lg, armed, "phase limine: durable", "Updated the BIOS bootloader.")
-    }
-    flush_up(mut lg, tlog)
-    // The manifest last: the new image's rows, the generated ones the
-    // installer's texts (R-px93-9; the accounts as written).
+    // The manifest: the new image's rows, the generated ones the installer's texts (R-px93-9; the
+    // accounts as written). It is one more file to switch, the last.
     var m = copy new
     for i in 0..m.rows.len {
         if m.rows[i].kind == "g" {
-            let t = target_row(m.rows[i].path) else |_| absent_row(m.rows[i].path)
+            let path = m.rows[i].path
+            var at = path
+            for x in pr.renames {
+                if x.path == path { at = "{path}{PREPARED}" }
+            }
+            let t = target_row(at) else |_| absent_row(path)
             m.rows[i].digest = t.digest
             m.rows[i].mode = t.mode
             m.rows[i].size = t.size
             for g in p.gen {
-                if g[0] == m.rows[i].path {
+                if g[0] == path {
                     m.rows[i].digest = g[1]
                     m.rows[i].size = g[2].to_int() else |_| t.size
                 }
@@ -1091,10 +1337,49 @@ fn upgrade_main(o: Options, work: str) -> int {
         }
     }
     m.source = "pax-install --upgrade from {old.commit}{GEN_RECORDED}"
-    put_text("{dir}/manifest", manifest_text(m), 420) else |_| { return upgrade_interrupted(mut lg, armed, "pax-install: upgrade stopped: {dir}/manifest; run pax-install --upgrade again from this stick to finish") }
-    fs_remove("{dir}/upgrading") else |_| {}
-    if fs_exists("{dir}/previous") { fs_remove("{dir}/previous") else |_| {} }
-    fs_sync_dir(dir) else |_| {}
+    prepare_text(mut pr, "{MANIFEST_DIR}/manifest", manifest_text(m), 420) else |_| {
+        return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: {dir}/manifest")
+    }
+    // Everything prepared is on the disk before the list that names it.
+    sync_through("{dir}/manifest{PREPARED}") else |_| {
+        return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: the disk refused a write of the prepared files")
+    }
+    var mark = copy new
+    mark.rows = List[Row]()
+    if !resuming {
+        put_text("{dir}/previous", manifest_text(old), 420) else |_| { return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: {dir}/previous") }
+    }
+    put_text("{dir}/upgrading", manifest_text(mark), 420) else |_| { return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: {dir}/upgrading") }
+    if p.bios {
+        let live_policy = upgrade_installed_boot_policy(TARGET_ROOT, uuid, dev) else |_| {
+            return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: installed boot policy could not be rechecked; BIOS not installed")
+        }
+        let allowed = upgrade_policy_bios(live_policy, true) else |_| false
+        if live_policy != boot_policy || !allowed {
+            return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: installed boot policy does not authorize BIOS installation")
+        }
+    }
+    let s = Switch { to: new.commit, bios: p.bios, steps: steps_of(pr) }
+    put_text("{dir}/switch", switch_text(s), 420) else |_| { return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: {dir}/switch") }
+    fs_sync_dir(dir) else |_| { return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: {dir} could not be synced") }
+    for e in finisher_files {
+        let why = esp_write(dev, e[0], e[1], o.tools, work, 10)
+        if why.len != 0 { return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: {why}") }
+    }
+    upgrade_progress(mut lg, armed, "phase record: durable ({dir}/upgrading)",
+                     "Everything new is on the disk beside the old. Switching now.")
+    flush_up(mut lg, tlog)
+    // The decision: one entry of one directory of the EFI partition.
+    let finish_text = "{work}/finish.conf"
+    durable_text(finish_text, finish_config()) else |_| { return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade: scratch {finish_text}") }
+    let flipped = esp_write(dev, finish_text, ESP_CONFIG, o.tools, work, 13)
+    if flipped.len != 0 && !finishing(dev, o.tools, work) {
+        return not_happened(mut lg, armed, pr.made, resuming, "pax-install: upgrade stopped: {flipped}")
+    }
+    let code = finish_said(mut lg, armed, dev, s, boot_files(p.esp), conf, o.tools, work)
+    if code != 0 { return code }
+    upgrade_progress(mut lg, armed, "phase root: durable ({p.acts.len} path(s), {p.texts.len} text(s), {(os_clock_ns() - start) / 1000000} ms)",
+                     "Installed file changes are complete.")
     upgrade_progress(mut lg, armed, "phase manifest: durable ({dir}/manifest, {m.rows.len} paths)",
                      "Saved the installation record.")
     note(mut lg, "Upgrade complete: {dev} holds {new.commit}; {p.kept.len} of your changed file(s) kept, {besides} new version(s) beside them as .pax-new.")

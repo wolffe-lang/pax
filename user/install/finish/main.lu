@@ -55,8 +55,9 @@ fn attempt() -> (str, str) {
         )
         if status != 0 { return (FINISH_KERNEL, "it cannot be read from the EFI partition") }
         (mut boot).push(["{WORK}/kernel.out", "/boot/pax"])
-        (mut boot).push(["/boot/limine/limine-bios.sys", "/boot/limine/limine-bios.sys"])
         (mut boot).push(["/boot/EFI/BOOT/BOOTX64.EFI", "/EFI/BOOT/BOOTX64.EFI"])
+        // Last, next to the boot sectors that load it.
+        (mut boot).push([BIOS_LOADER_FILE, BIOS_LOADER_FILE])
     } else if at != "absent" {
         // A cut after the list was removed leaves only the configuration to put back.
         return (SWITCH_LIST, at)

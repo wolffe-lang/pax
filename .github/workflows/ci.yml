@@ -7973,6 +7973,11 @@ jobs:
         if: needs.plan.outputs.tier == 'all'
         timeout-minutes: 15
         run: tests/mpx6-install --only noserial --inputs "$PWD/build/mpx6-install/inputs"
+      # An upgrade is whole or not at all: a few cuts, failed writes and finisher cases, with a planted upgrade that
+      # must be seen. The guests need /dev/kvm, and the images' file owners need root.
+      - name: an upgrade is whole or not at all, a few points of each kind
+        timeout-minutes: 15
+        run: sudo -E env "PATH=$PATH" PAX_KERNEL_COMMIT="$GITHUB_SHA" tests/mpx6-install.d/whole "$PWD/build/mpx6-install/whole" ci
       - name: keep installer phase logs, byte-range proofs and oracle verdicts
         if: always()
         uses: actions/upload-artifact@v4

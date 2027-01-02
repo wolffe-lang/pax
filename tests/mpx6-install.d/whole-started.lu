@@ -1,6 +1,8 @@
-//! The installed system of the whole-or-not-at-all rows: its one command.
+//! The installed system of the whole-or-not-at-all rows: its one command. It says which menu entry started it.
 
 fn main() -> int {
     print("STARTED installed system")
+    let line = fs_read_text("/proc/cmdline") else |_| "unknown"
+    print("cmdline: {line.trim()}")
     0
 }

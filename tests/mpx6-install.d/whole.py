@@ -36,6 +36,8 @@ SAID_LATE = 'The upgrade is decided but not finished'
 LIST = '/etc/pax-install/switch'
 limine = next(Path(os.environ['PAX_CACHE']).glob('limine-*/limine')).parent
 failed = []
+# The program the images ship as pax-install, and in `ci` mode the durable points judged (a set, or None for all).
+PROGRAM, SAMPLE = 'pax-install', None
 
 
 def row(name, ok, why):
@@ -165,7 +167,7 @@ def programs():
     # The shipped program has no finisher: its images hold none.
     shipped = sys.argv[5:] in (['rerun'], ['bios-today'])
     return {name: (bins / src).read_bytes() for name, src in (
-        ('/bin/pax-install', 'pax-install'), ('/bin/paxgpt', 'paxgpt'), ('/bin/paxfat', 'paxfat'),
+        ('/bin/pax-install', PROGRAM), ('/bin/paxgpt', 'paxgpt'), ('/bin/paxfat', 'paxfat'),
         ('/bin/go', 'pax-whole-go'), ('/bin/started', 'pax-whole-started'),
         ('/bin/pax-finish', 'pax-finish'), ('/bin/pax-finish-paxfat', 'pax-finish-paxfat'))
         if not (shipped and 'finish' in src)}
@@ -182,10 +184,22 @@ def config_text(uuid, profile):
             f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
 
 
+def config_single(uuid, profile):
+    """The menu installers wrote for an ext3 or ext4 root before the package maintenance entry: every machine
+    installed until then holds it."""
+    return (f'timeout: 5\nverbose: yes\nserial: yes\n\n/PAX {profile}\n    protocol: limine\n'
+            f'    path: boot():/boot/pax\n    cmdline: quiet root=PARTUUID={uuid} rootfstype={profile} rw\n')
+
+
+def settled(case, conf):
+    """Whether the EFI partition's menu starts the installed system: the one installed, or the new image's."""
+    return conf in (case.installed_conf, case.new_conf)
+
+
 class Case:
     """One installed disk and one new image over it."""
 
-    def __init__(self, name, profile='ext3', kinds=False, armed=False, root_mib=128, many=0, old_loader=False):
+    def __init__(self, name, profile='ext3', kinds=False, armed=False, root_mib=128, many=0, old_loader=False, old_menu=False):
         self.name, self.profile, self.armed = name, profile, armed
         self.top = work / name
         shutil.rmtree(self.top, ignore_errors=True)
@@ -206,9 +220,10 @@ class Case:
         # The installed disk.
         self.image = self.top / 'base.img'
         uuid = self.make_disk(root_mib)
-        conf = config_text(uuid, profile)
+        conf = config_single(uuid, profile) if old_menu else config_text(uuid, profile)
         fstab = f'PARTUUID={uuid} / {profile} rw 0 1\ntmpfs /tmp tmpfs nosuid,nodev 0 0\n'
         self.installed_conf = conf.encode()
+        self.new_conf = config_text(uuid, profile).encode()
         old_release, new_release = 'release old\nkernel oldcommit -\n', 'release new\nkernel newcommit -\n'
         old_kernel = kernel.read_bytes() + b'the old image'
         installed = dict(base)
@@ -219,6 +234,14 @@ class Case:
                           '/etc/pax-run': f('/bin/started\n'), '/etc/pax-release': f(old_release)})
         old_cpio = cpio(self.top / 'old.cpio', installed)
         manifest = install_manifest(old_cpio.read_bytes(), old_kernel, 'pax-install, a fresh install')
+        if old_menu:
+            # A real installed system's record holds the digest of the menu its installer wrote.
+            manifest = ''.join(
+                f'g 0644 0 0 {len(conf)} {hashlib.sha256(conf.encode()).hexdigest()} /boot/limine/limine.conf\n'
+                if line.startswith('g ') and line.endswith(' /boot/limine/limine.conf') else line + '\n'
+                for line in manifest.splitlines())
+            self.before['/boot/limine/limine.conf'] = f(conf)
+            self.after['/boot/limine/limine.conf'] = f(self.new_conf)
         installed['/t/mine'] = self.before['/t/mine']
         installed.update({'/etc/pax-install': d(), '/etc/pax-install/manifest': f(manifest),
                           '/etc/shadow': f('root:!:1:0:99999:7:::\n', 0o600)})
@@ -314,7 +337,7 @@ class Case:
 
 # --- the machine ----------------------------------------------------------------------------------------------
 
-def boot(image, serial, iso=None, refuse=b'', timeout=90, keys=None, refuse_at=0, seen=None):
+def boot(image, serial, iso=None, refuse=b'', timeout=90, keys=None, refuse_at=0, seen=None, menu_keys=None):
     """One boot until the kernel halts, the upgrade ends, or the finisher asks. Returns (serial text, epochs)."""
     sock = serial.with_suffix('.sock')
     disk = FlushDisk(image, sock)
@@ -334,7 +357,7 @@ def boot(image, serial, iso=None, refuse=b'', timeout=90, keys=None, refuse_at=0
         args += ['-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={code}',
                  '-drive', f'if=pflash,format=raw,unit=1,file={variables}']
     fifo = None
-    if keys is None:
+    if keys is None and menu_keys is None:
         args += ['-serial', f'file:{serial}']
     else:
         fifo = serial.with_suffix('.in')
@@ -353,6 +376,12 @@ def boot(image, serial, iso=None, refuse=b'', timeout=90, keys=None, refuse_at=0
         text = grown
         if re.search(r'(^|\n)halt\r?\n|PANIC |Type poweroff to shut down', text):
             break
+        if menu_keys and not sent and 'package maintenance' in text:
+            time.sleep(0.5)
+            for key in menu_keys:
+                os.write(writer, key.encode())
+                time.sleep(0.2)
+            sent = True
         if 'try again' in text.lower() and 'power off' in text.lower():
             if keys and not sent:
                 os.write(writer, keys.encode())
@@ -423,17 +452,55 @@ def classify(case, tree):
     return f'mixed ({len(not_old)} paths not old, e.g. {not_old[:2]}; {len(not_new)} not new, e.g. {not_new[:2]})'
 
 
+# What e2fsck says of a root that no cut or failed write may leave. What a cut does leave on an ext2 root (blocks
+# and inodes held that nothing names, counts above the names there are, the totals) is not among them.
+DAMAGE = re.compile(r'has deleted/unused inode|[Mm]ultiply-claimed|[Ii]llegal |has an invalid|invalid inode number|'
+                    r'Inode bitmap differences:[^\n]*\+|Block bitmap differences:[^\n]*\+|'
+                    r'is a link to directory')
+
+
+def unsound(case, image):
+    """The root as it lies, its journal replayed and nothing else mended: '' or the first damage e2fsck names."""
+    copy = sparse(image, work / f'sound-{threading.get_ident()}.img')
+    part = f'{copy}?offset={ROOT_START}'
+    if case.profile != 'ext2':
+        subprocess.run(['e2fsck', '-y', '-E', 'journal_only', part], capture_output=True)
+    r = subprocess.run(['e2fsck', '-fn', part], capture_output=True)
+    copy.unlink()
+    said = r.stdout.decode(errors='replace')
+    if r.returncode >= 8:
+        return f'e2fsck exit {r.returncode}'
+    lines = said.splitlines()
+    for k, line in enumerate(lines):
+        if DAMAGE.search(line):
+            return line.strip()[:160]
+        low = re.search(r'ref count is (\d+), should be (\d+)', line)
+        if low and int(low.group(1)) < int(low.group(2)):
+            return line.strip()[:160]
+    return ''
+
+
+def judged(case, image):
+    """'old', 'new', 'mixed (...)', or 'damaged (...)' where the root is so only once e2fsck has mended it."""
+    why = unsound(case, image)
+    return f'damaged ({why})' if why else classify(case, read_root(image))
+
+
 def start_of(case, image, label):
-    """What a power-on finds: (class, switching, entries of the configuration, the boot's serial or '')."""
+    """What a power-on finds: (class, switching, entries of the configuration, the boot's serial or ''). A boot
+    that does not finish the upgrade it was started for is 'stuck', whatever a mended root would hold."""
     conf = esp_conf(image)
-    if conf == case.installed_conf:
-        return classify(case, read_root(image)), False, 1, ''
+    if settled(case, conf):
+        return judged(case, image), False, 1, ''
     entries = len(re.findall(rb'(?m)^/', conf or b''))
     started = sparse(image, work / f'start-{threading.get_ident()}.img')
     text, epochs = boot(started, case.top / f'{label}.serial')
     for e in epochs:
         apply_epoch(started, e)
-    return classify(case, read_root(started)), True, entries, text
+    if not settled(case, esp_conf(started)):
+        said = [line.strip() for line in text.splitlines() if 'decided but not finished' in line]
+        return f'stuck ({said[-1][:160] if said else "no word of why"})', True, entries, text
+    return judged(case, started), True, entries, text
 
 
 def upgrade(case, label, refuse=b'', refuse_at=0, seen=None):
@@ -471,9 +538,14 @@ def torn_rows(case, epochs):
     its second."""
     image = sparse(case.image, case.top / 'torn-walk.img')
     tried, mixed, unreadable = 0, [], []
+    # Only a durable point with two writes of the EFI partition can be torn. A sample is taken from those, not from
+    # all the points: a sample of all of them can hold none.
+    can = [k for k, epoch in enumerate(epochs, 1) if len([x for x in epoch if 4096 <= x[0] < ROOT_START // 512]) >= 2]
+    if SAMPLE is not None and can:
+        can = sorted({can[i * len(can) // 4] for i in range(4)} | {can[-1]})
     for k, epoch in enumerate(epochs, 1):
         esp = [x for x in epoch if 4096 <= x[0] < ROOT_START // 512]
-        if len(esp) >= 2:
+        if k in can:
             for label, part in (('first', esp[:len(esp) // 2]), ('second', esp[len(esp) // 2:])):
                 torn = sparse(image, case.top / f'torn-{k}-{label}.img')
                 apply_epoch(torn, part)
@@ -505,9 +577,10 @@ def cut_rows(case, epochs):
             said = subprocess.run([str(bins / 'paxfat'), '--offset', str(ESP_START), 'ls', str(image)], capture_output=True)
             print(f'R {case.name} point {k}: the tool says {said.stderr.decode(errors="replace").strip()!r}; a power-on there: '
                   f'{did(text)}; the root {classify(case, read_root(on)).split()[0]}')
-        elif conf != case.installed_conf:
+        elif not settled(case, conf):
             finishing.append(k)
     chosen = spread(finishing)
+    judged = None if SAMPLE is None else SAMPLE(len(epochs)) | set(finishing[:2])
     image = sparse(case.image, case.top / 'cut.img')
     seen, mixed, switching, wide_menu = [], [], [], []
     began = time.time()
@@ -519,17 +592,92 @@ def cut_rows(case, epochs):
                 wide_menu.append(k)
             if k not in chosen:
                 continue
+        if judged is not None and k not in judged:
+            continue
         cls = start_of(case, image, f'cut-{k}')[0]
         seen.append(cls.split()[0])
-        if cls.startswith('mixed'):
+        if cls.split()[0] not in ('old', 'new'):
             mixed.append((k, cls))
-    counts = {c: seen.count(c) for c in ('old', 'new', 'mixed')}
+    counts = {c: seen.count(c) for c in ('old', 'new', 'mixed', 'damaged', 'stuck')}
     row(f'{case.name}-cut', not mixed and bool(seen) and seen[-1] == 'new',
         f'{len(seen)} of {len(epochs)} durable points tried in {time.time() - began:.0f} s: {counts}; first mixed: {mixed[:1]}')
     row(f'{case.name}-readable', not unreadable, f'the tool cannot read the EFI partition after points {unreadable[:5]}')
     row(f'{case.name}-menu', bool(switching) and not wide_menu,
         f'{len(switching)} points start the finisher; with another choice in the menu: {wide_menu[:5]}')
     return switching
+
+
+def planted():
+    """The control of the `ci` rows: an upgrade that puts one new file in place before its decision must be seen
+    mixed at a cut. A run that does not see it could not see a broken upgrade either."""
+    global PROGRAM
+    PROGRAM = 'pax-install-plant'
+    try:
+        case = Case('plant')
+        _text, epochs, _image = upgrade(case, 'run')
+        image = sparse(case.image, case.top / 'walk.img')
+        decided = 0
+        for k, epoch in enumerate(epochs, 1):
+            apply_epoch(image, epoch)
+            if esp_conf(image) != case.installed_conf:
+                decided = k
+                break
+        image = sparse(case.image, case.top / 'cut.img')
+        mixed = []
+        for k, epoch in enumerate(epochs[:max(0, decided - 1)], 1):
+            apply_epoch(image, epoch)
+            if k >= decided - 6 and classify(case, read_root(image)).startswith('mixed'):
+                mixed.append(k)
+        row('C-plant', bool(mixed), f'one file put in place before the decision (point {decided}): mixed after points {mixed[:3]}')
+    except Exception:
+        traceback.print_exc()
+        row('C-plant', False, 'the harness failed; the trace is above')
+    finally:
+        PROGRAM = 'pax-install'
+
+
+def entries_of(conf):
+    return len(re.findall(rb'(?m)^/', conf or b''))
+
+
+def after_menu(case, epochs):
+    """The menu a one-entry machine ends with, and each of its entries started from the disk."""
+    image = sparse(case.image, case.top / 'after.img')
+    for epoch in epochs:
+        apply_epoch(image, epoch)
+    esp, root = esp_conf(image), read_root(image).get('/boot/limine/limine.conf')
+    ok = esp == case.new_conf and bool(root) and root[4] == case.new_conf and entries_of(case.installed_conf) == 1
+    row(f'{case.name}-menu-after', ok, f'entries before {entries_of(case.installed_conf)}, on the EFI partition after '
+        f'{entries_of(esp)}, in the root {entries_of(root[4] if root else b"")}; the new image\'s menu on both: {ok}')
+    said = []
+    for label, keys in (('default', None), ('second', ['\x1b[B', '\r'])):
+        copy = sparse(image, case.top / f'entry-{label}.img')
+        text, _e = boot(copy, case.top / f'entry-{label}.serial', menu_keys=keys)
+        lines = [x.strip() for x in text.splitlines() if x.strip().startswith('cmdline:')]
+        said.append(('STARTED installed system' in text, lines[-1] if lines else ''))
+    ok = (all(started for started, _l in said) and 'pax.maintenance' not in said[0][1] and said[0][1] != ''
+          and 'pax.maintenance=pxg' in said[1][1])
+    row(f'{case.name}-entries', ok, f'the default entry: {said[0]}; the second: {said[1]}')
+
+
+def planted_menu():
+    """The control: an upgrade that leaves the one-entry menu on the EFI partition must be seen."""
+    global PROGRAM
+    PROGRAM = 'pax-install-plant'
+    try:
+        case = Case('plantmenu', old_menu=True)
+        _text, epochs, image = upgrade(case, 'run')
+        after = sparse(case.image, case.top / 'after.img')
+        for epoch in epochs:
+            apply_epoch(after, epoch)
+        esp = esp_conf(after)
+        row('one-plant', esp != case.new_conf and entries_of(esp) == 1,
+            f'the planted upgrade leaves {entries_of(esp)} entry on the EFI partition')
+    except Exception:
+        traceback.print_exc()
+        row('one-plant', False, 'the harness failed; the trace is above')
+    finally:
+        PROGRAM = 'pax-install'
 
 
 def brief(x):
@@ -641,6 +789,8 @@ def finisher_rows(found):
     mixed = []
     for k, epoch in enumerate(second, 1):
         apply_epoch(cut, epoch)
+        if SAMPLE is not None and k not in SAMPLE(len(second)):
+            continue
         cls = start_of(case, cut, f'second-{k}')[0]
         if cls != 'new':
             mixed.append((k, cls))
@@ -655,6 +805,8 @@ def finisher_rows(found):
     mixed = []
     for k, epoch in enumerate(third, 1):
         apply_epoch(half, epoch)
+        if SAMPLE is not None and k not in SAMPLE(len(third)):
+            continue
         cls = start_of(case, half, f'third-{k}')[0]
         if cls != 'new':
             mixed.append((k, cls))
@@ -797,11 +949,23 @@ def write_points(marks, total, most):
     return points, order
 
 
+def judge_control(case):
+    """The judge sees a name of a deleted inode, which a mending e2fsck takes away without a word: the installed
+    disk with one such name added."""
+    image = sparse(case.image, case.top / 'control.img')
+    run('debugfs', '-w', '-R', 'ln <30000> /t/ghost', f'{image}?offset={ROOT_START}')
+    mended, found = classify(case, read_root(image)), judged(case, image)
+    row(f'{case.name}-judge', found.startswith('damaged'),
+        f'a name of a deleted inode: after a mending e2fsck {mended.split()[0]}, judged {found[:120]}')
+    image.unlink()
+
+
 def writes_fail(name, most=120, budget=1800, **kw):
     """A bad sector from the Nth write of the upgrade on, N over a stated sample: the next start, on a disk
     that answers again, finds all old or all new, and an old one was said so."""
     try:
         case = Case(name, **kw)
+        judge_control(case)
         seen = {}
         began = time.time()
         upgrade(case, 'run', seen=seen)
@@ -814,13 +978,14 @@ def writes_fail(name, most=120, budget=1800, **kw):
         def one(n):
             fault, at = {}, time.time()
             text, _epochs, image = upgrade(case, f'w{n}', refuse_at=n, seen=fault)
-            cls = start_of(case, image, f'w{n}-start')[0].split()[0]
+            found = start_of(case, image, f'w{n}-start')[0]
+            cls = found.split()[0]
             image.unlink()
             for left in case.top.glob(f'w{n}[.-]*'):
                 left.unlink()
-            return n, cls, text, time.time() - at
+            return n, cls, text, time.time() - at, found
 
-        began, counts, mixed, silent, tried, costs = time.time(), {'old': 0, 'new': 0, 'mixed': 0}, [], [], 0, []
+        began, counts, mixed, silent, tried, costs = time.time(), dict.fromkeys(('old', 'new', 'mixed', 'damaged', 'stuck'), 0), [], [], 0, []
         with concurrent.futures.ThreadPoolExecutor(max_workers=side) as pool:
             waiting = list(order)
             running = set()
@@ -831,13 +996,13 @@ def writes_fail(name, most=120, budget=1800, **kw):
                     break
                 done, running = concurrent.futures.wait(running, return_when=concurrent.futures.FIRST_COMPLETED)
                 for job in done:
-                    n, cls, text, took = job.result()
+                    n, cls, text, took, found = job.result()
                     tried += 1
                     counts[cls] += 1
                     costs.append(took)
-                    if cls == 'mixed':
+                    if cls not in ('old', 'new'):
                         mixed.append(n)
-                        print(f'R {name} write {n}: the next start is mixed; {installer_said(text)}', flush=True)
+                        print(f'R {name} write {n}: the next start is {found}; {installer_said(text)}', flush=True)
                     elif cls == 'old' and SAID_OLD not in text and 'refused' not in text and 'not mounted' not in text:
                         silent.append(n)
                         print(f'R {name} write {n}: old, and not said; {installer_said(text)}', flush=True)
@@ -846,7 +1011,7 @@ def writes_fail(name, most=120, budget=1800, **kw):
                               f'{sum(costs) / len(costs):.0f} s a point: {counts}', flush=True)
         said = (f'{tried} of a sample of {len(points)} writes (of {total}) failed in turn, {time.time() - began:.0f} s: '
                 f'{counts}')
-        row(f'{name}-writes', not mixed and tried > 0, f'{said}; mixed at {sorted(mixed)[:6]}')
+        row(f'{name}-writes', not mixed and tried > 0, f'{said}; neither old nor new at {len(mixed)}: {sorted(mixed)[:24]}')
         row(f'{name}-writes-said', not silent, f'old without saying so at {sorted(silent)[:6]}')
         row(f'{name}-writes-all', tried == len(points), f'the sample was finished: {tried} of {len(points)}')
     except Exception:
@@ -1143,6 +1308,44 @@ def main():
         ending()
     if mode == 'bios-today':
         bios_today()
+        ending()
+    if mode == 'ci':
+        # A few points of each kind, for a change that breaks the property to be seen: cuts and torn writes from
+        # the stick and staged, failed writes, the finisher, and the planted control.
+        globals()['SAMPLE'] = lambda n: spread(list(range(1, n + 1)), 10)
+        last = time.time()
+
+        def took(what):
+            nonlocal last
+            print(f'R time {what}: {time.time() - last:.0f} s', flush=True)
+            last = time.time()
+
+        stick = whole_case('stick')
+        took('the stick upgrade, its cuts and torn writes')
+        if stick:
+            write_errors(stick[0])
+        took('failed writes')
+        whole_case('armed', armed=True)
+        took('the staged upgrade, its cuts and torn writes')
+        finish_of(stick)
+        took('the finisher')
+        planted()
+        took('the planted control')
+        ending()
+    if mode == 'one-entry':
+        # A machine still on the one-entry menu, upgraded to the two-entry one: every durable point and torn write
+        # of the EFI partition, the menu after, both entries started, and the planted control.
+        for profile in ('ext3', 'ext4'):
+            globals()['ROOT_START'] = 69206016 if profile == 'ext3' else 1052672 * 512
+            found = whole_case(f'one-{profile}', profile=profile, old_menu=True)
+            if found:
+                try:
+                    after_menu(found[0], found[1])
+                except Exception:
+                    traceback.print_exc()
+                    row(f'one-{profile}-entries', False, 'the harness failed; the trace is above')
+        globals()['ROOT_START'] = 69206016
+        planted_menu()
         ending()
     if mode == 'many':
         # Thousands of files: the upgrade must come to its decision and be finished in the memory the guest has.

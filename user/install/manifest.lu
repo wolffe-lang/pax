@@ -72,9 +72,11 @@ fn row_text(r: Row) -> str {
 }
 
 fn manifest_text(m: Manifest) -> str {
-    var s = "pax-install manifest v1\ncommit {m.commit}\nkernel {m.kernel}\nrelease {m.release}\nfiles {m.files}\nsource {m.source}\n"
-    for r in m.rows { s += row_text(r) }
-    s
+    // `joined`, not a string grown a row at a time: that keeps every shorter copy, and memory goes as the rows squared.
+    var parts = List[str]()
+    (mut parts).push("pax-install manifest v1\ncommit {m.commit}\nkernel {m.kernel}\nrelease {m.release}\nfiles {m.files}\nsource {m.source}\n")
+    for r in m.rows { (mut parts).push(row_text(r)) }
+    joined("", parts)
 }
 
 fn octal_value(s: str) -> int ! {invalid} {

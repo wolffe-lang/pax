@@ -24,6 +24,8 @@ const FINISH_CPIO: str = "/pax-upgrade/finish.cpio"
 
 const ESP_CONFIG: str = "/boot/limine/limine.conf"
 
+const BIOS_LOADER_FILE: str = "/boot/limine/limine-bios.sys"
+
 const ESP_TARGET_LIST: str = "/pax/install-targets"
 
 /// One thing left to do. op: `clear` (a file or link in the way of a new
@@ -103,6 +105,20 @@ fn presence(host: str) -> str {
         io => { return if below_a_file(host) then "absent" else "I/O error" },
     }
     "there"
+}
+
+/// Whether `tmp` is a second name of the file `live` that the file does not count: an ext2 cut
+/// inside a rename leaves both names and a link count of one. Taking `tmp` away would free the file
+/// `live` still names; only e2fsck can set the count right.
+fn borrowed_name(tmp: str, live: str) -> bool {
+    let a = fs_lstat(tmp) else |_| { return false }
+    let b = fs_lstat(live) else |_| { return false }
+    a[0] != 1 && a[9] == b[9] && a[10] == b[10] && a[5] < 2
+}
+
+/// What is said of such a name.
+fn borrowed_said(tmp: str, live: str) -> str {
+    "{tmp} and {live} are one file that counts one name (a cut inside a rename left it). Run e2fsck -f from other media, the root unmounted, then upgrade again."
 }
 
 /// Run `exe` with `args`, its output in `work/<name>.out`: (exit status,
@@ -220,9 +236,24 @@ fn finish_config() -> str {
         "    module_path: boot():{FINISH_CPIO}\n    module_path: boot():{ESP_TARGET_LIST}\n"
 }
 
+/// `parts` with `sep` between them, built once. The pinned std's `str.join` makes a new string for every part,
+/// so its memory goes as the parts squared.
+fn joined(sep: str, parts: List[str]) -> str {
+    var out = List[byte]()
+    for i in 0..parts.len {
+        if i != 0 { for b in sep.bytes() { (mut out).push(b) } }
+        for b in parts[i].bytes() { (mut out).push(b) }
+    }
+    str_from_utf8(out) else |_| ""
+}
+
 fn switch_text(s: Switch) -> str {
-    var t = "{SWITCH_HEAD}\nto {s.to}\nbios {if s.bios then 1 else 0}\n"
-    for x in s.steps { t += "{x.op}\t{x.kind}\t{x.mode}\t{x.uid}\t{x.gid}\t{x.digest}\t{x.path}\n" }
+    var parts = List[str]()
+    (mut parts).push("{SWITCH_HEAD}\nto {s.to}\nbios {if s.bios then 1 else 0}\n")
+    for x in s.steps {
+        (mut parts).push("{x.op}\t{x.kind}\t{x.mode}\t{x.uid}\t{x.gid}\t{x.digest}\t{x.path}\n")
+    }
+    let t = joined("", parts)
     "{t}end {s.steps.len} {text_digest(t)}\n"
 }
 
