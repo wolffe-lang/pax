@@ -20,8 +20,8 @@ picture of the screen.
   login-jobs    Ctrl+C, Ctrl+Z and `fg` on terminal 5.
   login-records `last` names the sessions of terminals 2 and 5, the one over and the other not.
   login-idle    a prompt left alone on a hidden terminal is gone after login's minute.
-  login-many    50 logins and logouts over five terminals: the processes are the same at the end, and the memory free is
-                within what one login more costs.
+  login-many    50 logins and logouts over five terminals: the processes are the same at the end, pid 1 is as large, and
+                the memory free is within what one login more costs.
   login-off     `pax.vts=1`: the key does nothing, and there is one login.
 
 `second.py --selftest` plays the rows against a model of a machine that serves the terminals and one that does not.
@@ -412,13 +412,18 @@ def free(g):
     return int(re.search(r'^MemFree:\s+(\d+) kB$', g.root('cat /proc/meminfo'), re.M)[1])
 
 
+def size(g):
+    """Pid 1's pages in memory."""
+    return int(g.root('cat /proc/1/stat').rsplit(')', 1)[1].split()[21])
+
+
 def many(g, state):
     def names():
         return sorted(v[0] for v in processes(g).values() if v[0] not in ('cat', 'sleep') and v[1] != 'Z')
     for n in range(2, 7): # each terminal once, so that what a first use keeps is there before
         once(g, n)
     g.sleep(3)
-    was, had = names(), free(g)
+    was, had, big = names(), free(g), size(g)
     once(g, 2)
     g.sleep(3)
     step = max(0, had - free(g))
@@ -427,11 +432,13 @@ def many(g, state):
         once(g, 2 + i % 5)
     took = time.monotonic() - began
     g.sleep(3)
-    now, has = names(), free(g)
+    now, has, grown = names(), free(g), size(g) - big
     why = [] if was == now else ['the processes were %r and are %r' % (was, now)]
+    if grown > 8:
+        why.append('pid 1 has %d pages more than its %d' % (grown, big))
     if had - has > step + 256:
         why.append('%d kB less memory is free, %d after one login' % (had - has, step))
-    return why, '50 logins and logouts in %d s: the same %d processes, %d kB less free' % (took, len(now), had - has)
+    return why, '50 logins and logouts in %d s: the same %d processes, pid 1 %+d pages, %d kB less free' % (took, len(now), grown, had - has)
 
 
 def once(g, n):
