@@ -23,9 +23,18 @@
                                   the prompts of package recovery
      init_active()                open(2), 2, of the file of the terminal
                                   shown, close-on-exec: no session gets it
-     init_await(fd)               poll(2), 7, for POLLPRI on it, without
-                                  end; then exit_group(2): 0 for a change,
-                                  1 for anything else. The watcher's life
+     init_await(fd)               fork(2), 57: the child's pid. The child is
+                                  the watcher: poll(2), 7, for POLLPRI on
+                                  that file, without end, then
+                                  exit_group(2), 0 for a change, 1 for
+                                  anything else
+     init_proc_open(pid)          open(2), 2, of /proc for pid 0, else of
+                                  /proc/PID/stat, close-on-exec
+     init_proc_list(fd)           getdents64(2), 217, into 4096 bytes here
+     init_proc_list_byte(i)       byte i of them
+     init_proc_text(fd)           read(2), 0, into 512 bytes here
+     init_proc_text_byte(i)       byte i of them
+     init_proc_close(fd)          close(2), 3
      init_look(fd)                pread(2), 17, of that file from its
                                   start, the bytes kept here: how many
      init_look_byte(i)            byte i of them (i < 16)
@@ -150,7 +159,12 @@ init_active:
         .globl init_await
         .type init_await, @function
 init_await:
-        pushq   $0                      /* struct pollfd: fd, events, revents */
+        movl    $57, %eax
+        syscall
+        testq   %rax, %rax
+        jz      3f
+        ret
+3:      pushq   $0                      /* struct pollfd: fd, events, revents */
         movl    %edi, (%rsp)
         movw    $2, 4(%rsp)             /* POLLPRI */
         movq    %rsp, %rdi
@@ -168,6 +182,83 @@ init_await:
         syscall
         hlt
         .size init_await, . - init_await
+
+        .globl init_proc_open
+        .type init_proc_open, @function
+init_proc_open:
+        movl    $0x80000, %esi          /* O_RDONLY | O_CLOEXEC */
+        movq    %rdi, %rax
+        leaq    init_proc(%rip), %rdi
+        testq   %rax, %rax
+        jz      3f
+        leaq    init_proc_path+26(%rip), %rdi   /* where "/stat" is; the number goes before it */
+        movl    $10, %ecx
+1:      xorl    %edx, %edx
+        divq    %rcx
+        addb    $48, %dl
+        decq    %rdi
+        movb    %dl, (%rdi)
+        testq   %rax, %rax
+        jnz     1b
+        leaq    init_proc+5(%rip), %rdx         /* and "/proc/" before that, from its end */
+        movb    $47, -1(%rdi)
+        decq    %rdi
+        movl    $5, %ecx
+2:      decq    %rdx
+        movb    (%rdx), %al
+        decq    %rdi
+        movb    %al, (%rdi)
+        decl    %ecx
+        jnz     2b
+3:      xorl    %edx, %edx
+        movl    $2, %eax
+        syscall
+        ret
+        .size init_proc_open, . - init_proc_open
+
+        .globl init_proc_list
+        .type init_proc_list, @function
+init_proc_list:
+        leaq    init_list(%rip), %rsi
+        movl    $4096, %edx
+        movl    $217, %eax
+        syscall
+        ret
+        .size init_proc_list, . - init_proc_list
+
+        .globl init_proc_list_byte
+        .type init_proc_list_byte, @function
+init_proc_list_byte:
+        leaq    init_list(%rip), %rax
+        movzbl  (%rax,%rdi), %eax
+        ret
+        .size init_proc_list_byte, . - init_proc_list_byte
+
+        .globl init_proc_text
+        .type init_proc_text, @function
+init_proc_text:
+        leaq    init_text(%rip), %rsi
+        movl    $512, %edx
+        xorl    %eax, %eax
+        syscall
+        ret
+        .size init_proc_text, . - init_proc_text
+
+        .globl init_proc_text_byte
+        .type init_proc_text_byte, @function
+init_proc_text_byte:
+        leaq    init_text(%rip), %rax
+        movzbl  (%rax,%rdi), %eax
+        ret
+        .size init_proc_text_byte, . - init_proc_text_byte
+
+        .globl init_proc_close
+        .type init_proc_close, @function
+init_proc_close:
+        movl    $3, %eax
+        syscall
+        ret
+        .size init_proc_close, . - init_proc_close
 
         .globl init_look
         .type init_look, @function
@@ -247,12 +338,24 @@ init_tmpfs:
         .asciz  "tmpfs"
 init_run:
         .asciz  "/run"
+init_proc:
+        .asciz  "/proc"
 init_shown:
         .asciz  "/sys/class/tty/tty0/active"
 init_mode:
         .asciz  "mode=755"
 
+        .data
+init_proc_path:
+        .zero   26                      /* "/proc/" and up to 20 digits */
+        .asciz  "/stat"
+
         .bss
+        .balign 8
+init_list:
+        .zero   4096
+init_text:
+        .zero   512
         .balign 16
 init_tc:
         .zero   64

@@ -135,7 +135,13 @@ extern "c" fn init_tcrestore(fd: int) -> int
 extern "c" fn init_mount_run() -> int
 extern "c" fn init_reboot(cmd: int) -> int
 extern "c" fn init_active() -> int
-extern "c" fn init_await(fd: int)
+extern "c" fn init_await(fd: int) -> int
+extern "c" fn init_proc_open(pid: int) -> int
+extern "c" fn init_proc_list(fd: int) -> int
+extern "c" fn init_proc_list_byte(i: int) -> int
+extern "c" fn init_proc_text(fd: int) -> int
+extern "c" fn init_proc_text_byte(i: int) -> int
+extern "c" fn init_proc_close(fd: int) -> int
 extern "c" fn init_look(fd: int) -> int
 extern "c" fn init_look_byte(i: int) -> int
 extern "c" fn init_tty_byte(i: int, b: int)
@@ -221,24 +227,12 @@ fn active_open() -> int {
     unsafe { init_active() }
 }
 
-/// Sleep until the terminal shown changes, then end this process.
-fn active_await(fd: int) {
-    // # Safety: as above; the pollfd is on init.S's own stack.
+/// A child that sleeps until the terminal shown changes and then ends: its
+/// pid, or a negative errno.
+fn active_await(fd: int) -> int {
+    // # Safety: as above; the child runs init.S's own code alone, on a copy
+    // of this stack, and never returns from it.
     unsafe { init_await(fd) }
-}
-
-/// The bytes of the file of the terminal shown, open as `fd`; "" when it
-/// cannot be read. `fd` is the system's own number, which no `fs_` call
-/// takes: those number the files they opened themselves.
-fn active_text(fd: int) -> str {
-    // # Safety: as above; at most 16 bytes go to init.S's own buffer.
-    let n = unsafe { init_look(fd) }
-    var b = List[byte]()
-    for i in 0..n {
-        // # Safety: i < n <= 16, inside that buffer.
-        (mut b).push(unsafe { init_look_byte(i) } as byte)
-    }
-    str_from_utf8(b) else ""
 }
 
 /// The kernel's release, uname(2)'s third field (init.S keeps the
@@ -398,14 +392,22 @@ struct Watch {
     pause: int,
 }
 
-/// The number of the terminal shown, read from `fd`; 0 when it cannot be.
+/// The number of the terminal shown, read from `fd` (`ttyN` and a newline);
+/// 0 when it cannot be. `fd` is the system's own number, which no `fs_`
+/// call takes: those number the files they opened themselves.
 fn shown(fd: int) -> int {
-    let text = active_text(fd)
-    if !text.starts_with("tty") || !text.ends_with("\n") {
-        return 0
+    // # Safety: as above; at most 16 bytes go to init.S's own buffer.
+    let n = unsafe { init_look(fd) }
+    var v = 0
+    for i in 3..n {
+        // # Safety: i < n <= 16, inside that buffer.
+        let d = unsafe { init_look_byte(i) } - 48
+        if d < 0 || d > 9 {
+            return if d == 10 - 48 && i == n - 1 then v else 0
+        }
+        v = v * 10 + d
     }
-    let n = number(text[3..text.len - 1])
-    if n < 0 then 0 else n
+    0
 }
 
 /// With no watcher: a login for the terminal shown, when it has none, then
@@ -431,13 +433,10 @@ fn watch_step(mut w: Watch, ts: List[Terminal]) -> int {
     if !served {
         w.new = n
     }
-    let (pid, _h) = os_fork() else |_| {
+    let pid = active_await(w.woken)
+    if pid <= 0 {
         watch_later(mut w)
         return LOOK_MS
-    }
-    if pid == 0 {
-        active_await(w.woken)
-        os_exit(1)
     }
     w.pid = pid
     0
@@ -976,31 +975,91 @@ fn session_end(line: str, leader: int, st: int) {
 }
 
 /// The processes in session `sid` that have not ended (/proc/PID/stat's
-/// sixth field; a zombie left out).
+/// sixth field; a zombie left out). Read through init.S's own buffers: this
+/// is asked at every logout and every 20 ms of a hangup, and what the
+/// runtime's own file calls keep of each listing is never given back.
 fn members(sid: int) -> List[int] {
     var out = List[int]()
-    let names = fs_read_dir("/proc") else |_| {
+    // # Safety: as above; the paths are init.S's own.
+    let dir = unsafe { init_proc_open(0) }
+    if dir < 0 {
         return out
     }
-    for n in names {
-        let pid = number(n)
-        if pid <= 1 {
-            continue
+    loop {
+        // # Safety: whole entries, at most 4096 bytes, in init.S's buffer.
+        let n = unsafe { init_proc_list(dir) }
+        if n <= 0 {
+            break
         }
-        let st = fs_read_text("/proc/{n}/stat") else ""
-        let at = st.rfind(")") else -1
-        if at < 0 || at + 2 >= st.len {
-            continue
-        }
-        let f = st[at + 2..].split(" ")
-        if f.len < 4 || f[0] == "Z" {
-            continue
-        }
-        if number(f[3]) == sid {
-            (mut out).push(pid)
+        var at = 0
+        while at < n {
+            // An entry: its length at 16, its name at 19.
+            let pid = list_number(at + 19)
+            if pid > 1 && session_of(pid) == sid {
+                (mut out).push(pid)
+            }
+            at += list_byte(at + 16) + list_byte(at + 17) * 256
         }
     }
+    // # Safety: as above.
+    let _c = unsafe { init_proc_close(dir) }
     out
+}
+
+fn list_byte(i: int) -> int {
+    // # Safety: i is inside an entry the kernel wrote.
+    unsafe { init_proc_list_byte(i) }
+}
+
+/// The name at `i` of the listing as a number, or -1.
+fn list_number(i: int) -> int {
+    var v = 0
+    var at = i
+    while list_byte(at) != 0 {
+        let d = list_byte(at) - 48
+        if d < 0 || d > 9 {
+            return -1
+        }
+        v = v * 10 + d
+        at += 1
+    }
+    if at == i then -1 else v
+}
+
+/// The session of process `pid`; -1 when it has ended.
+fn session_of(pid: int) -> int {
+    // # Safety: as above.
+    let fd = unsafe { init_proc_open(pid) }
+    if fd < 0 {
+        return -1
+    }
+    // # Safety: at most 512 bytes go to init.S's own buffer.
+    let n = unsafe { init_proc_text(fd) }
+    // # Safety: as above.
+    let _c = unsafe { init_proc_close(fd) }
+    var at = n - 1
+    while at >= 0 && text_byte(at) != 41 {
+        at -= 1 // the name may hold a `)`: the last one ends it
+    }
+    if at < 0 || at + 2 >= n || text_byte(at + 2) == 90 {
+        return -1
+    }
+    at += 3
+    var v = 0
+    for _field in 0..3 { // its parent, its group, its session
+        at += 1
+        v = 0
+        while at < n && text_byte(at) >= 48 && text_byte(at) <= 57 {
+            v = v * 10 + text_byte(at) - 48
+            at += 1
+        }
+    }
+    v
+}
+
+fn text_byte(i: int) -> int {
+    // # Safety: 0 <= i < 512, inside init.S's buffer.
+    unsafe { init_proc_text_byte(i) }
 }
 
 /// The boot's services (the module's 5): "alpha" or "hooks", from the kernel
