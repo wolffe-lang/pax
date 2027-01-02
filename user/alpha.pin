@@ -7,15 +7,13 @@
 # and it runs the units of user/units. PAX reads no more of its tree than
 # building it needs.
 #
-# alpha 0a0fd61 (2026-12-25), alpha 0.1.0: the head the images already take
-# (tools/latest-resolve), so the suites run the alpha that ships. Since
-# 2f8e9b9: a start the machine is briefly too short to make (no process,
-# memory or descriptor to give) is tried again by the unit's restart rule,
-# where the unit was left failed for good. Pinned in its own
-# wolf-toolchain.toml at wolf 0.2.48 and lupin 0.1.64, the archives
-# kernel/wolf.pin names too, and wolf-std 20e8daba, the std that wolf archive
-# bundles. tools/mkalpha builds it with THAT toolchain, through alpha's own
-# tools/build --static, in two checkouts, refusing two digests, and ships
-# the stripped copy.
+# alpha f0c8183 (2026-12-31), alpha 0.1.0: nothing is started once a shutdown
+# begins (a unit left running could be started again while alpha stopped the
+# others), and a client's start is refused from then on; nothing else since
+# 0a0fd61. Pinned in its own wolf-toolchain.toml at wolf 0.2.48 and lupin
+# 0.1.64, the archives kernel/wolf.pin names too, and wolf-std 20e8daba, the
+# std that wolf archive bundles. tools/mkalpha builds it with THAT toolchain,
+# through alpha's own tools/build --static, in two checkouts, refusing two
+# digests, and ships the stripped copy.
 ALPHA_REPO=https://github.com/wolffe-lang/alpha
-ALPHA_REV=0a0fd615da03c02ed1c13eb26bf58408ed4115ac
+ALPHA_REV=f0c81833ae7389708d9da1c5c6696ae47ee0fe70

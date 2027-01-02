@@ -1,0 +1,8 @@
+# Ignores TERM, so that stopping it takes its whole stop_timeout.
+alpha = 1
+enable = true
+
+[run]
+exec = ["/bin/pelt", "-c", "trap '' TERM; exec /bin/sleep 600"]
+stop_timeout = "4s"
+stdout = "null"
