@@ -439,32 +439,7 @@ fn first_mib_sums(fd: int, name: str, profile: str) -> str ! {io} {
     out
 }
 
-fn execute_plan(
-    mut lg: Log,
-    p: Plan,
-    source: str,
-    payload: str,
-    tools: str,
-    work: str,
-    shadow: str,
-) -> () ! {
-    io,
-    invalid,
-    corrupt_asset,
-    recovered_files,
-    source_changed,
-    changed,
-    unconfirmed,
-    log_full,
-    command_failed,
-    verify_failed,
-    no_room,
-} {
-    var progress = apply_progress(-1)
-    execute_plan_progress(mut lg, p, source, payload, tools, work, shadow, mut progress)?
-}
-
-/// Internal caller seam. It does not add an authorization or an entry point.
+/// The listener hears of the plan's steps. It adds no authorization.
 fn execute_plan_progress(
     mut lg: Log,
     p: Plan,

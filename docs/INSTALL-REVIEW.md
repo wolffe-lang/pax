@@ -96,3 +96,34 @@ these holds:
 
 A disk with no serial number cannot be on the install list and is never a
 target.
+
+## The progress of an install
+
+`pax-install --install ... --progress FILE` writes what the install does to
+FILE while it runs. FILE must not be there: it is made new, readable by every
+user, so the program that shows the progress need not be root. If it cannot be
+made, nothing is written to any disk and the install ends with 1. What the
+install does, and what it says elsewhere, is the same with and without the
+file. If the file cannot be written later, the install goes on without it.
+
+One JSON object on each line, in the form of the list above:
+
+```
+{"v":1,"sequence":1,"phase":"gpt","state":"started","step":1,"steps":22,"last_durable":null,"code":"ok"}
+{"v":1,"sequence":2,"phase":"gpt","state":"durable","step":1,"steps":22,"last_durable":"gpt","code":"ok"}
+```
+
+- `sequence` counts the lines from 1. `phase` is the name that the list's
+  `write` records use; the steps that only read back have names of their own.
+  `step` counts up to `steps`, which is known before the first write.
+- `state` is `started`; `durable`, once the step is on the disk; `complete`,
+  once, after the last check; or `failed`, and then nothing follows.
+- `last_durable` is the last step known to be on the disk, or `null`.
+- `code` is `ok` or the kind of failure, and a `failed` line has a `reason` in
+  words. An install that is refused before its first step has one line, with
+  `phase` `prepare`, `step` 0 and `code` `moved`, `changed` or `twin` for a
+  review that does not hold (see above), `disk` or `plan` for the refusals of a
+  review, `unconfirmed` or `source`.
+
+A file whose last line is not `complete` or `failed` belongs to an install that
+runs, or that was cut. The last line may be half written.
