@@ -229,8 +229,9 @@ entry is required. The pinned EFI executable is not a Secure Boot signing
 or key-enrollment solution.
 
 Without an explicit size, the ESP is at least 64 MiB, or twice the kernel
-and archive sizes plus 16 MiB rounded up to a MiB; the disk adds 3 MiB for
-alignment, BIOS and backup GPT. The small console fixture is therefore
+and archive sizes plus 16 MiB rounded up to a MiB, and at most 2 GiB; the disk
+adds 3 MiB for alignment, BIOS and backup GPT. A larger ESP is refused, for
+`pax-install` and `pax-boot` read none above 2 GiB. The small console fixture is therefore
 67 MiB, not a fixed size for every distribution payload. An explicit
 `[SIZE] OUT.img` and `--esp SIZE` retain the GPT builder's sizing controls.
 The FAT tools come from `tools/disktools`' pinned packages. Same inputs,

@@ -85,7 +85,9 @@
 #   tools/mkdisk --usb --kernel ELF --initramfs CPIO [--conf FILE]
 #                [--esp SIZE] [--label NAME] [SIZE] OUT.img
 # Without SIZE, size the ESP for twice the payload plus 16 MiB (at least
-# 64 MiB), and reserve 3 MiB for BIOS, alignment and backup GPT. BIOS
+# 64 MiB, at most 2 GiB), and reserve 3 MiB for BIOS, alignment and
+# backup GPT. An ESP above 2 GiB is refused, also with --gpt: paxfat, and
+# so pax-install and pax-boot, reads none. BIOS
 # uses partition 3, not GPT's header/array sectors. The ISO is unchanged.
 #
 # --root CPIO (px67) makes partition 2 the root file system instead of
@@ -327,6 +329,21 @@ def fat_geometry_args(usb):
     return ["-g", "1/1"] if usb else []
 
 
+# The largest ESP whose FAT32 paxfat reads, 4,194,304 sectors (the disk tools' suite holds the two to each other).
+# pax-install finds its stick with paxfat, and pax-boot writes an installed disk's ESP with it: a larger one boots, and is
+# then no PAX medium to them.
+ESP_MOST = 4194304 * 512
+
+
+def mib(n):
+    return (n + (1 << 20) - 1) >> 20
+
+
+def usb_esp(payload, least):
+    """The ESP of a stick made without a SIZE: twice the payload and 16 MiB, at least `least`, and never more than is read."""
+    return max(least, min(mib(payload * 2 + (16 << 20)) << 20, ESP_MOST))
+
+
 def gpt_main(args, usb=False):
     kernel = initramfs = None
     kernel_commit = "unknown"
@@ -374,7 +391,7 @@ def gpt_main(args, usb=False):
                     die("no file %s" % path)
             # FAT32 metadata and generous free space, rounded up to a MiB.
             payload = sum(os.path.getsize(p) for p in (kernel, initramfs))
-            esp = max(esp, ((payload * 2 + (16 << 20) + (1 << 20) - 1) >> 20) << 20)
+            esp = usb_esp(payload, esp)
             args.insert(0, str(esp + (3 << 20)))
         label = "pax-stick" if label == "pax-disk" else label
     if journal is None:
@@ -399,6 +416,11 @@ def gpt_main(args, usb=False):
     S = 512
     if size % (1 << 20) or esp % (1 << 20) or esp < (33 << 20):
         die("the size and --esp are whole MiB, the ESP at least 33 MiB (FAT32's least)")
+    if esp > ESP_MOST:
+        die("an ESP of %d MiB: pax-install and pax-boot read none above %d MiB, so they would not know this disk" % (mib(esp), mib(ESP_MOST)))
+    payload = sum(os.path.getsize(p) for p in (kernel, initramfs) if p)
+    if payload > ESP_MOST:
+        die("a kernel and an initramfs of %d MiB: pax-install and pax-boot read no ESP above %d MiB" % (mib(payload), mib(ESP_MOST)))
     sectors = size // S
     bios = (2048, 4095)
     e0 = 4096

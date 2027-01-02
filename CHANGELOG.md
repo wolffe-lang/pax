@@ -7,6 +7,10 @@ for a paragraph under an Unreleased heading. Earlier work is told in
 
 ## Unreleased
 
+- **`tools/mkdisk` makes no stick that the installer does not know.** `pax-install` and `pax-boot` read no EFI partition above
+  2 GiB. A stick with a larger one started, and then its installer said that no PAX boot stick was among the disks. Such a
+  size is refused now, with the size and the limit, and a stick made without a size stays within it.
+
 - **Ctrl+Alt+F1 and on switch between text terminals.** So does Alt+F1 and on. Each keeps its own screen and typing; half a
   typed password never appears on another. A terminal has to be opened by a program first: none has a login yet.
 
