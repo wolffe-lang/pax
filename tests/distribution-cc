@@ -64,7 +64,8 @@ def run():
         put(source / 'user/paxage-root.pin', (ROOT / 'user/paxage-root.pin').read_bytes())
         for committed in (ROOT / 'user/paxage-root').iterdir():
             put(source / 'user/paxage-root' / committed.name, committed.read_bytes())
-        for name in ('installer/pax-install', 'installer/pax-upgrade', 'limine/limine', 'diskprobe/reboot',
+        for name in ('installer/pax-install', 'installer/pax-upgrade', 'installer/pax-finish', 'installer/pax-finish-paxfat',
+                     'limine/limine', 'diskprobe/reboot',
                      'disktools/paxgpt', 'disktools/paxfat', 'disktools/paxext2', 'disktools/paxpart', 'bootstatus/pax-boot-status',
                      'dmesg/dmesg', 'logd/logd', 'logd/last', 'init/init', 'pax-release', 'pax-banner'):
             put(identity / name)
